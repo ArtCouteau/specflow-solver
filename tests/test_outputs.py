@@ -72,7 +72,9 @@ def energy_outputs(
 
 def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
     equation = Equation(
-        "velocity", [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))]
+        "momentum",
+        "velocity",
+        [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
     return Simulation(mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs)
 
@@ -81,6 +83,12 @@ def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
     dataset = file[name]
     assert isinstance(dataset, h5py.Dataset)
     return torch.from_numpy(dataset[()])
+
+
+def group(file: h5py.File, name: str) -> h5py.Group:
+    entry = file[name]
+    assert isinstance(entry, h5py.Group)
+    return entry
 
 
 def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
@@ -114,9 +122,44 @@ def test_snapshots_sit_at_exact_output_times_with_their_metadata(
             assert snapshot.attrs["dimension"] == 1
             assert snapshot.attrs["dtype"] == "float64"
             assert isinstance(snapshot.attrs["commit"], str)
-            stored = read_dataset(snapshot, "state/velocity")
+            stored = read_dataset(snapshot, "state/momentum/velocity")
         expected = exact_spectral(mesh, index * INTERVAL)
         assert (stored - expected).abs().max().item() <= 1e-14
+
+
+def test_a_snapshot_stores_each_variable_under_its_equation(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    equations = [
+        Equation(
+            "momentum",
+            "velocity",
+            [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
+        ),
+        Equation("transport", "scalar", [Diffusion(mesh, "scalar", VISCOSITY)]),
+    ]
+    simulation = Simulation(
+        mesh, equations, IFRK4(), FixedTimeStep(TIME_STEP), Outputs(tmp_path, 1.0)
+    )
+    initial = {
+        "velocity": exact_spectral(mesh, 0),
+        "scalar": exact_spectral(mesh, 0)[0],
+    }
+
+    final = simulation.run(initial, 0, 0.5)
+
+    path = tmp_path / "snapshot_000001.h5"
+    with h5py.File(path, "r") as snapshot:
+        layout = {
+            equation: sorted(map(str, group(snapshot, f"state/{equation}")))
+            for equation in map(str, group(snapshot, "state"))
+        }
+        scalar = read_dataset(snapshot, "state/transport/scalar")
+    assert layout == {"momentum": ["velocity"], "transport": ["scalar"]}
+    assert torch.equal(scalar, final["scalar"])
+    loaded = load_snapshot(path, mesh)
+    assert sorted(loaded.state) == ["scalar", "velocity"]
+    for variable, tensor in final.items():
+        assert torch.equal(loaded.state[variable], tensor)
 
 
 def test_a_run_ending_between_output_times_writes_a_snapshot_at_its_end(
@@ -599,7 +642,7 @@ from specflow.time_step import FixedTimeStep
 
 assert Path(specflow.__file__).is_relative_to(sys.argv[2])
 mesh = Mesh(8, 1.0, 1, SerialDecomposition(8, 1))
-equation = Equation("scalar", [Diffusion(mesh, "scalar", 0.1)])
+equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.1)])
 simulation = Simulation(
     mesh, [equation], IFRK4(), FixedTimeStep(0.1), Outputs(sys.argv[1], 1.0)
 )

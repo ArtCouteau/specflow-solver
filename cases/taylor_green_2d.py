@@ -44,7 +44,7 @@ def main() -> None:
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
         Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("velocity", terms, projection=mesh.project)
+    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 
     def exact_spectral(time: float) -> torch.Tensor:
         velocity_physical = flows.taylor_green_2d_physical(mesh, VISCOSITY, time)

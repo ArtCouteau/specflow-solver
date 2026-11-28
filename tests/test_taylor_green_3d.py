@@ -89,7 +89,7 @@ def run_taylor_green_3d(
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
         Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("velocity", terms, projection=mesh.project)
+    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 
     def energy(state: State, time: float) -> torch.Tensor:
         return diagnostics.kinetic_energy(mesh, state["velocity"])

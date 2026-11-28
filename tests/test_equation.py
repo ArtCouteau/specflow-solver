@@ -54,7 +54,7 @@ class Source:
 def test_diffusion_contribution_is_minus_diffusivity_times_k_squared() -> None:
     mesh = make_mesh(16, 1, length=0.7)
     scalar_spectral = random_spectral(mesh)
-    equation = Equation("scalar", [Diffusion(mesh, "scalar", 0.3)])
+    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3)])
 
     contributions = equation.contributions({"scalar": scalar_spectral}, 0.0)
 
@@ -67,7 +67,7 @@ def test_contributions_sum_to_the_tendency() -> None:
     mesh = make_mesh(16, 1)
     scalar_spectral = random_spectral(mesh)
     source = Source("scalar", random_spectral(mesh, seed=1))
-    equation = Equation("scalar", [Diffusion(mesh, "scalar", 0.3), source])
+    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3), source])
     state = {"scalar": scalar_spectral}
     nonlinear_spectral = torch.full_like(scalar_spectral, math.nan)
 
@@ -84,7 +84,9 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     velocity_spectral = random_spectral(mesh, 2)
     source = Source("velocity", random_spectral(mesh, 2, seed=1), (2,))
     diffusion = Diffusion(mesh, "velocity", 0.3, components=(2,))
-    equation = Equation("velocity", [diffusion, source], projection=mesh.project)
+    equation = Equation(
+        "momentum", "velocity", [diffusion, source], projection=mesh.project
+    )
     state = {"velocity": velocity_spectral}
     nonlinear_spectral = torch.empty_like(velocity_spectral)
 
@@ -103,7 +105,7 @@ def test_check_projected_raises_for_a_variable_the_projection_changes() -> None:
     mesh = make_mesh(8, 2)
     velocity_spectral = random_spectral(mesh, 3, 2)
     state = {"velocity": mesh.project(velocity_spectral) + 1e-6 * velocity_spectral}
-    equation = Equation("velocity", [], projection=mesh.project)
+    equation = Equation("momentum", "velocity", [], projection=mesh.project)
 
     with pytest.raises(ValueError, match="initial 'velocity' is not divergence-free"):
         equation.check_projected(mesh, state)
@@ -113,6 +115,24 @@ def test_check_projected_raises_for_a_variable_the_projection_changes() -> None:
 def test_check_projected_passes_a_solenoidal_or_a_zero_variable(scale: float) -> None:
     mesh = make_mesh(8, 2)
     velocity_spectral = scale * mesh.project(random_spectral(mesh, 3, 2))
-    equation = Equation("velocity", [], projection=mesh.project)
+    equation = Equation("momentum", "velocity", [], projection=mesh.project)
 
     equation.check_projected(mesh, {"velocity": velocity_spectral})
+
+
+@pytest.mark.parametrize(
+    ("name", "match"),
+    [
+        ("", "empty"),
+        ("momentum/velocity", "'/'"),
+        ("Momentum", "snake_case"),
+        ("scalar transport", "snake_case"),
+    ],
+)
+def test_an_equation_name_that_is_not_snake_case_raises(name: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        Equation(name, "scalar", [])
+
+
+def test_an_equation_keeps_its_name() -> None:
+    assert Equation("scalar_transport", "scalar", []).name == "scalar_transport"

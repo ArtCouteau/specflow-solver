@@ -59,7 +59,8 @@ class Simulation:
             if self.outputs is None:
                 self._integrate(stepper, owned, start, [end], None)
             else:
-                writer = self.outputs.open(self.mesh, start)
+                equations = {e.variable: e.name for e in self.equations}
+                writer = self.outputs.open(self.mesh, start, equations)
                 stops = _output_times(
                     start, end, self.outputs.snapshot_interval, writer.resumed
                 )
@@ -67,8 +68,12 @@ class Simulation:
         return owned
 
     def _check_consistency(self) -> dict[str, tuple[int, ...] | None]:
+        names: set[str] = set()
         variables: list[str] = []
         for equation in self.equations:
+            if equation.name in names:
+                raise ValueError(f"equation name {equation.name!r} used twice")
+            names.add(equation.name)
             if equation.variable in variables:
                 raise ValueError(
                     f"variable {equation.variable!r} evolved by more than one equation"

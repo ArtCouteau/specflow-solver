@@ -58,7 +58,9 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_advection_conserves_energy(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    equation = Equation("velocity", [advection(mesh)], projection=mesh.project)
+    equation = Equation(
+        "momentum", "velocity", [advection(mesh)], projection=mesh.project
+    )
     u_spectral = velocity_spectral(mesh)
 
     a_spectral = equation.contributions({"velocity": u_spectral}, 0.0)["advection"]
@@ -71,7 +73,9 @@ def test_advection_conserves_energy(dimension: int) -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_projected_advection_is_divergence_free(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    equation = Equation("velocity", [advection(mesh)], projection=mesh.project)
+    equation = Equation(
+        "momentum", "velocity", [advection(mesh)], projection=mesh.project
+    )
 
     contributions = equation.contributions({"velocity": velocity_spectral(mesh)}, 0.0)
 
@@ -88,7 +92,9 @@ def test_advection_of_a_shear_by_a_uniform_flow(dimension: int) -> None:
     u_physical[-1] = 1.3 * torch.sin(x)
     state = {"velocity": mesh.decomposition.to_spectral(u_physical)}
 
-    contributions = Equation("velocity", [advection(mesh)]).contributions(state, 0.0)
+    contributions = Equation("momentum", "velocity", [advection(mesh)]).contributions(
+        state, 0.0
+    )
 
     expected_physical = torch.zeros_like(u_physical)
     expected_physical[-1] = -0.7 * 1.3 * torch.cos(x)
@@ -106,7 +112,7 @@ def test_advection_of_a_scalar_by_a_uniform_flow(dimension: int) -> None:
         "velocity": mesh.decomposition.to_spectral(u_physical),
         "scalar": mesh.decomposition.to_spectral(torch.sin(2 * y)),
     }
-    equation = Equation("scalar", [advection(mesh, "scalar")])
+    equation = Equation("transport", "scalar", [advection(mesh, "scalar")])
 
     contributions = equation.contributions(state, 0.0)
 
@@ -119,7 +125,7 @@ def test_advection_of_a_scalar_conserves_its_variance(dimension: int) -> None:
     mesh = make_mesh(dimension)
     scalar_spectral = band_limited_spectral(mesh, seed=1)
     state = {"velocity": velocity_spectral(mesh), "scalar": scalar_spectral}
-    equation = Equation("scalar", [advection(mesh, "scalar")])
+    equation = Equation("transport", "scalar", [advection(mesh, "scalar")])
 
     a_spectral = equation.contributions(state, 0.0)["advection"]
 
@@ -135,7 +141,7 @@ def test_advection_acts_on_each_realization_of_the_leading_axes(variable: str) -
         "velocity": velocity_spectral(mesh, 2),
         "scalar": band_limited_spectral(mesh, 2, seed=1),
     }
-    equation = Equation(variable, [advection(mesh, variable)])
+    equation = Equation("transport", variable, [advection(mesh, variable)])
 
     batch_spectral = equation.contributions(state, 0.0)["advection"]
 
@@ -150,7 +156,7 @@ def test_projected_contributions_sum_to_the_tendency() -> None:
     u_spectral = velocity_spectral(mesh)
     diffusion = Diffusion(mesh, "velocity", 0.1, components=(3,))
     terms = [diffusion, advection(mesh)]
-    equation = Equation("velocity", terms, projection=mesh.project)
+    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
     state = {"velocity": u_spectral}
     nonlinear_spectral = torch.full_like(u_spectral, math.nan)
 

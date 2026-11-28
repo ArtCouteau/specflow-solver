@@ -57,7 +57,7 @@ def navier_stokes(mesh: Mesh) -> Equation:
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
         Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    return Equation("velocity", terms, projection=mesh.project)
+    return Equation("momentum", "velocity", terms, projection=mesh.project)
 
 
 def tendency_spectral(

@@ -37,7 +37,7 @@ def make_simulation(
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
         Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("velocity", terms, projection=mesh.project)
+    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
     time_step = CFLTimeStep("velocity", TARGET, initial)
     return Simulation(mesh, [equation], IFRK4(), time_step, outputs)
 
@@ -193,7 +193,9 @@ class BlowingUp:
 def test_a_non_finite_cfl_number_raises_with_its_step_and_time() -> None:
     mesh = make_mesh()
     speed = mean_flow_speed(mesh)
-    equation = Equation("velocity", [BlowingUp(after=0.31)], projection=mesh.project)
+    equation = Equation(
+        "momentum", "velocity", [BlowingUp(after=0.31)], projection=mesh.project
+    )
     time_step = CFLTimeStep("velocity", TARGET, TARGET / speed)
     simulation = Simulation(mesh, [equation], IFRK4(), time_step)
 
