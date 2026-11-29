@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import torch
 
-from specflow.diagnostics import relative_error
+from specflow.diagnostics import rms
 from specflow.mesh import Mesh
 from specflow.terms import LinearTerm, NonlinearTerm, State, Term
 
@@ -65,16 +65,20 @@ class Equation:
         """Raise ``ValueError`` if the projection changes the variable in ``state``.
 
         The tolerance on the relative L2 change is the square root of the machine
-        epsilon of the mesh's dtype; a zero variable passes. Without a projection
-        there is nothing to check.
+        epsilon of the mesh's dtype; a zero variable passes, and a variable that is
+        not finite raises. Without a projection there is nothing to check.
         """
         if self.projection is None:
             return
         field_spectral = state[self.variable]
         component_axes = field_spectral.ndim - mesh.dimension
-        residual = relative_error(
-            mesh, self.projection(field_spectral), field_spectral, component_axes
-        ).item()
+        reference = rms(mesh, field_spectral, component_axes).item()
+        if reference == 0:
+            return
+        change_spectral = self.projection(field_spectral) - field_spectral
+        residual = rms(mesh, change_spectral, component_axes).item() / reference
+        if not math.isfinite(residual):
+            raise ValueError(f"initial {self.variable!r} is not finite")
         if residual > math.sqrt(torch.finfo(mesh.dtype).eps):
             raise ValueError(
                 f"initial {self.variable!r} is not divergence-free: the projection "

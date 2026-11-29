@@ -198,8 +198,8 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(
 def test_the_contribution_is_reused_over_the_stages_of_a_step() -> None:
     forcing = make_forcing(make_mesh())
 
-    first = contribution(forcing, 0.0)
-    again = contribution(forcing, 0.3)
+    first = contribution(forcing, 0.0).clone()
+    again = contribution(forcing, 0.3).clone()
     forcing.advance(0.1)
     advanced = contribution(forcing, 0.3)
 
@@ -229,7 +229,7 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
 
     for seed in range(draws):
         forcing = make_forcing(mesh, seed)
-        before = contribution(forcing)
+        before = contribution(forcing).clone()
         for _ in range(substeps):
             forcing.advance(lag / substeps)
         after = contribution(forcing)
@@ -277,6 +277,53 @@ def test_load_with_coefficients_of_another_shape_raises() -> None:
 
     with pytest.raises(ValueError, match="coefficients"):
         make_forcing(mesh).load(term_state)
+
+
+@pytest.mark.parametrize("key", ["coefficients", "generator"])
+def test_load_with_a_missing_key_raises(key: str) -> None:
+    mesh = make_mesh()
+    term_state = dict(make_forcing(mesh).term_state)
+    del term_state[key]
+
+    with pytest.raises(ValueError, match=f"missing.*'{key}'"):
+        make_forcing(mesh).load(term_state)
+
+
+def test_load_with_an_extra_key_raises() -> None:
+    mesh = make_mesh()
+    term_state = dict(make_forcing(mesh).term_state)
+    term_state["history"] = torch.zeros(())
+
+    with pytest.raises(ValueError, match="unexpected.*'history'"):
+        make_forcing(mesh).load(term_state)
+
+
+def test_load_with_a_generator_state_of_another_dtype_raises() -> None:
+    mesh = make_mesh()
+    term_state = dict(make_forcing(mesh).term_state)
+    term_state["generator"] = term_state["generator"].to(torch.int64)
+
+    with pytest.raises(ValueError, match="generator.*dtype"):
+        make_forcing(mesh).load(term_state)
+
+
+def test_advance_and_reset_overwrite_the_contribution_in_place() -> None:
+    forcing = make_forcing(make_mesh())
+    forcing_spectral = contribution(forcing)
+    coefficients = forcing.term_state["coefficients"]
+    initial = forcing_spectral.clone()
+
+    forcing.advance(0.1)
+
+    assert contribution(forcing) is forcing_spectral
+    assert forcing.term_state["coefficients"] is coefficients
+    assert not torch.equal(forcing_spectral, initial)
+
+    forcing.reset()
+
+    assert contribution(forcing) is forcing_spectral
+    assert forcing.term_state["coefficients"] is coefficients
+    assert torch.equal(forcing_spectral, initial)
 
 
 def snapshots(directory: Path, mesh: Mesh) -> list[Snapshot]:

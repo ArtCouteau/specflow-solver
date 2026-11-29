@@ -2,7 +2,8 @@
 
 Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
 spectral state, each variable under ``state/<equation>/<variable>`` with the name
-of the equation evolving it, and the metadata as attributes: ``time``,
+of the equation evolving it, and the metadata as attributes: ``time``, ``start``
+(the start of the directory's first run, from which the output times are counted),
 ``step``, ``time_step`` (the time step proposed from the snapshot's state),
 ``points``, ``length``, ``dimension``, ``dtype`` and ``commit`` (empty unless the
 package is the ``src/specflow`` of a git checkout). A snapshot also holds each
@@ -45,13 +46,17 @@ RESERVED_NAMES = ("time", "step")
 class Snapshot:
     """A state loaded from a snapshot, with its time, step and proposed time step.
 
-    ``term_states`` holds the term states by equation and term, on the CPU.
+    ``start`` is the start of the directory's first run, ``equations`` maps each
+    variable to the name of the equation it was stored under, and ``term_states``
+    holds the term states by equation and term, on the CPU.
     """
 
     state: dict[str, torch.Tensor]
     time: float
+    start: float
     step: int
     time_step: float
+    equations: dict[str, str]
     term_states: dict[str, dict[str, dict[str, torch.Tensor]]]
 
 
@@ -111,15 +116,20 @@ class Outputs:
         return load_snapshot(_latest_snapshot_path(self.path), mesh)
 
     def open(
-        self, mesh: Mesh, equations: Mapping[str, str], resumed: bool = False
+        self,
+        mesh: Mesh,
+        equations: Mapping[str, str],
+        start: float,
+        resumed: bool = False,
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory.
 
-        ``equations`` maps each variable to the name of the equation evolving it.
-        A fresh run refuses a directory that holds snapshots or a time series; a
-        resumed run continues the latest snapshot.
+        ``equations`` maps each variable to the name of the equation evolving it,
+        and ``start`` is the start of the directory's first run. A fresh run
+        refuses a directory that holds snapshots or a time series; a resumed run
+        continues the latest snapshot.
         """
-        return OutputWriter(self, mesh, equations, resumed)
+        return OutputWriter(self, mesh, equations, start, resumed)
 
 
 class OutputWriter:
@@ -134,11 +144,13 @@ class OutputWriter:
         outputs: Outputs,
         mesh: Mesh,
         equations: Mapping[str, str],
+        start: float,
         resumed: bool,
     ) -> None:
         self._outputs = outputs
         self._mesh = mesh
         self._equations = dict(equations)
+        self._start = start
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
         self._time_series = outputs.path / TIME_SERIES_NAME
@@ -198,6 +210,7 @@ class OutputWriter:
                 snapshot.attrs.update(
                     {
                         "time": time,
+                        "start": self._start,
                         "step": step,
                         "time_step": time_step,
                         "points": mesh.points,
@@ -335,9 +348,11 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
                     f"snapshot {path} has {name} {stored[name]}, expected {value}"
                 )
         state: dict[str, torch.Tensor] = {}
-        for equation in _groups(snapshot, "state", path).values():
-            for key in equation:
-                state[str(key)] = _load_field(equation, str(key), mesh)
+        equations: dict[str, str] = {}
+        for equation, group in _groups(snapshot, "state", path).items():
+            for key in group:
+                state[str(key)] = _load_field(group, str(key), mesh)
+                equations[str(key)] = equation
         term_states: dict[str, dict[str, dict[str, torch.Tensor]]] = {}
         if "terms" in snapshot:
             for equation in _groups(snapshot, "terms", path):
@@ -349,8 +364,10 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
         return Snapshot(
             state,
             _number(attrs, "time"),
+            _number(attrs, "start"),
             int(_number(attrs, "step")),
             _number(attrs, "time_step"),
+            equations,
             term_states,
         )
 

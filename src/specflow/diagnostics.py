@@ -78,9 +78,19 @@ def enstrophy(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
     raise ValueError(f"enstrophy needs a 2D or 3D mesh, got {mesh.dimension}D")
 
 
+def rms(
+    mesh: Mesh, field_spectral: torch.Tensor, component_axes: int = 0
+) -> torch.Tensor:
+    r"""Return the root mean square $\langle f_i f_i \rangle^{1/2}$ of a field.
+
+    ``component_axes`` is the number of component axes, summed over as $i$.
+    """
+    return _mean_square(mesh, field_spectral, component_axes).sqrt_()
+
+
 def divergence_rms(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
     """Return the root mean square of the divergence."""
-    return _mean_square(mesh, mesh.divergence(velocity_spectral)).sqrt_()
+    return rms(mesh, mesh.divergence(velocity_spectral))
 
 
 def relative_error(

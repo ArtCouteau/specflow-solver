@@ -79,9 +79,8 @@ class CFLTimeStep(TimeStepController):
     def __init__(
         self, variable: str, target: float, initial: float, max_growth: float = 1.2
     ) -> None:
-        for name, value in (("target", target), ("initial time step", initial)):
-            if not (math.isfinite(value) and value > 0):
-                raise ValueError(f"{name} must be positive and finite, got {value}")
+        _check_positive("target", target)
+        _check_positive("initial time step", initial)
         if not (math.isfinite(max_growth) and max_growth >= 1):
             raise ValueError(
                 f"max growth must be finite and at least 1, got {max_growth}"
@@ -100,6 +99,8 @@ class CFLTimeStep(TimeStepController):
 
     @override
     def reset(self, initial: float | None = None) -> None:
+        if initial is not None:
+            _check_positive("initial time step", initial)
         self._time_step = self.initial if initial is None else initial
         self._cfl_number = None
 
@@ -119,3 +120,8 @@ class CFLTimeStep(TimeStepController):
         velocity_physical = mesh.decomposition.to_physical(velocity_spectral)
         speed_physical = velocity_physical.abs_().sum(dim=-mesh.dimension - 1)
         return mesh.decomposition.max(speed_physical).max().item() / mesh.spacing
+
+
+def _check_positive(name: str, value: float) -> None:
+    if not (math.isfinite(value) and value > 0):
+        raise ValueError(f"{name} must be positive and finite, got {value}")
