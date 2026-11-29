@@ -114,6 +114,7 @@ def test_snapshots_sit_at_exact_output_times_with_their_metadata(
         with h5py.File(path, "r") as snapshot:
             assert snapshot.attrs["time"] == index * INTERVAL
             assert snapshot.attrs["step"] == 3 * index
+            assert snapshot.attrs["start"] == 0
             assert snapshot.attrs["time_step"] == TIME_STEP
             assert snapshot.attrs["points"] == POINTS
             assert snapshot.attrs["length"] == LENGTH
@@ -156,6 +157,7 @@ def test_a_snapshot_stores_each_variable_under_its_equation(tmp_path: Path) -> N
     assert torch.equal(scalar, final["scalar"])
     loaded = load_snapshot(path, mesh)
     assert sorted(loaded.state) == ["scalar", "velocity"]
+    assert loaded.equations == {"velocity": "momentum", "scalar": "transport"}
     for variable, tensor in final.items():
         assert torch.equal(loaded.state[variable], tensor)
 
@@ -291,6 +293,40 @@ def test_resume_continues_numbering_and_time_series(tmp_path: Path) -> None:
     assert whole_series.keys() == split_series.keys()
     for name, column in whole_series.items():
         assert torch.equal(split_series[name], column)
+
+
+def test_resume_lands_on_the_uninterrupted_output_times_of_an_inexact_interval(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    interval = 1.3
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    make_simulation(mesh, Outputs(tmp_path / "whole", interval)).run(initial, 0, 8)
+    make_simulation(mesh, Outputs(tmp_path / "split", interval)).run(
+        initial, 0, interval
+    )
+
+    final = make_simulation(mesh, Outputs(tmp_path / "split", interval)).resume(8)
+
+    whole = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "whole")]
+    split = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "split")]
+    assert [s.time for s in whole] == [index * interval for index in range(7)] + [8]
+    assert [(s.time, s.step) for s in split] == [(s.time, s.step) for s in whole]
+    assert all(s.start == 0 for s in split)
+    assert torch.equal(final["velocity"], whole[-1].state["velocity"])
+
+
+def test_resume_after_an_end_between_output_times_lands_on_the_start_s_grid(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(initial, 0, 0.6)
+
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(1)
+
+    times = [load_snapshot(path, mesh).time for path in snapshot_paths(tmp_path)]
+    assert times == [0.0, 0.25, 0.5, 0.6, 0.75, 1.0]
 
 
 def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:
@@ -515,6 +551,27 @@ def test_resume_to_an_end_before_the_latest_snapshot_raises(tmp_path: Path) -> N
         make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(0.25)
 
     assert len(snapshot_paths(tmp_path)) == 3
+
+
+def test_resume_with_a_renamed_equation_raises(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(initial, 0, 0.5)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    equation = Equation(
+        "navier_stokes",
+        "velocity",
+        [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
+    )
+    outputs = Outputs(tmp_path, INTERVAL)
+    simulation = Simulation(
+        mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs
+    )
+
+    with pytest.raises(ValueError, match="'velocity'.*'momentum'.*'navier_stokes'"):
+        simulation.resume(1)
+
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 def test_resume_with_other_diagnostics_raises(tmp_path: Path) -> None:

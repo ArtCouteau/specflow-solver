@@ -5,10 +5,8 @@ of a random velocity with a prescribed energy spectrum. The viscosity is derived
 from $N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. For
 a fixed correlation time, the amplitude of the forcing, the large-eddy time and
 the steady maximum of $\sum_i |u_i|$ were calibrated once, at $N = 128$, where
-$Re_\lambda \approx 60$. The large-eddy time is rounded to a quarter, so that the
-output times are exact in binary and a resumed run lands on the same times as the
-uninterrupted one. The time series of the output directory, ``forced_hit_<N>`` by
-default, holds the kinetic energy and that of the fluctuation, the dissipation, the
+$Re_\lambda \approx 60$. The time series of the output directory, ``forced_hit_<N>``
+by default, holds the kinetic energy and that of the fluctuation, the dissipation, the
 enstrophy and the injection rate, about once per snapshot interval in the steady
 state, so that one block length suits both sources of the window statistic. Each
 snapshot, every half large-eddy time, also holds the energy spectrum, the budget
@@ -16,7 +14,8 @@ spectra of advection, diffusion and forcing, and the raw moments and histogram
 counts of the longitudinal derivatives. The window starts after 10 large-eddy
 times and lasts 20; at the end, the case writes its window statistic into the
 output directory and logs it, the derivative skewness standardized from the raw
-moments averaged over the window and the components.
+moments averaged over the window and the components; resuming a finished run logs
+the window statistic it already wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -100,16 +99,27 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 
 def per_sample_time[T](
-    compute: Callable[[State, float], T],
+    compute: Callable[[State, float], T], uses: int
 ) -> Callable[[State, float], T]:
-    """Return ``compute``, evaluated once per sample time and reused within it."""
+    """Return ``compute``, evaluated once per sample time and reused within it.
+
+    The value is released after its ``uses`` reads at a sample time, so that it
+    holds no memory between sample times.
+    """
     latest: dict[float, T] = {}
+    reads: dict[float, int] = {}
 
     def reused(state: State, time: float) -> T:
         if time not in latest:
             latest.clear()
+            reads.clear()
             latest[time] = compute(state, time)
-        return latest[time]
+            reads[time] = 0
+        reads[time] += 1
+        if reads[time] < uses:
+            return latest[time]
+        reads.clear()
+        return latest.pop(time)
 
     return reused
 
@@ -154,11 +164,13 @@ def sampled_diagnostics(mesh: Mesh, equation: Equation) -> dict[str, Diagnostic]
         dtype=mesh.dtype,
         device=mesh.device,
     )
-    contributions = per_sample_time(equation.contributions)
+    budget_terms = ("advection", "diffusion", "forcing")
+    contributions = per_sample_time(equation.contributions, len(budget_terms))
 
-    @per_sample_time
-    def derivatives_physical(state: State, time: float) -> torch.Tensor:
+    def longitudinal_derivatives(state: State, time: float) -> torch.Tensor:
         return diagnostics.longitudinal_derivatives(mesh, state["velocity"])
+
+    derivatives_physical = per_sample_time(longitudinal_derivatives, 2)
 
     def energy_spectrum(state: State, time: float) -> torch.Tensor:
         return spectra.energy_spectrum(shells, state["velocity"])
@@ -180,10 +192,7 @@ def sampled_diagnostics(mesh: Mesh, equation: Equation) -> dict[str, Diagnostic]
 
     return {
         "energy_spectrum": energy_spectrum,
-        **{
-            f"{term}_budget_spectrum": budget_spectrum(term)
-            for term in ("advection", "diffusion", "forcing")
-        },
+        **{f"{term}_budget_spectrum": budget_spectrum(term) for term in budget_terms},
         "longitudinal_derivative_moments": derivative_moments,
         "longitudinal_derivative_counts": derivative_counts,
     }
@@ -266,7 +275,8 @@ def main() -> None:
         simulation.run(state, 0.0, END)
 
     average = output / TIME_AVERAGE_NAME
-    window_statistic(output, average, WINDOW_START, END, BLOCK_LENGTH)
+    if not average.exists():
+        window_statistic(output, average, WINDOW_START, END, BLOCK_LENGTH)
     log_window(mesh, average, viscosity)
 
 

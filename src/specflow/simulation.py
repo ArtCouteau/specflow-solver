@@ -23,12 +23,13 @@ class Simulation:
     """Equations advanced by an integrator, with time steps from a controller.
 
     ``run`` starts fresh from a given state and ``resume`` continues the latest
-    snapshot of the outputs. With outputs, the output times are the start, every
-    snapshot interval after it, and the end; steps are shortened to land on them
-    exactly. The controller proposes a time step once per state reached, and a
-    snapshot stores the time step proposed from its state. Each stateful term is
-    advanced once after every step, before the diagnostics of the step's end, and
-    every snapshot stores its term state.
+    snapshot of the outputs. With outputs, the output times are the start of the
+    directory's first run, every snapshot interval after it, and the end of each
+    run; steps are shortened to land on them exactly, so that a resumed run lands
+    on the times of the uninterrupted one. The controller proposes a time step once
+    per state reached, and a snapshot stores the time step proposed from its state.
+    Each stateful term is advanced once after every step, before the diagnostics of
+    the step's end, and every snapshot stores its term state.
     """
 
     def __init__(
@@ -61,8 +62,8 @@ class Simulation:
         outputs = self.outputs
         if outputs is None:
             return self._run(state, None, start, [end], None)
-        writer = outputs.open(self.mesh, self._equation_names())
-        stops = _output_times(start, end, outputs.snapshot_interval, False)
+        writer = outputs.open(self.mesh, self._equation_names(), start)
+        stops = _output_times(start, start, end, outputs.snapshot_interval, False)
         return self._run(state, None, start, stops, writer)
 
     def resume(self, end: float) -> dict[str, torch.Tensor]:
@@ -73,23 +74,27 @@ class Simulation:
         inference tensors.
 
         Raises:
-            ValueError: The simulation has no outputs, a stateful term has no term
-                state in the snapshot, or the snapshot holds a term state that no
-                term claims.
+            ValueError: The simulation has no outputs, a variable is stored under
+                another equation's name, a stateful term has no term state in the
+                snapshot, or the snapshot holds a term state that no term claims.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
         if outputs is None:
             raise ValueError("a simulation without outputs has nothing to resume")
         snapshot = outputs.latest_snapshot(self.mesh)
-        start = snapshot.time
-        _check_end(start, end)
+        time = snapshot.time
+        _check_end(time, end)
         self._check_state(snapshot.state)
+        self._check_equations(snapshot.equations)
         self._check_term_states(snapshot.term_states)
         self.time_step.reset(snapshot.time_step)
-        writer = outputs.open(self.mesh, self._equation_names(), resumed=True)
-        stops = _output_times(start, end, outputs.snapshot_interval, True)
-        return self._run(snapshot.state, snapshot.term_states, start, stops, writer)
+        writer = outputs.open(
+            self.mesh, self._equation_names(), snapshot.start, resumed=True
+        )
+        interval = outputs.snapshot_interval
+        stops = _output_times(snapshot.start, time, end, interval, True)
+        return self._run(snapshot.state, snapshot.term_states, time, stops, writer)
 
     def _run(
         self,
@@ -141,6 +146,15 @@ class Simulation:
                     raise ValueError(f"stateful term name {term.name!r} holds a '/'")
                 stateful.append((equation.name, term))
         return stateful
+
+    def _check_equations(self, stored: Mapping[str, str]) -> None:
+        for equation in self.equations:
+            name = stored[equation.variable]
+            if name != equation.name:
+                raise ValueError(
+                    f"variable {equation.variable!r} is stored under the equation "
+                    f"{name!r} in the latest snapshot, expected {equation.name!r}"
+                )
 
     def _check_term_states(self, term_states: TermStates) -> None:
         claimed = {f"{equation}/{term.name}" for equation, term in self._stateful_terms}
@@ -256,11 +270,13 @@ def _check_end(start: float, end: float) -> None:
 
 
 def _output_times(
-    start: float, end: float, interval: float, resumed: bool
+    start: float, time: float, end: float, interval: float, resumed: bool
 ) -> Iterator[float]:
-    index = 1 if resumed else 0
+    index = max(0, math.floor((time - start) / interval))
+    while resumed and start + index * interval - time <= LANDING_TOLERANCE * interval:
+        index += 1
     while end - (start + index * interval) > LANDING_TOLERANCE * interval:
         yield start + index * interval
         index += 1
-    if end > start or not resumed:
+    if end > time or not resumed:
         yield end

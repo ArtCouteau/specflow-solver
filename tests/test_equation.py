@@ -120,6 +120,19 @@ def test_check_projected_passes_a_solenoidal_or_a_zero_variable(scale: float) ->
     equation.check_projected(mesh, {"velocity": velocity_spectral})
 
 
+@pytest.mark.parametrize("value", [math.nan, math.inf])
+def test_check_projected_raises_for_a_variable_that_is_not_finite(
+    value: float,
+) -> None:
+    mesh = make_mesh(8, 2)
+    velocity_spectral = mesh.project(random_spectral(mesh, 2))
+    velocity_spectral[0, 1, 1] = value
+    equation = Equation("momentum", "velocity", [], projection=mesh.project)
+
+    with pytest.raises(ValueError, match="initial 'velocity' is not finite"):
+        equation.check_projected(mesh, {"velocity": velocity_spectral})
+
+
 @pytest.mark.parametrize(
     ("name", "match"),
     [

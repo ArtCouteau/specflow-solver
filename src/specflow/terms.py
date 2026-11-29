@@ -192,7 +192,8 @@ class OrnsteinUhlenbeckForcing(StatefulTerm):
     ``coefficients``, the real and imaginary parts of each component of each forced
     mode on a last axis, and ``generator``, the generator's state. The contribution
     is placed in the local spectral block once per ``advance`` and reused over the
-    stages of a step; it reads no state key.
+    stages of a step; it reads no state key. ``reset``, ``load`` and ``advance``
+    overwrite the contribution and the coefficients in place.
 
     Args:
         mesh: A 2D or 3D mesh.
@@ -239,6 +240,12 @@ class OrnsteinUhlenbeckForcing(StatefulTerm):
         modes = 2 * len(indices) - len(self._plane)
         self._deviation = amplitude / math.sqrt(modes * (mesh.dimension - 1))
         self._local_modes, self._local_indices = _local(mesh, indices)
+        self._coefficients = torch.empty((*self._directions.shape, 2), dtype=mesh.dtype)
+        self._contribution_spectral = torch.zeros(
+            (mesh.dimension, *mesh.spectral_shape),
+            dtype=mesh.complex_dtype,
+            device=mesh.device,
+        )
         self._generator = torch.Generator()
         self.reset()
 
@@ -262,34 +269,43 @@ class OrnsteinUhlenbeckForcing(StatefulTerm):
 
     @override
     def load(self, term_state: Mapping[str, torch.Tensor]) -> None:
+        expected = {"coefficients", "generator"}
+        for key in sorted(expected - term_state.keys()):
+            raise ValueError(f"forcing term state is missing the key {key!r}")
+        for key in sorted(term_state.keys() - expected):
+            raise ValueError(f"forcing term state holds the unexpected key {key!r}")
         coefficients = term_state["coefficients"]
         if coefficients.shape != self._coefficients.shape:
             raise ValueError(
                 f"coefficients have shape {tuple(coefficients.shape)}, expected "
                 f"{tuple(self._coefficients.shape)}"
             )
-        self._generator.set_state(term_state["generator"].clone())
-        self._coefficients = torch.empty_like(self._coefficients).copy_(coefficients)
+        generator = term_state["generator"]
+        if generator.dtype != torch.uint8:
+            raise ValueError(
+                f"generator state has dtype {generator.dtype}, expected torch.uint8"
+            )
+        self._generator.set_state(generator.clone())
+        self._coefficients.copy_(coefficients)
         self._place()
 
     @override
     def reset(self) -> None:
         self._generator.manual_seed(self._seed)
-        self._coefficients = self._noise().mul_(self._deviation)
+        self._coefficients.copy_(self._noise()).mul_(self._deviation)
         self._place()
 
     @override
     def advance(self, time_step: float) -> None:
         ratio = time_step / self._correlation_time
         gain = self._deviation * math.sqrt(-math.expm1(-2 * ratio))
-        self._coefficients = (
-            self._noise().mul_(gain).add_(self._coefficients, alpha=math.exp(-ratio))
-        )
+        noise = self._noise().mul_(gain)
+        self._coefficients.mul_(math.exp(-ratio)).add_(noise)
         self._place()
 
     @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
-        return self._contribution
+        return self._contribution_spectral
 
     def _noise(self) -> torch.Tensor:
         directions = self._directions
@@ -305,15 +321,10 @@ class OrnsteinUhlenbeckForcing(StatefulTerm):
         return noise
 
     def _place(self) -> None:
-        mesh = self._mesh
         local = torch.view_as_complex(self._coefficients)[:, self._local_modes]
-        contribution = torch.zeros(
-            (mesh.dimension, *mesh.spectral_shape),
-            dtype=mesh.complex_dtype,
-            device=mesh.device,
-        )
-        contribution[(slice(None), *self._local_indices)] = local.to(mesh.device)
-        self._contribution = contribution
+        contribution_spectral = self._contribution_spectral.zero_()
+        index = (slice(None), *self._local_indices)
+        contribution_spectral[index] = local.to(self._mesh.device)
 
 
 def _global_integers(mesh: Mesh) -> torch.Tensor:

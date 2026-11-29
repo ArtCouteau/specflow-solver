@@ -219,3 +219,13 @@ def test_invalid_cfl_time_step_parameters_raise(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         CFLTimeStep("velocity", target, initial, max_growth)
+
+
+@pytest.mark.parametrize("initial", [0.0, -INITIAL, math.inf, math.nan])
+def test_reset_with_an_initial_time_step_not_positive_and_finite_raises(
+    initial: float,
+) -> None:
+    time_step = CFLTimeStep("velocity", TARGET, INITIAL)
+
+    with pytest.raises(ValueError, match="initial time step"):
+        time_step.reset(initial)
