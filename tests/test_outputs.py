@@ -57,9 +57,7 @@ def exact_dissipation(time: float) -> float:
     )
 
 
-def energy_outputs(
-    mesh: Mesh, path: Path, diagnostics_interval: int = 1, resume: bool = False
-) -> Outputs:
+def energy_outputs(mesh: Mesh, path: Path, diagnostics_interval: int = 1) -> Outputs:
     def energy(state: State, time: float) -> torch.Tensor:
         return diagnostics.kinetic_energy(mesh, state["velocity"])
 
@@ -67,7 +65,7 @@ def energy_outputs(
         return diagnostics.dissipation(mesh, state["velocity"], VISCOSITY)
 
     named = {"energy": energy, "dissipation": dissipation}
-    return Outputs(path, INTERVAL, named, diagnostics_interval, resume)
+    return Outputs(path, INTERVAL, named, diagnostics_interval)
 
 
 def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
@@ -282,9 +280,7 @@ def test_resume_continues_numbering_and_time_series(tmp_path: Path) -> None:
     make_simulation(mesh, energy_outputs(mesh, tmp_path / "whole")).run(initial, 0, 1)
     make_simulation(mesh, energy_outputs(mesh, tmp_path / "split")).run(initial, 0, 0.5)
 
-    outputs = energy_outputs(mesh, tmp_path / "split", resume=True)
-    latest = outputs.latest_snapshot(mesh)
-    final = make_simulation(mesh, outputs).run(latest.state, latest.time, 1)
+    final = make_simulation(mesh, energy_outputs(mesh, tmp_path / "split")).resume(1)
 
     whole = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "whole")]
     split = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "split")]
@@ -297,7 +293,7 @@ def test_resume_continues_numbering_and_time_series(tmp_path: Path) -> None:
         assert torch.equal(split_series[name], column)
 
 
-def spectrum_outputs(mesh: Mesh, path: Path, resume: bool = False) -> Outputs:
+def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:
     shells = Shells(mesh)
 
     def energy(state: State, time: float) -> torch.Tensor:
@@ -307,7 +303,7 @@ def spectrum_outputs(mesh: Mesh, path: Path, resume: bool = False) -> Outputs:
         return spectra.energy_spectrum(shells, state["velocity"])
 
     named = {"energy": energy}
-    return Outputs(path, INTERVAL, named, resume=resume, sampled={"spectrum": spectrum})
+    return Outputs(path, INTERVAL, named, sampled={"spectrum": spectrum})
 
 
 def exact_spectrum(time: float) -> list[float]:
@@ -366,9 +362,7 @@ def test_resume_keeps_the_sampled_diagnostics_of_a_whole_run(tmp_path: Path) -> 
         initial, 0, 0.5
     )
 
-    outputs = spectrum_outputs(mesh, tmp_path / "split", resume=True)
-    latest = outputs.latest_snapshot(mesh)
-    make_simulation(mesh, outputs).run(latest.state, latest.time, 1)
+    make_simulation(mesh, spectrum_outputs(mesh, tmp_path / "split")).resume(1)
 
     for whole, split in zip(
         snapshot_paths(tmp_path / "whole"),
@@ -394,13 +388,11 @@ def test_resume_with_other_sampled_diagnostics_raises(
         tmp_path,
         INTERVAL,
         outputs.diagnostics,
-        resume=True,
         sampled={name: spectrum for name in names},
     )
-    latest = other.latest_snapshot(mesh)
 
     with pytest.raises(ValueError, match="sampled diagnostics"):
-        make_simulation(mesh, other).run(latest.state, latest.time, 1)
+        make_simulation(mesh, other).resume(1)
 
 
 def test_a_non_finite_sampled_diagnostic_raises_with_its_step_and_time(
@@ -447,9 +439,7 @@ def test_resume_after_a_failed_output_time_continues_the_time_series(
             initial, 0, 1
         )
 
-    outputs = energy_outputs(mesh, tmp_path / "split", resume=True)
-    latest = outputs.latest_snapshot(mesh)
-    make_simulation(mesh, outputs).run(latest.state, latest.time, 1)
+    make_simulation(mesh, energy_outputs(mesh, tmp_path / "split")).resume(1)
 
     whole_series = read_time_series(tmp_path / "whole")
     split_series = read_time_series(tmp_path / "split")
@@ -470,11 +460,8 @@ def test_resume_with_time_series_rows_past_the_latest_snapshot_raises(
             assert isinstance(dataset, h5py.Dataset)
             dataset.resize(dataset.shape[0] + 1, axis=0)
             dataset[-1] = 7 if name == "step" else 0.0
-    outputs = energy_outputs(mesh, tmp_path, resume=True)
-    latest = outputs.latest_snapshot(mesh)
-
     with pytest.raises(ValueError, match="step 7"):
-        make_simulation(mesh, outputs).run(latest.state, latest.time, 1)
+        make_simulation(mesh, energy_outputs(mesh, tmp_path)).resume(1)
 
 
 def test_a_run_failing_before_its_first_snapshot_leaves_the_directory_fresh(
@@ -499,22 +486,35 @@ def test_a_run_failing_before_its_first_snapshot_leaves_the_directory_fresh(
 
 def test_resume_from_a_directory_without_snapshots_raises(tmp_path: Path) -> None:
     mesh = make_mesh()
-    outputs = Outputs(tmp_path, INTERVAL, resume=True)
 
     with pytest.raises(FileNotFoundError, match="no snapshot"):
-        make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 0, 1)
+        make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(1)
+
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_resume_from_another_time_than_the_latest_snapshot_raises(
-    tmp_path: Path,
-) -> None:
+def test_resume_without_outputs_raises() -> None:
+    mesh = make_mesh()
+    equation = Equation(
+        "momentum",
+        "velocity",
+        [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
+    )
+    simulation = Simulation(mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP))
+
+    with pytest.raises(ValueError, match="outputs"):
+        simulation.resume(1)
+
+
+def test_resume_to_an_end_before_the_latest_snapshot_raises(tmp_path: Path) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
     make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(initial, 0, 0.5)
-    outputs = Outputs(tmp_path, INTERVAL, resume=True)
 
-    with pytest.raises(ValueError, match="latest snapshot"):
-        make_simulation(mesh, outputs).run(initial, 0, 1)
+    with pytest.raises(ValueError, match="before start"):
+        make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(0.25)
+
+    assert len(snapshot_paths(tmp_path)) == 3
 
 
 def test_resume_with_other_diagnostics_raises(tmp_path: Path) -> None:
@@ -522,11 +522,8 @@ def test_resume_with_other_diagnostics_raises(tmp_path: Path) -> None:
     make_simulation(mesh, energy_outputs(mesh, tmp_path)).run(
         {"velocity": exact_spectral(mesh, 0)}, 0, 0.5
     )
-    outputs = Outputs(tmp_path, INTERVAL, resume=True)
-    latest = outputs.latest_snapshot(mesh)
-
     with pytest.raises(ValueError, match="diagnostics"):
-        make_simulation(mesh, outputs).run(latest.state, latest.time, 1)
+        make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(1)
 
 
 def test_a_non_finite_diagnostic_raises_with_its_step_and_time(

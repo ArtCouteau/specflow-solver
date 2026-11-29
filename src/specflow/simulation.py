@@ -22,10 +22,11 @@ logger = logging.getLogger(__name__)
 class Simulation:
     """Equations advanced by an integrator, with time steps from a controller.
 
-    With outputs, the output times are the start, every snapshot interval after it,
-    and the end; steps are shortened to land on them exactly. The controller proposes
-    a time step once per state reached, and a snapshot stores the time step proposed
-    from its state.
+    ``run`` starts fresh from a given state and ``resume`` continues the latest
+    snapshot of the outputs. With outputs, the output times are the start, every
+    snapshot interval after it, and the end; steps are shortened to land on them
+    exactly. The controller proposes a time step once per state reached, and a
+    snapshot stores the time step proposed from its state.
     """
 
     def __init__(
@@ -46,26 +47,57 @@ class Simulation:
     def run(self, state: State, start: float, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, integrated from ``state`` at ``start``.
 
+        The run starts fresh: its outputs refuse a directory that holds snapshots.
         The tensors of ``state`` are copied once and never modified; the run executes
         under inference mode, so the returned tensors are inference tensors.
         """
-        if not end >= start:
-            raise ValueError(f"end {end} is before start {start}")
+        _check_end(start, end)
         self._check_state(state)
         self.time_step.reset()
+        outputs = self.outputs
+        if outputs is None:
+            return self._run(state, start, [end], None)
+        writer = outputs.open(self.mesh, self._equation_names())
+        stops = _output_times(start, end, outputs.snapshot_interval, False)
+        return self._run(state, start, stops, writer)
+
+    def resume(self, end: float) -> dict[str, torch.Tensor]:
+        """Return the state at ``end``, continuing the latest snapshot of the outputs.
+
+        The run starts from the snapshot's state, time and proposed time step, and
+        executes under inference mode, so the returned tensors are inference tensors.
+
+        Raises:
+            ValueError: The simulation has no outputs.
+            FileNotFoundError: The output directory holds no snapshot.
+        """
+        outputs = self.outputs
+        if outputs is None:
+            raise ValueError("a simulation without outputs has nothing to resume")
+        snapshot = outputs.latest_snapshot(self.mesh)
+        start = snapshot.time
+        _check_end(start, end)
+        self._check_state(snapshot.state)
+        self.time_step.reset(snapshot.time_step)
+        writer = outputs.open(self.mesh, self._equation_names(), resumed=True)
+        stops = _output_times(start, end, outputs.snapshot_interval, True)
+        return self._run(snapshot.state, start, stops, writer)
+
+    def _run(
+        self,
+        state: State,
+        start: float,
+        stops: Iterable[float],
+        writer: OutputWriter | None,
+    ) -> dict[str, torch.Tensor]:
         with torch.inference_mode():
             owned = {key: tensor.clone() for key, tensor in state.items()}
             stepper = self.integrator.start(self.equations, owned)
-            if self.outputs is None:
-                self._integrate(stepper, owned, start, [end], None)
-            else:
-                equations = {e.variable: e.name for e in self.equations}
-                writer = self.outputs.open(self.mesh, start, equations)
-                stops = _output_times(
-                    start, end, self.outputs.snapshot_interval, writer.resumed
-                )
-                self._integrate(stepper, owned, start, stops, writer)
+            self._integrate(stepper, owned, start, stops, writer)
         return owned
+
+    def _equation_names(self) -> dict[str, str]:
+        return {equation.variable: equation.name for equation in self.equations}
 
     def _check_consistency(self) -> dict[str, tuple[int, ...] | None]:
         names: set[str] = set()
@@ -168,6 +200,11 @@ class Simulation:
                 f"CFL number is not finite at step {step}, time {time:.6g}"
             )
         return proposed
+
+
+def _check_end(start: float, end: float) -> None:
+    if not end >= start:
+        raise ValueError(f"end {end} is before start {start}")
 
 
 def _output_times(

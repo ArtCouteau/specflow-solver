@@ -17,8 +17,13 @@ from specflow.terms import State
 class TimeStepController(Protocol):
     """The interface every time-step controller provides to the simulation."""
 
-    def reset(self) -> None:
-        """Forget earlier proposals, so that the next one is a run's first."""
+    def reset(self, initial: float | None = None) -> None:
+        """Forget earlier proposals, so that the next one is a run's first.
+
+        Args:
+            initial: The first time step of the run, for a controller that takes
+                one, in place of its own.
+        """
         ...
 
     def propose(self, mesh: Mesh, state: State) -> float:
@@ -42,7 +47,7 @@ class FixedTimeStep(TimeStepController):
             raise ValueError(f"time step must be positive and finite, got {self.value}")
 
     @override
-    def reset(self) -> None:
+    def reset(self, initial: float | None = None) -> None:
         pass
 
     @override
@@ -59,15 +64,15 @@ class CFLTimeStep(TimeStepController):
     r"""A time step adapted to a target CFL number.
 
     The CFL number is $C = \Delta t \max \sum_i |u_i| / \Delta x$. The first
-    proposal of every run is ``initial``, so a run resumed from a snapshot with its
-    stored time step proposes what the uninterrupted run proposed. Each later
-    proposal multiplies the previous one by ``target`` over its CFL number at the
-    current state, capped at ``max_growth``.
+    proposal of every run is ``initial``, or the time step given to ``reset``, so a
+    run resumed from a snapshot with its stored time step proposes what the
+    uninterrupted run proposed. Each later proposal multiplies the previous one by
+    ``target`` over its CFL number at the current state, capped at ``max_growth``.
 
     Args:
         variable: The state key of the velocity.
         target: The CFL number aimed at.
-        initial: The first time step of every run.
+        initial: The first time step of every run that ``reset`` gives none.
         max_growth: The largest ratio between two successive time steps.
     """
 
@@ -94,8 +99,8 @@ class CFLTimeStep(TimeStepController):
         return self._cfl_number
 
     @override
-    def reset(self) -> None:
-        self._time_step = self.initial
+    def reset(self, initial: float | None = None) -> None:
+        self._time_step = self.initial if initial is None else initial
         self._cfl_number = None
 
     @override
