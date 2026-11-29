@@ -57,8 +57,6 @@ class Outputs:
         diagnostics: Functions of (state, time), by name, written to the time series.
         diagnostics_interval: The number of steps between diagnostic evaluations,
             which happen on the steps that are multiples of it.
-        resume: Continue from the latest snapshot of the directory, instead of
-            refusing a directory that holds snapshots.
         sampled: Functions of (state, time), by name, evaluated at each sample
             time, which is each output time, and written into its snapshot. Their
             names are disjoint from those of ``diagnostics``, and no name of
@@ -71,7 +69,6 @@ class Outputs:
         snapshot_interval: float,
         diagnostics: Mapping[str, Diagnostic] | None = None,
         diagnostics_interval: int = 1,
-        resume: bool = False,
         sampled: Mapping[str, Diagnostic] | None = None,
     ) -> None:
         if not (math.isfinite(snapshot_interval) and snapshot_interval > 0):
@@ -87,7 +84,6 @@ class Outputs:
         self.snapshot_interval = snapshot_interval
         self.diagnostics = dict(diagnostics or {})
         self.diagnostics_interval = diagnostics_interval
-        self.resume = resume
         self.sampled = dict(sampled or {})
         for name in RESERVED_NAMES:
             if name in self.diagnostics:
@@ -108,13 +104,15 @@ class Outputs:
         return load_snapshot(_latest_snapshot_path(self.path), mesh)
 
     def open(
-        self, mesh: Mesh, time: float, equations: Mapping[str, str]
+        self, mesh: Mesh, equations: Mapping[str, str], resumed: bool = False
     ) -> "OutputWriter":
-        """Return the writer of a run starting at ``time``, checking the directory.
+        """Return the writer of a run, checking the directory.
 
         ``equations`` maps each variable to the name of the equation evolving it.
+        A fresh run refuses a directory that holds snapshots or a time series; a
+        resumed run continues the latest snapshot.
         """
-        return OutputWriter(self, mesh, time, equations)
+        return OutputWriter(self, mesh, equations, resumed)
 
 
 class OutputWriter:
@@ -128,8 +126,8 @@ class OutputWriter:
         self,
         outputs: Outputs,
         mesh: Mesh,
-        time: float,
         equations: Mapping[str, str],
+        resumed: bool,
     ) -> None:
         self._outputs = outputs
         self._mesh = mesh
@@ -142,9 +140,9 @@ class OutputWriter:
         self._buffers: dict[str, list[torch.Tensor]] = {
             name: [] for name in outputs.diagnostics
         }
-        self.resumed = outputs.resume
-        if self.resumed:
-            self.step, self._index = self._check_resume(time)
+        self.resumed = resumed
+        if resumed:
+            self.step, self._index = self._check_resume()
         else:
             self.step, self._index = 0, 0
             self._check_fresh()
@@ -223,18 +221,12 @@ class OutputWriter:
                 f"directory"
             )
 
-    def _check_resume(self, time: float) -> tuple[int, int]:
+    def _check_resume(self) -> tuple[int, int]:
         latest = _latest_snapshot_path(self._outputs.path)
         with h5py.File(latest, "r") as snapshot:
-            latest_time = _number(snapshot.attrs, "time")
             latest_step = int(_number(snapshot.attrs, "step"))
             group = snapshot.get("diagnostics")
             sampled = set(group) if isinstance(group, h5py.Group) else set[str]()
-        if time != latest_time:
-            raise ValueError(
-                f"a resumed run must start at the latest snapshot's time "
-                f"{latest_time}, got {time}"
-            )
         with h5py.File(self._time_series, "r") as series:
             stored = set(series) - set(RESERVED_NAMES)
             steps = _read(series, "step") if "step" in series else torch.zeros(0)

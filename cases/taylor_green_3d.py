@@ -169,19 +169,16 @@ def main() -> None:
         output,
         SNAPSHOT_INTERVAL,
         named,
-        resume=arguments.resume,
         sampled=sampled_diagnostics(mesh, equation),
     )
+    time_step = CFLTimeStep("velocity", CFL_TARGET, INITIAL_TIME_STEP)
+    simulation = Simulation(mesh, [equation], IFRK4(), time_step, outputs)
     if arguments.resume:
-        snapshot = outputs.latest_snapshot(mesh)
-        state, start, initial = snapshot.state, snapshot.time, snapshot.time_step
+        simulation.resume(END)
     else:
         velocity_physical = flows.taylor_green_3d_physical(mesh)
         state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
-        start, initial = 0.0, INITIAL_TIME_STEP
-    time_step = CFLTimeStep("velocity", CFL_TARGET, initial)
-    simulation = Simulation(mesh, [equation], IFRK4(), time_step, outputs)
-    simulation.run(state, start, END)
+        simulation.run(state, 0.0, END)
 
     peak_time, peak_dissipation = series_peak(output, "dissipation")
     reference_time, reference_dissipation = reference_peak()
