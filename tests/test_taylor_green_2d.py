@@ -39,7 +39,7 @@ def run(
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
         Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("velocity", terms, projection=mesh.project)
+    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
     simulation = Simulation(mesh, [equation], integrator, FixedTimeStep(time_step))
     state = {"velocity": exact_spectral(mesh, start)}
 

@@ -39,7 +39,7 @@ def norm(field_spectral: torch.Tensor) -> float:
 def relative_error(integrator: Integrator, time_step: float) -> float:
     mesh = Mesh(POINTS, 2 * math.pi, 1, SerialDecomposition(POINTS, 1))
     terms = [Diffusion(mesh, "scalar", DIFFUSIVITY), Rotation()]
-    equation = Equation("scalar", terms)
+    equation = Equation("transport", "scalar", terms)
     simulation = Simulation(mesh, [equation], integrator, FixedTimeStep(time_step))
     initial_physical = flows.diffusion_1d_physical(mesh, AMPLITUDES, DIFFUSIVITY, 0.0)
     initial_spectral = mesh.decomposition.to_spectral(initial_physical)

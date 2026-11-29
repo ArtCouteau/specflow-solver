@@ -1,7 +1,8 @@
 """Snapshots and the diagnostics time series of a simulation, in one directory.
 
 Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
-spectral state under ``state/<key>`` with the metadata as attributes: ``time``,
+spectral state, each variable under ``state/<equation>/<variable>`` with the name
+of the equation evolving it, and the metadata as attributes: ``time``,
 ``step``, ``time_step`` (the time step proposed from the snapshot's state),
 ``points``, ``length``, ``dimension``, ``dtype`` and ``commit`` (empty unless the
 package is the ``src/specflow`` of a git checkout). A snapshot also holds each
@@ -106,9 +107,14 @@ class Outputs:
         """Return the latest snapshot of the directory, loaded onto the mesh."""
         return load_snapshot(_latest_snapshot_path(self.path), mesh)
 
-    def open(self, mesh: Mesh, time: float) -> "OutputWriter":
-        """Return the writer of a run starting at ``time``, checking the directory."""
-        return OutputWriter(self, mesh, time)
+    def open(
+        self, mesh: Mesh, time: float, equations: Mapping[str, str]
+    ) -> "OutputWriter":
+        """Return the writer of a run starting at ``time``, checking the directory.
+
+        ``equations`` maps each variable to the name of the equation evolving it.
+        """
+        return OutputWriter(self, mesh, time, equations)
 
 
 class OutputWriter:
@@ -118,9 +124,16 @@ class OutputWriter:
     continues from the latest snapshot, already written at its start time.
     """
 
-    def __init__(self, outputs: Outputs, mesh: Mesh, time: float) -> None:
+    def __init__(
+        self,
+        outputs: Outputs,
+        mesh: Mesh,
+        time: float,
+        equations: Mapping[str, str],
+    ) -> None:
         self._outputs = outputs
         self._mesh = mesh
+        self._equations = dict(equations)
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
         self._time_series = outputs.path / TIME_SERIES_NAME
@@ -183,7 +196,10 @@ class OutputWriter:
                     }
                 )
                 for key, tensor in gathered.items():
-                    snapshot.create_dataset(f"state/{key}", data=tensor.cpu().numpy())
+                    snapshot.create_dataset(
+                        f"state/{self._equations[key]}/{key}",
+                        data=tensor.cpu().numpy(),
+                    )
                 for name, tensor in sampled.items():
                     snapshot.create_dataset(f"diagnostics/{name}", data=tensor.numpy())
                 for name, tensor in self._shells.items():
@@ -280,7 +296,7 @@ class OutputWriter:
 
 
 def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
-    """Return a snapshot, its state scattered onto the mesh's device.
+    """Return a snapshot, its state by variable, scattered onto the mesh's device.
 
     Raises:
         ValueError: The snapshot was written on a mesh of other points, length,
@@ -303,16 +319,29 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
                 raise ValueError(
                     f"snapshot {path} has {name} {stored[name]}, expected {value}"
                 )
-        group = snapshot["state"]
-        if not isinstance(group, h5py.Group):
-            raise ValueError(f"snapshot {path} holds no state group")
-        state = {str(key): _load_field(group, str(key), mesh) for key in group}
+        state: dict[str, torch.Tensor] = {}
+        for equation in _groups(snapshot, "state", path).values():
+            for key in equation:
+                state[str(key)] = _load_field(equation, str(key), mesh)
         return Snapshot(
             state,
             _number(attrs, "time"),
             int(_number(attrs, "step")),
             _number(attrs, "time_step"),
         )
+
+
+def _groups(group: h5py.Group, name: str, path: Path) -> dict[str, h5py.Group]:
+    parent = group.get(name)
+    if not isinstance(parent, h5py.Group):
+        raise ValueError(f"snapshot {path} holds no {name} group")
+    groups: dict[str, h5py.Group] = {}
+    for key in parent:
+        child = parent[key]
+        if not isinstance(child, h5py.Group):
+            raise ValueError(f"snapshot {path} entry {name}/{key} is not a group")
+        groups[str(key)] = child
+    return groups
 
 
 def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:

@@ -65,7 +65,9 @@ def exact_spectrum(time: float) -> torch.Tensor:
 
 def run(mesh: Mesh, outputs: Outputs, end: float) -> None:
     equation = Equation(
-        "velocity", [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))]
+        "momentum",
+        "velocity",
+        [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
     simulation = Simulation(
         mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs

@@ -39,7 +39,7 @@ def make_simulation(mesh: Mesh, equations: Sequence[Equation]) -> Simulation:
 
 
 def scalar_equation(mesh: Mesh) -> Equation:
-    return Equation("scalar", [Diffusion(mesh, "scalar", 0.1)])
+    return Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.1)])
 
 
 def zeros_spectral(mesh: Mesh, *components: int) -> torch.Tensor:
@@ -88,14 +88,26 @@ def test_a_key_evolved_by_no_equation_raises() -> None:
 
 def test_a_key_evolved_by_two_equations_raises() -> None:
     mesh = make_mesh()
+    other = Equation("other", "scalar", [Diffusion(mesh, "scalar", 0.2)])
 
     with pytest.raises(ValueError, match="scalar.*more than one equation"):
-        make_simulation(mesh, [scalar_equation(mesh), scalar_equation(mesh)])
+        make_simulation(mesh, [scalar_equation(mesh), other])
+
+
+def test_two_equations_with_one_name_raise() -> None:
+    mesh = make_mesh()
+    equations = [
+        Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.1)]),
+        Equation("transport", "other", [Diffusion(mesh, "other", 0.1)]),
+    ]
+
+    with pytest.raises(ValueError, match="equation name 'transport'.*twice"):
+        make_simulation(mesh, equations)
 
 
 def test_a_read_key_that_no_equation_evolves_raises() -> None:
     mesh = make_mesh()
-    equation = Equation("scalar", [Reader("velocity", (1,))])
+    equation = Equation("transport", "scalar", [Reader("velocity", (1,))])
 
     with pytest.raises(ValueError, match="velocity.*no equation"):
         make_simulation(mesh, [equation])
@@ -106,7 +118,7 @@ def test_terms_reading_a_key_with_different_component_shapes_raise() -> None:
     terms = [Diffusion(mesh, "scalar", 0.1), Reader("scalar", (1,))]
 
     with pytest.raises(ValueError, match="scalar.*component shapes"):
-        make_simulation(mesh, [Equation("scalar", terms)])
+        make_simulation(mesh, [Equation("transport", "scalar", terms)])
 
 
 def test_two_terms_with_one_name_raise() -> None:
@@ -114,7 +126,7 @@ def test_two_terms_with_one_name_raise() -> None:
     terms = [Diffusion(mesh, "scalar", 0.1), Diffusion(mesh, "scalar", 0.2)]
 
     with pytest.raises(ValueError, match="diffusion.*twice"):
-        make_simulation(mesh, [Equation("scalar", terms)])
+        make_simulation(mesh, [Equation("transport", "scalar", terms)])
 
 
 def test_a_linear_term_of_another_variable_raises() -> None:
@@ -122,7 +134,7 @@ def test_a_linear_term_of_another_variable_raises() -> None:
     terms = [Diffusion(mesh, "other", 0.1)]
 
     with pytest.raises(ValueError, match="linear term.*other"):
-        make_simulation(mesh, [Equation("scalar", terms)])
+        make_simulation(mesh, [Equation("transport", "scalar", terms)])
 
 
 @pytest.mark.parametrize(
@@ -132,7 +144,9 @@ def test_a_linear_term_of_another_variable_raises() -> None:
 )
 def test_a_wrong_shape_raises(shape: tuple[int, ...]) -> None:
     mesh = make_mesh()
-    equation = Equation("scalar", [Diffusion(mesh, "scalar", 0.1, components=(2,))])
+    equation = Equation(
+        "transport", "scalar", [Diffusion(mesh, "scalar", 0.1, components=(2,))]
+    )
     simulation = make_simulation(mesh, [equation])
     state = {"scalar": torch.zeros(shape, dtype=mesh.complex_dtype)}
 
@@ -142,7 +156,7 @@ def test_a_wrong_shape_raises(shape: tuple[int, ...]) -> None:
 
 def test_a_wrong_shape_of_a_key_no_term_reads_raises() -> None:
     mesh = make_mesh(2)
-    simulation = make_simulation(mesh, [Equation("scalar", [])])
+    simulation = make_simulation(mesh, [Equation("transport", "scalar", [])])
     state = {"scalar": torch.zeros(8, 8, dtype=mesh.complex_dtype)}
 
     with pytest.raises(ValueError, match="scalar.*shape"):
@@ -192,7 +206,7 @@ def gradient_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 def test_an_initial_state_that_is_not_divergence_free_raises() -> None:
     mesh = make_mesh(2)
-    equation = Equation("velocity", [], projection=mesh.project)
+    equation = Equation("momentum", "velocity", [], projection=mesh.project)
     simulation = make_simulation(mesh, [equation])
     velocity_spectral = gradient_velocity_spectral(mesh)
     solenoidal_spectral = mesh.project(velocity_spectral.flip(-3))
@@ -204,7 +218,7 @@ def test_an_initial_state_that_is_not_divergence_free_raises() -> None:
 
 def test_a_divergence_free_initial_state_runs() -> None:
     mesh = make_mesh(2)
-    equation = Equation("velocity", [], projection=mesh.project)
+    equation = Equation("momentum", "velocity", [], projection=mesh.project)
     simulation = make_simulation(mesh, [equation])
     velocity_spectral = mesh.project(gradient_velocity_spectral(mesh).flip(-3))
 
@@ -215,7 +229,7 @@ def test_a_divergence_free_initial_state_runs() -> None:
 
 def test_an_unprojected_variable_need_not_be_divergence_free() -> None:
     mesh = make_mesh(2)
-    simulation = make_simulation(mesh, [Equation("velocity", [])])
+    simulation = make_simulation(mesh, [Equation("momentum", "velocity", [])])
     velocity_spectral = gradient_velocity_spectral(mesh)
 
     final = simulation.run({"velocity": velocity_spectral}, 0.0, 0.1)

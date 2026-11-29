@@ -1,6 +1,7 @@
 """The evolution law of one variable: a sum of terms, optionally projected."""
 
 import math
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import torch
@@ -11,10 +12,13 @@ from specflow.terms import LinearTerm, NonlinearTerm, State, Term
 
 type Projection = Callable[[torch.Tensor], torch.Tensor]
 
+SNAKE_CASE = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
+
 
 class Equation:
     """The tendency of one variable: its linear operator plus its nonlinear tendency.
 
+    ``name`` is snake_case and names the equation's group in a snapshot.
     ``linear_operator`` is the sum of the linear terms' multipliers, zero without
     linear terms. Only the nonlinear tendency and the contributions are projected;
     the linear operator commutes with the projection. ``reads`` merges the terms'
@@ -23,10 +27,12 @@ class Equation:
 
     def __init__(
         self,
+        name: str,
         variable: str,
         terms: Sequence[Term],
         projection: Projection | None = None,
     ) -> None:
+        self.name = name
         self.variable = variable
         self.terms = tuple(terms)
         self.projection = projection
@@ -37,6 +43,12 @@ class Equation:
         self.linear_operator = _sum_multipliers(self._linear_terms)
 
     def _validate(self) -> None:
+        if not self.name:
+            raise ValueError("equation name is empty")
+        if "/" in self.name:
+            raise ValueError(f"equation name {self.name!r} holds a '/'")
+        if not SNAKE_CASE.fullmatch(self.name):
+            raise ValueError(f"equation name {self.name!r} is not snake_case")
         names: set[str] = set()
         for term in self.terms:
             if term.name in names:
