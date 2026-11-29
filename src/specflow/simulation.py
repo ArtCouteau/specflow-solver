@@ -3,15 +3,15 @@
 import logging
 import math
 import time as clock
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 import torch
 
 from specflow.equation import Equation, merge_reads
 from specflow.integrators import Integrator, Stepper
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, OutputWriter
-from specflow.terms import State
+from specflow.outputs import Outputs, OutputWriter, TermStates
+from specflow.terms import State, StatefulTerm
 from specflow.time_step import TimeStepController
 
 LANDING_TOLERANCE = 1e-10
@@ -26,7 +26,9 @@ class Simulation:
     snapshot of the outputs. With outputs, the output times are the start, every
     snapshot interval after it, and the end; steps are shortened to land on them
     exactly. The controller proposes a time step once per state reached, and a
-    snapshot stores the time step proposed from its state.
+    snapshot stores the time step proposed from its state. Each stateful term is
+    advanced once after every step, before the diagnostics of the step's end, and
+    every snapshot stores its term state.
     """
 
     def __init__(
@@ -43,32 +45,37 @@ class Simulation:
         self.time_step = time_step
         self.outputs = outputs
         self._components = self._check_consistency()
+        self._stateful_terms = self._find_stateful_terms()
 
     def run(self, state: State, start: float, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, integrated from ``state`` at ``start``.
 
-        The run starts fresh: its outputs refuse a directory that holds snapshots.
-        The tensors of ``state`` are copied once and never modified; the run executes
-        under inference mode, so the returned tensors are inference tensors.
+        The run starts fresh: it resets every term state, and its outputs refuse a
+        directory that holds snapshots. The tensors of ``state`` are copied once and
+        never modified; the run executes under inference mode, so the returned
+        tensors are inference tensors.
         """
         _check_end(start, end)
         self._check_state(state)
         self.time_step.reset()
         outputs = self.outputs
         if outputs is None:
-            return self._run(state, start, [end], None)
+            return self._run(state, None, start, [end], None)
         writer = outputs.open(self.mesh, self._equation_names())
         stops = _output_times(start, end, outputs.snapshot_interval, False)
-        return self._run(state, start, stops, writer)
+        return self._run(state, None, start, stops, writer)
 
     def resume(self, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, continuing the latest snapshot of the outputs.
 
-        The run starts from the snapshot's state, time and proposed time step, and
-        executes under inference mode, so the returned tensors are inference tensors.
+        The run starts from the snapshot's state, time, proposed time step and term
+        states, and executes under inference mode, so the returned tensors are
+        inference tensors.
 
         Raises:
-            ValueError: The simulation has no outputs.
+            ValueError: The simulation has no outputs, a stateful term has no term
+                state in the snapshot, or the snapshot holds a term state that no
+                term claims.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -78,19 +85,26 @@ class Simulation:
         start = snapshot.time
         _check_end(start, end)
         self._check_state(snapshot.state)
+        self._check_term_states(snapshot.term_states)
         self.time_step.reset(snapshot.time_step)
         writer = outputs.open(self.mesh, self._equation_names(), resumed=True)
         stops = _output_times(start, end, outputs.snapshot_interval, True)
-        return self._run(snapshot.state, start, stops, writer)
+        return self._run(snapshot.state, snapshot.term_states, start, stops, writer)
 
     def _run(
         self,
         state: State,
+        term_states: TermStates | None,
         start: float,
         stops: Iterable[float],
         writer: OutputWriter | None,
     ) -> dict[str, torch.Tensor]:
         with torch.inference_mode():
+            for equation, term in self._stateful_terms:
+                if term_states is None:
+                    term.reset()
+                else:
+                    term.load(term_states[equation][term.name])
             owned = {key: tensor.clone() for key, tensor in state.items()}
             stepper = self.integrator.start(self.equations, owned)
             self._integrate(stepper, owned, start, stops, writer)
@@ -116,6 +130,38 @@ class Simulation:
             if key not in variables:
                 raise ValueError(f"terms read {key!r}, which no equation evolves")
         return {variable: reads.get(variable) for variable in variables}
+
+    def _find_stateful_terms(self) -> list[tuple[str, StatefulTerm]]:
+        stateful: list[tuple[str, StatefulTerm]] = []
+        for equation in self.equations:
+            for term in equation.terms:
+                if not isinstance(term, StatefulTerm):
+                    continue
+                if "/" in term.name:
+                    raise ValueError(f"stateful term name {term.name!r} holds a '/'")
+                stateful.append((equation.name, term))
+        return stateful
+
+    def _check_term_states(self, term_states: TermStates) -> None:
+        claimed = {f"{equation}/{term.name}" for equation, term in self._stateful_terms}
+        stored = {
+            f"{equation}/{term}"
+            for equation, terms in term_states.items()
+            for term in terms
+        }
+        for name in sorted(claimed - stored):
+            raise ValueError(f"term {name} has no term state in the latest snapshot")
+        for name in sorted(stored - claimed):
+            raise ValueError(
+                f"the latest snapshot holds the term state of {name}, "
+                f"which no term claims"
+            )
+
+    def _term_states(self) -> dict[str, dict[str, Mapping[str, torch.Tensor]]]:
+        term_states: dict[str, dict[str, Mapping[str, torch.Tensor]]] = {}
+        for equation, term in self._stateful_terms:
+            term_states.setdefault(equation, {})[term.name] = term.term_state
+        return term_states
 
     def _check_state(self, state: State) -> None:
         for variable in self._components:
@@ -175,13 +221,15 @@ class Simulation:
                     taken = proposed
                     stepper.step(time, taken)
                     time += taken
+                for _, term in self._stateful_terms:
+                    term.advance(taken)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
                 if writer is not None:
                     writer.sample(state, time, step)
                 proposed = self._propose(state, time, step)
             if writer is not None:
-                writer.write(state, time, step, proposed)
+                writer.write(state, self._term_states(), time, step, proposed)
                 wall = clock.perf_counter()
                 cfl_number = self.time_step.cfl_number
                 cfl = "" if cfl_number is None else f"CFL {cfl_number:.3g}, "
