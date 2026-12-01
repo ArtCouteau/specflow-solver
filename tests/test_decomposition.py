@@ -1,9 +1,10 @@
 import math
+from typing import override
 
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
+from specflow.decomposition import Decomposition, SerialDecomposition
 from specflow.mesh import Mesh
 
 DIMENSIONS = [1, 2, 3]
@@ -152,3 +153,19 @@ def test_binned_sum_counts_integer_values() -> None:
     counts = mesh.decomposition.binned_sum(ones, bins, 6)
     assert counts.dtype == torch.int64
     assert torch.equal(counts.sum(-1), torch.full((3,), 64))
+
+
+class RankOnlyDecomposition(Decomposition):
+    @property
+    @override
+    def rank(self) -> int:
+        return 0
+
+
+def build(decomposition_class: type[Decomposition]) -> Decomposition:
+    return decomposition_class()
+
+
+def test_a_decomposition_missing_an_abstract_method_raises_at_instantiation() -> None:
+    with pytest.raises(TypeError, match="abstract"):
+        build(RankOnlyDecomposition)
