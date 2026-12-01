@@ -68,11 +68,19 @@ def test_the_truncation_is_spherical() -> None:
     assert_close(kept_spectral, expected_spectral)
 
 
-def test_a_product_of_one_factor_transforms_it_once() -> None:
+def test_a_field_passed_as_both_factors_is_transformed_once() -> None:
     mesh = make_mesh(12, 3)
     dealiasing = TwoThirdsDealiasing(mesh)
     a_spectral = cosine(mesh, (1, 2, 0))
+    factors_physical: list[torch.Tensor] = []
 
-    square_spectral = dealiasing.product(torch.square, a_spectral)
+    def multiply(
+        first_physical: torch.Tensor, second_physical: torch.Tensor
+    ) -> torch.Tensor:
+        factors_physical.extend((first_physical, second_physical))
+        return first_physical * second_physical
 
-    assert_close(square_spectral, product(mesh, a_spectral, a_spectral))
+    square_spectral = dealiasing.product(multiply, a_spectral, a_spectral)
+
+    assert factors_physical[0] is factors_physical[1]
+    assert_close(square_spectral, product(mesh, a_spectral, a_spectral.clone()))

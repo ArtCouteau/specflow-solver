@@ -59,7 +59,7 @@ class DivergenceAdvection(Advection):
         velocity_spectral = state[self._velocity]
         if self._variable == self._velocity:
             flux_spectral = self._dealiasing.product(
-                self._velocity_flux, velocity_spectral
+                self._velocity_flux, velocity_spectral, velocity_spectral
             )
         else:
             flux_spectral = self._dealiasing.product(
@@ -67,8 +67,10 @@ class DivergenceAdvection(Advection):
             )
         return self._mesh.divergence(flux_spectral).neg_()
 
-    def _velocity_flux(self, velocity_physical: torch.Tensor) -> torch.Tensor:
-        return algebra.outer(velocity_physical, velocity_physical, self._mesh.dimension)
+    def _velocity_flux(
+        self, first_physical: torch.Tensor, second_physical: torch.Tensor
+    ) -> torch.Tensor:
+        return algebra.outer(first_physical, second_physical, self._mesh.dimension)
 
     def _scalar_flux(
         self, scalar_physical: torch.Tensor, velocity_physical: torch.Tensor
