@@ -9,13 +9,14 @@ the ``src/specflow`` of a git checkout). A snapshot also holds each
 term state under ``terms/<equation>/<term>/<key>``, each sampled diagnostic,
 evaluated at its sample time, under ``diagnostics/<name>``, and, when there are
 any, the shell centres and mode counts under ``shells/wavenumbers`` and
-``shells/counts``. The time series, ``time_series.h5``, created with the first
-snapshot, holds one resizable dataset each for ``time``, ``step`` and every
+``shells/counts``. The time series, ``time_series.h5``, created at the first
+output time, holds one resizable dataset each for ``time``, ``step`` and every
 diagnostic, with one row per evaluation up to the latest snapshot's step: each
-output time writes its snapshot before its rows. Fields go through the
-decomposition's gather and scatter, while term states, replicated on every rank,
-are written as they are and loaded whole. Only rank 0 writes, and nothing is
-ever deleted or overwritten.
+output time appends its rows before writing its snapshot, so that a run failing
+in between leaves rows past the latest snapshot, which resume refuses. Fields go
+through the decomposition's gather and scatter, while term states, replicated on
+every rank, are written as they are and loaded whole. Only rank 0 writes, and
+nothing is ever deleted or overwritten.
 """
 
 import math
@@ -184,7 +185,7 @@ class OutputWriter:
         step: int,
         time_step: float,
     ) -> None:
-        """Write the snapshot of an output time, then the buffered diagnostics.
+        """Append the buffered diagnostics, then write the snapshot of an output time.
 
         ``term_states`` holds the term states by equation and term. The output time
         is a sample time, at which the sampled diagnostics are evaluated.
@@ -199,6 +200,7 @@ class OutputWriter:
         gathered = {key: mesh.decomposition.gather(t) for key, t in state.items()}
         if self._writes:
             self._outputs.path.mkdir(parents=True, exist_ok=True)
+            self._append_rows(columns)
             path = _snapshot_path(self._outputs.path, self._index)
             with h5py.File(path, "w-") as snapshot:
                 snapshot.attrs.update(
@@ -229,7 +231,6 @@ class OutputWriter:
                     snapshot.create_dataset(f"diagnostics/{name}", data=tensor.numpy())
                 for name, tensor in self._shells.items():
                     snapshot.create_dataset(f"shells/{name}", data=tensor.numpy())
-            self._append_rows(columns)
         self._index += 1
         self._times.clear()
         self._steps.clear()

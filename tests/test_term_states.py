@@ -159,6 +159,18 @@ def test_run_resets_the_term_state_so_that_a_reused_term_restarts() -> None:
     assert counter.term_state["count"].item() == 4
 
 
+def test_one_stateful_term_in_two_equations_raises() -> None:
+    mesh = make_mesh()
+    counter = Counter()
+    equations = [
+        Equation("transport", "scalar", [counter]),
+        Equation("tracer", "other", [counter]),
+    ]
+
+    with pytest.raises(ValueError, match="stateful term 'counter'.*more than once"):
+        Simulation(mesh, equations, IFRK4(FixedTimeStep(TIME_STEP)))
+
+
 def test_each_snapshot_holds_the_term_state_under_its_equation_and_term(
     tmp_path: Path,
 ) -> None:

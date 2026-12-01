@@ -89,9 +89,12 @@ class RK4(Integrator):
             self._add_linear(variable, state[variable], slope)
 
     def _add_linear(
-        self, variable: str, field_spectral: torch.Tensor, out_slope: torch.Tensor
+        self,
+        variable: str,
+        field_spectral: torch.Tensor,
+        out_slope_spectral: torch.Tensor,
     ) -> None:
-        out_slope.addcmul_(self._operators[variable], field_spectral)
+        out_slope_spectral.addcmul_(self._operators[variable], field_spectral)
 
     def _update_factors(self, time_step: float) -> None:
         pass
@@ -119,7 +122,10 @@ class IFRK4(RK4):
 
     @override
     def _add_linear(
-        self, variable: str, field_spectral: torch.Tensor, out_slope: torch.Tensor
+        self,
+        variable: str,
+        field_spectral: torch.Tensor,
+        out_slope_spectral: torch.Tensor,
     ) -> None:
         pass
 

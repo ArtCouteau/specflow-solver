@@ -175,6 +175,18 @@ def test_a_run_ending_between_output_times_writes_a_snapshot_at_its_end(
     assert times == [0.0, 0.25, 0.5, 0.6]
 
 
+def test_a_run_ending_within_the_landing_tolerance_writes_a_snapshot_at_time_0(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    outputs = Outputs(tmp_path, INTERVAL)
+
+    make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1e-12)
+
+    times = [load_snapshot(path, mesh).time for path in snapshot_paths(tmp_path)]
+    assert times == [0.0, 1e-12]
+
+
 def test_the_time_series_holds_the_diagnostics_every_n_steps(tmp_path: Path) -> None:
     mesh = make_mesh()
     outputs = energy_outputs(mesh, tmp_path, diagnostics_interval=2)
@@ -482,6 +494,30 @@ def test_resume_with_time_series_rows_past_the_latest_snapshot_raises(
             dataset[-1] = 7 if name == "step" else 0.0
     with pytest.raises(ValueError, match="step 7"):
         make_simulation(mesh, energy_outputs(mesh, tmp_path)).resume(1)
+
+
+def test_resume_after_a_run_failing_to_create_a_snapshot_raises(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    blocking = tmp_path / "snapshot_000002.h5"
+
+    def block_the_third_snapshot(state: State, time: float) -> torch.Tensor:
+        if time > INTERVAL:
+            blocking.touch()
+        return torch.zeros(())
+
+    def zero(state: State, time: float) -> torch.Tensor:
+        return torch.zeros(())
+
+    outputs = Outputs(tmp_path, INTERVAL, {"block": block_the_third_snapshot})
+    with pytest.raises(FileExistsError):
+        make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
+    blocking.unlink()
+
+    resumed = Outputs(tmp_path, INTERVAL, {"block": zero})
+    with pytest.raises(ValueError, match="step 6"):
+        make_simulation(mesh, resumed).resume(1)
 
 
 def test_a_run_failing_before_its_first_snapshot_leaves_the_directory_fresh(
