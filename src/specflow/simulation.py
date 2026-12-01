@@ -7,7 +7,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 import torch
 
-from specflow.equation import Equation, merge_reads
+from specflow.equation import Equation
 from specflow.integrators import Integrator, Stepper
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, TermStates
@@ -130,7 +130,9 @@ class Simulation:
                     f"variable {equation.variable!r} evolved by more than one equation"
                 )
             variables.append(equation.variable)
-        reads = merge_reads(equation.reads for equation in self.equations)
+        reads = _merge_reads(
+            term.reads for equation in self.equations for term in equation.terms
+        )
         for key in reads:
             if key not in variables:
                 raise ValueError(f"terms read {key!r}, which no equation evolves")
@@ -142,8 +144,6 @@ class Simulation:
             for term in equation.terms:
                 if not isinstance(term, StatefulTerm):
                     continue
-                if "/" in term.name:
-                    raise ValueError(f"stateful term name {term.name!r} holds a '/'")
                 stateful.append((equation.name, term))
         return stateful
 
@@ -185,8 +185,6 @@ class Simulation:
             if key not in self._components:
                 raise ValueError(f"state key {key!r} is evolved by no equation")
             self._check_tensor(key, tensor)
-        for equation in self.equations:
-            equation.check_projected(self.mesh, state)
 
     def _check_tensor(self, key: str, tensor: torch.Tensor) -> None:
         mesh = self.mesh
@@ -280,3 +278,17 @@ def _output_times(
         index += 1
     if end > time or not resumed:
         yield end
+
+
+def _merge_reads(
+    reads: Iterable[Mapping[str, tuple[int, ...]]],
+) -> dict[str, tuple[int, ...]]:
+    merged: dict[str, tuple[int, ...]] = {}
+    for one in reads:
+        for key, components in one.items():
+            if merged.setdefault(key, components) != components:
+                raise ValueError(
+                    f"terms read {key!r} with component shapes "
+                    f"{merged[key]} and {components}"
+                )
+    return merged

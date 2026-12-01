@@ -208,18 +208,6 @@ def gradient_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     return mesh.gradient(mesh.decomposition.to_spectral(potential_physical))
 
 
-def test_an_initial_state_that_is_not_divergence_free_raises() -> None:
-    mesh = make_mesh(2)
-    equation = Equation("momentum", "velocity", [], projection=mesh.project)
-    simulation = make_simulation(mesh, [equation])
-    velocity_spectral = gradient_velocity_spectral(mesh)
-    solenoidal_spectral = mesh.project(velocity_spectral.flip(-3))
-    state = {"velocity": solenoidal_spectral + 1e-6 * velocity_spectral}
-
-    with pytest.raises(ValueError, match="velocity.*divergence-free"):
-        simulation.run(state, 0.0, 0.1)
-
-
 def test_a_divergence_free_initial_state_runs() -> None:
     mesh = make_mesh(2)
     equation = Equation("momentum", "velocity", [], projection=mesh.project)

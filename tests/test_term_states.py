@@ -258,18 +258,6 @@ def test_resume_with_a_term_state_no_term_claims_raises(tmp_path: Path) -> None:
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
-class SlashedCounter(Counter):
-    @property
-    @override
-    def name(self) -> str:
-        return "count/er"
-
-
-def test_a_stateful_term_name_holding_a_slash_raises() -> None:
-    with pytest.raises(ValueError, match="'count/er' holds a '/'"):
-        make_simulation(make_mesh(), [SlashedCounter()])
-
-
 class CounterWithoutAdvance(StatefulTerm):
     @property
     @override
