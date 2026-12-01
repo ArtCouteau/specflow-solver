@@ -52,7 +52,7 @@ def main() -> None:
 
     outputs = Outputs(arguments.output, SNAPSHOT_INTERVAL, {"error": error})
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-    final = simulation.run({"scalar": exact_spectral(0.0)}, 0.0, END)
+    final = simulation.run({"scalar": exact_spectral(0.0)}, END)
     logger.info(f"relative error at t = {END:g}: {error(final, END).item():.3e}")
 
 

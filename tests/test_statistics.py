@@ -69,7 +69,7 @@ def run(mesh: Mesh, outputs: Outputs, end: float) -> None:
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-    simulation.run({"velocity": exact_spectral(mesh, 0)}, 0, end)
+    simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
 
 
 def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:

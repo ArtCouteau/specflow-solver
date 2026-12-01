@@ -2,11 +2,10 @@
 
 Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
 spectral state, each variable under ``state/<equation>/<variable>`` with the name
-of the equation evolving it, and the metadata as attributes: ``time``, ``start``
-(the start of the directory's first run, from which the output times are counted),
-``step``, ``time_step`` (the time step proposed from the snapshot's state),
-``points``, ``length``, ``dimension``, ``dtype`` and ``commit`` (empty unless the
-package is the ``src/specflow`` of a git checkout). A snapshot also holds each
+of the equation evolving it, and the metadata as attributes: ``time``, ``step``,
+``time_step`` (the time step proposed from the snapshot's state), ``points``,
+``length``, ``dimension``, ``dtype`` and ``commit`` (empty unless the package is
+the ``src/specflow`` of a git checkout). A snapshot also holds each
 term state under ``terms/<equation>/<term>/<key>``, each sampled diagnostic,
 evaluated at its sample time, under ``diagnostics/<name>``, and, when there are
 any, the shell centres and mode counts under ``shells/wavenumbers`` and
@@ -46,14 +45,13 @@ RESERVED_NAMES = ("time", "step")
 class Snapshot:
     """A state loaded from a snapshot, with its time, step and proposed time step.
 
-    ``start`` is the start of the directory's first run, ``equations`` maps each
-    variable to the name of the equation it was stored under, and ``term_states``
-    holds the term states by equation and term, on the CPU.
+    ``equations`` maps each variable to the name of the equation it was stored
+    under, and ``term_states`` holds the term states by equation and term, on the
+    CPU.
     """
 
     state: dict[str, torch.Tensor]
     time: float
-    start: float
     step: int
     time_step: float
     equations: dict[str, str]
@@ -119,24 +117,22 @@ class Outputs:
         self,
         mesh: Mesh,
         equations: Mapping[str, str],
-        start: float,
         resumed: bool = False,
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory.
 
-        ``equations`` maps each variable to the name of the equation evolving it,
-        and ``start`` is the start of the directory's first run. A fresh run
-        refuses a directory that holds snapshots or a time series; a resumed run
-        continues the latest snapshot.
+        ``equations`` maps each variable to the name of the equation evolving it. A
+        fresh run refuses a directory that holds snapshots or a time series; a
+        resumed run continues the latest snapshot.
         """
-        return OutputWriter(self, mesh, equations, start, resumed)
+        return OutputWriter(self, mesh, equations, resumed)
 
 
 class OutputWriter:
     """The outputs of one run: snapshot numbering and buffered diagnostics.
 
-    ``step`` is the step of the run's start and ``resumed`` whether the run
-    continues from the latest snapshot, already written at its start time.
+    ``resumed`` is whether the run continues from the latest snapshot, already
+    written at its start time.
     """
 
     def __init__(
@@ -144,13 +140,11 @@ class OutputWriter:
         outputs: Outputs,
         mesh: Mesh,
         equations: Mapping[str, str],
-        start: float,
         resumed: bool,
     ) -> None:
         self._outputs = outputs
         self._mesh = mesh
         self._equations = dict(equations)
-        self._start = start
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
         self._time_series = outputs.path / TIME_SERIES_NAME
@@ -161,9 +155,9 @@ class OutputWriter:
         }
         self.resumed = resumed
         if resumed:
-            self.step, self._index = self._check_resume()
+            self._index = self._check_resume()
         else:
-            self.step, self._index = 0, 0
+            self._index = 0
             self._check_fresh()
         self._shells: dict[str, torch.Tensor] = {}
         if outputs.sampled:
@@ -210,7 +204,6 @@ class OutputWriter:
                 snapshot.attrs.update(
                     {
                         "time": time,
-                        "start": self._start,
                         "step": step,
                         "time_step": time_step,
                         "points": mesh.points,
@@ -255,7 +248,7 @@ class OutputWriter:
                 f"directory"
             )
 
-    def _check_resume(self) -> tuple[int, int]:
+    def _check_resume(self) -> int:
         latest = _latest_snapshot_path(self._outputs.path)
         with h5py.File(latest, "r") as snapshot:
             latest_step = int(_number(snapshot.attrs, "step"))
@@ -279,7 +272,7 @@ class OutputWriter:
                 f"the latest snapshot holds the sampled diagnostics "
                 f"{sorted(sampled)}, expected {sorted(self._outputs.sampled)}"
             )
-        return latest_step, _snapshot_indices(self._outputs.path)[-1] + 1
+        return _snapshot_indices(self._outputs.path)[-1] + 1
 
     def _columns(self) -> dict[str, torch.Tensor]:
         if not self._steps:
@@ -364,7 +357,6 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
         return Snapshot(
             state,
             _number(attrs, "time"),
-            _number(attrs, "start"),
             int(_number(attrs, "step")),
             _number(attrs, "time_step"),
             equations,

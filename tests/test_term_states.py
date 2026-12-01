@@ -117,7 +117,7 @@ def test_the_term_state_is_frozen_over_a_step_and_advanced_once_after_it() -> No
     mesh = make_mesh()
     counter = Counter()
 
-    final = make_simulation(mesh, [counter]).run(initial_state(mesh), 0.0, 1.0)
+    final = make_simulation(mesh, [counter]).run(initial_state(mesh), 1.0)
 
     assert math.isclose(final["scalar"][0].real.item(), TIME_STEP * 6, rel_tol=1e-15)
     assert counter.term_state["count"].item() == 4
@@ -131,7 +131,7 @@ def test_a_sampled_diagnostic_sees_the_term_state_of_its_own_time(
     counter = Counter()
     outputs = counter_outputs(tmp_path, counter)
 
-    make_simulation(mesh, [counter], outputs).run(initial_state(mesh), 0.0, 1.5)
+    make_simulation(mesh, [counter], outputs).run(initial_state(mesh), 1.5)
 
     paths = sorted(tmp_path.glob("snapshot_*.h5"))
     written = [load_snapshot(path, mesh) for path in paths]
@@ -151,9 +151,9 @@ def test_run_resets_the_term_state_so_that_a_reused_term_restarts() -> None:
     mesh = make_mesh()
     counter = Counter()
     simulation = make_simulation(mesh, [counter])
-    first = simulation.run(initial_state(mesh), 0.0, 1.0)
+    first = simulation.run(initial_state(mesh), 1.0)
 
-    second = simulation.run(initial_state(mesh), 0.0, 1.0)
+    second = simulation.run(initial_state(mesh), 1.0)
 
     assert torch.equal(second["scalar"], first["scalar"])
     assert counter.term_state["count"].item() == 4
@@ -166,7 +166,7 @@ def test_each_snapshot_holds_the_term_state_under_its_equation_and_term(
     counter = Counter()
     outputs = counter_outputs(tmp_path, counter)
 
-    make_simulation(mesh, [counter], outputs).run(initial_state(mesh), 0.0, 1.5)
+    make_simulation(mesh, [counter], outputs).run(initial_state(mesh), 1.5)
 
     for index, step in enumerate([0, 3, 6, 8]):
         path = tmp_path / f"snapshot_{index:06d}.h5"
@@ -185,7 +185,7 @@ def test_a_snapshot_without_term_states_loads_none(tmp_path: Path) -> None:
     terms = [Diffusion(mesh, "scalar", 0.1)]
 
     make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL)).run(
-        initial_state(mesh), 0.0, 0.0
+        initial_state(mesh), 0.0
     )
 
     with h5py.File(tmp_path / "snapshot_000000.h5") as snapshot:
@@ -198,10 +198,10 @@ def test_a_resumed_run_reproduces_the_uninterrupted_one(tmp_path: Path) -> None:
     whole_counter = Counter()
     make_simulation(
         mesh, [whole_counter], counter_outputs(tmp_path / "whole", whole_counter)
-    ).run(initial_state(mesh), 0.0, 1.5)
+    ).run(initial_state(mesh), 1.5)
     first = Counter()
     make_simulation(mesh, [first], counter_outputs(tmp_path / "split", first)).run(
-        initial_state(mesh), 0.0, 0.6
+        initial_state(mesh), 0.6
     )
 
     resumed = Counter()
@@ -231,7 +231,7 @@ def test_resume_with_a_term_state_missing_from_the_snapshot_raises(
     mesh = make_mesh()
     terms = [Diffusion(mesh, "scalar", 0.1)]
     make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL)).run(
-        initial_state(mesh), 0.0, 0.6
+        initial_state(mesh), 0.6
     )
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     simulation = make_simulation(mesh, [Counter()], Outputs(tmp_path, INTERVAL))
@@ -245,7 +245,7 @@ def test_resume_with_a_term_state_missing_from_the_snapshot_raises(
 def test_resume_with_a_term_state_no_term_claims_raises(tmp_path: Path) -> None:
     mesh = make_mesh()
     make_simulation(mesh, [Counter()], Outputs(tmp_path, INTERVAL)).run(
-        initial_state(mesh), 0.0, 0.6
+        initial_state(mesh), 0.6
     )
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     terms = [Diffusion(mesh, "scalar", 0.1)]

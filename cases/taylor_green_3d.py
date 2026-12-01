@@ -178,7 +178,7 @@ def main() -> None:
     else:
         velocity_physical = flows.taylor_green_3d_physical(mesh)
         state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
-        simulation.run(state, 0.0, END)
+        simulation.run(state, END)
 
     peak_time, peak_dissipation = series_peak(output, "dissipation")
     reference_time, reference_dissipation = reference_peak()

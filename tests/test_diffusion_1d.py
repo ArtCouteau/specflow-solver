@@ -28,24 +28,24 @@ def norm(field_spectral: torch.Tensor) -> float:
     return field_spectral.abs().square().sum().sqrt().item()
 
 
-def run(scheme: type[RK4], time_step: float, start: float, end: float) -> float:
+def run(scheme: type[RK4], time_step: float, end: float) -> float:
     mesh = make_mesh()
     equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", DIFFUSIVITY)])
     simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
-    state = {"scalar": exact_spectral(mesh, start)}
+    state = {"scalar": exact_spectral(mesh, 0.0)}
 
-    final = simulation.run(state, start, end)
+    final = simulation.run(state, end)
 
     expected_spectral = exact_spectral(mesh, end)
     return norm(final["scalar"] - expected_spectral) / norm(expected_spectral)
 
 
 def test_ifrk4_is_exact_to_round_off() -> None:
-    assert run(IFRK4, 0.03, 0.2, 1.0) <= 1e-12
+    assert run(IFRK4, 0.03, 0.8) <= 1e-12
 
 
 def test_rk4_converges_at_fourth_order() -> None:
-    coarse = run(RK4, 0.02, 0.0, 0.8)
-    fine = run(RK4, 0.01, 0.0, 0.8)
+    coarse = run(RK4, 0.02, 0.8)
+    fine = run(RK4, 0.01, 0.8)
 
     assert abs(math.log2(coarse / fine) - 4) <= 0.1

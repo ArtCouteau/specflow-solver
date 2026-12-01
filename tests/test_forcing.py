@@ -341,8 +341,8 @@ def test_a_resumed_forced_run_reproduces_the_uninterrupted_one(
 ) -> None:
     mesh = make_mesh(3, points=8)
     initial = {"velocity": random_velocity_spectral(mesh)}
-    make_simulation(mesh, tmp_path / "whole").run(initial, 0.0, 0.3)
-    make_simulation(mesh, tmp_path / "split").run(initial, 0.0, 0.1)
+    make_simulation(mesh, tmp_path / "whole").run(initial, 0.3)
+    make_simulation(mesh, tmp_path / "split").run(initial, 0.1)
 
     final = make_simulation(mesh, tmp_path / "split").resume(0.3)
 

@@ -277,7 +277,7 @@ def main() -> None:
         simulation.resume(END)
     else:
         state = {"velocity": initial_velocity_spectral(mesh)}
-        simulation.run(state, 0.0, END)
+        simulation.run(state, END)
 
     average = output / TIME_AVERAGE_NAME
     if not average.exists():
