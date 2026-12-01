@@ -114,3 +114,20 @@ def test_an_equation_accepts_any_name(name: str) -> None:
 
 def test_an_equation_keeps_its_name() -> None:
     assert Equation("scalar_transport", "scalar", []).name == "scalar_transport"
+
+
+def test_reads_merge_the_reads_of_the_terms() -> None:
+    mesh = make_mesh(8, 1)
+    terms = [Diffusion(mesh, "scalar", 0.1), Source("velocity", torch.zeros(()), (1,))]
+
+    equation = Equation("transport", "scalar", terms)
+
+    assert dict(equation.reads) == {"scalar": (), "velocity": (1,)}
+
+
+def test_terms_reading_a_key_with_different_component_shapes_raise() -> None:
+    mesh = make_mesh(8, 1)
+    terms = [Diffusion(mesh, "scalar", 0.1), Source("scalar", torch.zeros(()), (1,))]
+
+    with pytest.raises(ValueError, match="scalar.*component shapes"):
+        Equation("transport", "scalar", terms)

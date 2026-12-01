@@ -116,12 +116,15 @@ def test_a_read_key_that_no_equation_evolves_raises() -> None:
         make_simulation(mesh, [equation])
 
 
-def test_terms_reading_a_key_with_different_component_shapes_raise() -> None:
+def test_equations_reading_a_key_with_different_component_shapes_raise() -> None:
     mesh = make_mesh()
-    terms = [Diffusion(mesh, "scalar", 0.1), Reader("scalar", (1,))]
+    equations = [
+        Equation("transport", "scalar", [Reader("velocity", (1,))]),
+        Equation("momentum", "velocity", [Reader("velocity", (2,))]),
+    ]
 
-    with pytest.raises(ValueError, match="scalar.*component shapes"):
-        make_simulation(mesh, [Equation("transport", "scalar", terms)])
+    with pytest.raises(ValueError, match="velocity.*component shapes"):
+        make_simulation(mesh, equations)
 
 
 def test_two_terms_with_one_name_raise() -> None:

@@ -1,6 +1,6 @@
 """The evolution law of one variable: a sum of terms, optionally projected."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import torch
 
@@ -12,7 +12,8 @@ type Projection = Callable[[torch.Tensor], torch.Tensor]
 class Equation:
     """The tendency of one variable: its linear operator plus its nonlinear tendency.
 
-    ``name`` names the equation's group in a snapshot. ``linear_operator`` is the
+    ``name`` names the equation's group in a snapshot and ``reads`` merges the reads
+    of the terms. ``linear_operator`` is the
     sum of the linear terms' multipliers, zero without linear terms. Only the
     nonlinear tendency and the contributions are projected; the linear operator
     commutes with the projection.
@@ -32,6 +33,7 @@ class Equation:
         self._linear_terms = [t for t in self.terms if not isinstance(t, NonlinearTerm)]
         self._nonlinear_terms = [t for t in self.terms if isinstance(t, NonlinearTerm)]
         self._validate()
+        self.reads = merge_reads(term.reads for term in self.terms)
         self.linear_operator = _sum_multipliers(self._linear_terms)
 
     def _validate(self) -> None:
@@ -71,6 +73,25 @@ class Equation:
                 contribution = self.projection(contribution)
             contributions[term.name] = contribution
         return contributions
+
+
+def merge_reads(
+    reads: Iterable[Mapping[str, tuple[int, ...]]],
+) -> dict[str, tuple[int, ...]]:
+    """Merge reads into one mapping.
+
+    Raises:
+        ValueError: A key is read with two component shapes.
+    """
+    merged: dict[str, tuple[int, ...]] = {}
+    for one in reads:
+        for key, components in one.items():
+            if merged.setdefault(key, components) != components:
+                raise ValueError(
+                    f"terms read {key!r} with component shapes "
+                    f"{merged[key]} and {components}"
+                )
+    return merged
 
 
 def _sum_multipliers(terms: Sequence[LinearTerm]) -> torch.Tensor:

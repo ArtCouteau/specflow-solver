@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import torch
 
-from specflow.equation import Equation
+from specflow.equation import Equation, merge_reads
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, TermStates
@@ -116,9 +116,7 @@ class Simulation:
                     f"variable {equation.variable!r} evolved by more than one equation"
                 )
             variables.append(equation.variable)
-        reads = _merge_reads(
-            term.reads for equation in self.equations for term in equation.terms
-        )
+        reads = merge_reads(equation.reads for equation in self.equations)
         for key in reads:
             if key not in variables:
                 raise ValueError(f"terms read {key!r}, which no equation evolves")
@@ -265,17 +263,3 @@ def _output_times(
         index += 1
     if end > time:
         yield end
-
-
-def _merge_reads(
-    reads: Iterable[Mapping[str, tuple[int, ...]]],
-) -> dict[str, tuple[int, ...]]:
-    merged: dict[str, tuple[int, ...]] = {}
-    for one in reads:
-        for key, components in one.items():
-            if merged.setdefault(key, components) != components:
-                raise ValueError(
-                    f"terms read {key!r} with component shapes "
-                    f"{merged[key]} and {components}"
-                )
-    return merged
