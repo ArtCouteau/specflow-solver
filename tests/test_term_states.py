@@ -1,6 +1,7 @@
 import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import override
 
 import h5py
 import pytest
@@ -12,7 +13,14 @@ from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, NonlinearTerm, State, StatefulTerm, Term
+from specflow.terms import (
+    Diffusion,
+    LinearTerm,
+    NonlinearTerm,
+    State,
+    StatefulTerm,
+    Term,
+)
 from specflow.time_step import FixedTimeStep
 
 POINTS = 8
@@ -28,29 +36,36 @@ class Counter(StatefulTerm):
         self._elapsed = torch.zeros((), dtype=torch.float64)
 
     @property
+    @override
     def name(self) -> str:
         return "counter"
 
     @property
+    @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {"scalar": ()}
 
     @property
+    @override
     def term_state(self) -> Mapping[str, torch.Tensor]:
         return {"count": self._count, "elapsed": self._elapsed}
 
+    @override
     def load(self, term_state: Mapping[str, torch.Tensor]) -> None:
         self._count = term_state["count"].clone()
         self._elapsed = term_state["elapsed"].clone()
 
+    @override
     def reset(self) -> None:
         self._count = torch.zeros((), dtype=torch.float64)
         self._elapsed = torch.zeros((), dtype=torch.float64)
 
+    @override
     def advance(self, time_step: float) -> None:
         self._count.add_(1)
         self._elapsed.add_(time_step)
 
+    @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
         contribution = torch.zeros_like(state["scalar"])
         contribution[..., 0] = self._count
@@ -245,6 +260,7 @@ def test_resume_with_a_term_state_no_term_claims_raises(tmp_path: Path) -> None:
 
 class SlashedCounter(Counter):
     @property
+    @override
     def name(self) -> str:
         return "count/er"
 
@@ -252,3 +268,58 @@ class SlashedCounter(Counter):
 def test_a_stateful_term_name_holding_a_slash_raises() -> None:
     with pytest.raises(ValueError, match="'count/er' holds a '/'"):
         make_simulation(make_mesh(), [SlashedCounter()])
+
+
+class CounterWithoutAdvance(StatefulTerm):
+    @property
+    @override
+    def name(self) -> str:
+        return "counter"
+
+    @property
+    @override
+    def reads(self) -> Mapping[str, tuple[int, ...]]:
+        return {"scalar": ()}
+
+    @property
+    @override
+    def term_state(self) -> Mapping[str, torch.Tensor]:
+        return {}
+
+    @override
+    def load(self, term_state: Mapping[str, torch.Tensor]) -> None:
+        pass
+
+    @override
+    def reset(self) -> None:
+        pass
+
+    @override
+    def contribution(self, state: State, time: float) -> torch.Tensor:
+        return torch.zeros_like(state["scalar"])
+
+
+class DiffusionWithoutMultiplier(LinearTerm):
+    @property
+    @override
+    def name(self) -> str:
+        return "diffusion"
+
+    @property
+    @override
+    def reads(self) -> Mapping[str, tuple[int, ...]]:
+        return {"scalar": ()}
+
+
+def build(term_class: type[Term]) -> Term:
+    return term_class()
+
+
+@pytest.mark.parametrize(
+    "term_class", [CounterWithoutAdvance, DiffusionWithoutMultiplier]
+)
+def test_a_term_missing_an_abstract_method_raises_at_instantiation(
+    term_class: type[Term],
+) -> None:
+    with pytest.raises(TypeError, match="abstract"):
+        build(term_class)

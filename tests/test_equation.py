@@ -1,5 +1,6 @@
 import math
 from collections.abc import Mapping
+from typing import override
 
 import pytest
 import torch
@@ -7,7 +8,7 @@ import torch
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.terms import Diffusion, State
+from specflow.terms import Diffusion, NonlinearTerm, State
 
 TOLERANCE = 1e-12
 
@@ -28,7 +29,7 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
     assert (actual - expected).abs().max().item() <= TOLERANCE * scale
 
 
-class Source:
+class Source(NonlinearTerm):
     def __init__(
         self,
         variable: str,
@@ -40,13 +41,16 @@ class Source:
         self.components = components
 
     @property
+    @override
     def name(self) -> str:
         return "source"
 
     @property
+    @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {self.variable: self.components}
 
+    @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
         return self.source_spectral * (1.0 + time) + state[self.variable] ** 2
 

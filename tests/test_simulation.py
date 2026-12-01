@@ -1,5 +1,6 @@
 import math
 from collections.abc import Mapping, Sequence
+from typing import override
 
 import pytest
 import torch
@@ -9,23 +10,26 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, State
+from specflow.terms import Diffusion, NonlinearTerm, State
 from specflow.time_step import FixedTimeStep
 
 
-class Reader:
+class Reader(NonlinearTerm):
     def __init__(self, key: str, components: tuple[int, ...]) -> None:
         self.key = key
         self.components = components
 
     @property
+    @override
     def name(self) -> str:
         return f"reader of {self.key}"
 
     @property
+    @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {self.key: self.components}
 
+    @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
         return torch.zeros_like(state[self.key])
 
