@@ -4,10 +4,10 @@ import warnings
 import pytest
 import torch
 
-from specflow import diagnostics, scales
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.spectra import Shells, energy_spectrum
+from specflow.processing import diagnostics, scales
+from specflow.processing.spectra import Shells, energy_spectrum
 
 POINTS = 12
 VISCOSITY = 0.01

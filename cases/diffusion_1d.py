@@ -10,12 +10,13 @@ from pathlib import Path
 
 import torch
 
-from specflow import diagnostics, flows
+from specflow import flows
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
+from specflow.processing import averages
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, State
 from specflow.time_step import FixedTimeStep
@@ -48,7 +49,7 @@ def main() -> None:
         return mesh.decomposition.to_spectral(solution_physical)
 
     def error(state: State, time: float) -> torch.Tensor:
-        return diagnostics.relative_error(mesh, state["scalar"], exact_spectral(time))
+        return averages.relative_error(mesh, state["scalar"], exact_spectral(time))
 
     outputs = Outputs(arguments.output, SNAPSHOT_INTERVAL, {"error": error})
     simulation = Simulation(

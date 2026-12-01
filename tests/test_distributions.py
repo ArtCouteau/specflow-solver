@@ -3,9 +3,9 @@ import math
 import pytest
 import torch
 
-from specflow import diagnostics, distributions
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
+from specflow.processing import diagnostics, distributions
 
 POINTS = 12
 VISCOSITY = 0.01

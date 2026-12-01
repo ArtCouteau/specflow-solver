@@ -11,9 +11,9 @@ import h5py
 import pytest
 import torch
 
-from specflow.distributions import standardized_moments
 from specflow.outputs import TIME_SERIES_NAME
-from specflow.statistics import TIME_AVERAGE_NAME
+from specflow.processing.distributions import standardized_moments
+from specflow.processing.statistics import TIME_AVERAGE_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"

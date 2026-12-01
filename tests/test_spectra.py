@@ -3,12 +3,12 @@ import math
 import pytest
 import torch
 
-from specflow import diagnostics
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.spectra import Shells, budget_spectrum, energy_spectrum, flux
+from specflow.processing import diagnostics
+from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum, flux
 from specflow.terms import Advection, Diffusion
 
 POINTS = 12
