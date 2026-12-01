@@ -34,8 +34,9 @@ class Simulation:
     of the snapshot interval and the end of each run; the integrator lands on them
     exactly, so that a resumed run lands on the times of the uninterrupted one. A
     snapshot stores the time step the integrator proposed from its state.
-    Each stateful term is advanced once after every step, before the diagnostics of
-    the step's end, and every snapshot stores its term state.
+    Each stateful term, an instance used in one place only, is advanced once after
+    every step, before the diagnostics of the step's end, and every snapshot stores
+    its term state. A fresh run with outputs always writes a snapshot at time 0.
     """
 
     def __init__(
@@ -129,6 +130,11 @@ class Simulation:
             for term in equation.terms:
                 if not isinstance(term, StatefulTerm):
                     continue
+                if any(term is other for _, other in stateful):
+                    raise ValueError(
+                        f"stateful term {term.name!r} used more than once; "
+                        f"give each use its own instance"
+                    )
                 stateful.append((equation.name, term))
         return stateful
 
@@ -249,13 +255,15 @@ def _check_end(time: float, end: float) -> None:
 def _output_times(
     time: float, end: float, interval: float, resumed: bool
 ) -> Iterator[float]:
-    index = max(0, math.floor(time / interval))
-    while resumed and index * interval - time <= LANDING_TOLERANCE * interval:
+    if not resumed:
+        yield time
+    index = math.floor(time / interval) + 1
+    while index * interval - time <= LANDING_TOLERANCE * interval:
         index += 1
     while end - index * interval > LANDING_TOLERANCE * interval:
         yield index * interval
         index += 1
-    if end > time or not resumed:
+    if end > time:
         yield end
 
 

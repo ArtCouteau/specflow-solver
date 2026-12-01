@@ -79,6 +79,7 @@ def random_velocity_spectral(
     """
     shells = Shells(mesh)
     count = len(shells.wavenumbers)
+    spectrum = spectrum.to(device=mesh.device, dtype=mesh.dtype)
     if spectrum.shape != (count,):
         raise ValueError(
             f"spectrum has shape {tuple(spectrum.shape)}, expected one value on "
