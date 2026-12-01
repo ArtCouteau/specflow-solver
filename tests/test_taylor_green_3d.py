@@ -107,7 +107,7 @@ def run_taylor_green_3d(
     velocity_physical = flows.taylor_green_3d_physical(mesh)
     state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
 
-    simulation.run(state, 0.0, end)
+    simulation.run(state, end)
 
     with h5py.File(path / TIME_SERIES_NAME, "r") as series:
         return {name: read_dataset(series, name) for name in ("time", *DIAGNOSTICS)}

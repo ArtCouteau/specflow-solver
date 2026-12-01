@@ -65,7 +65,7 @@ def main() -> None:
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
-    final = simulation.run({"velocity": exact_spectral(0.0)}, 0.0, END)
+    final = simulation.run({"velocity": exact_spectral(0.0)}, END)
     logger.info(f"relative error at t = {END:g}: {error(final, END).item():.3e}")
 
 

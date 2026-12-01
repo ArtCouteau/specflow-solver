@@ -56,7 +56,7 @@ def test_a_run_leaves_the_initial_state_untouched() -> None:
     initial = {"scalar": mesh.decomposition.to_spectral(scalar_physical)}
     copy = initial["scalar"].clone()
 
-    final = make_simulation(mesh, [scalar_equation(mesh)]).run(initial, 0.0, 0.3)
+    final = make_simulation(mesh, [scalar_equation(mesh)]).run(initial, 0.3)
 
     assert torch.equal(initial["scalar"], copy)
     assert not torch.equal(final["scalar"], copy)
@@ -67,7 +67,7 @@ def test_leading_axes_are_free() -> None:
     mesh = make_mesh()
     initial = {"scalar": zeros_spectral(mesh, 3)}
 
-    final = make_simulation(mesh, [scalar_equation(mesh)]).run(initial, 0.0, 0.1)
+    final = make_simulation(mesh, [scalar_equation(mesh)]).run(initial, 0.1)
 
     assert final["scalar"].shape == initial["scalar"].shape
 
@@ -77,7 +77,7 @@ def test_a_missing_key_raises() -> None:
     simulation = make_simulation(mesh, [scalar_equation(mesh)])
 
     with pytest.raises(ValueError, match="missing.*scalar"):
-        simulation.run({}, 0.0, 1.0)
+        simulation.run({}, 1.0)
 
 
 def test_a_key_evolved_by_no_equation_raises() -> None:
@@ -86,7 +86,7 @@ def test_a_key_evolved_by_no_equation_raises() -> None:
     state = {"scalar": zeros_spectral(mesh), "other": zeros_spectral(mesh)}
 
     with pytest.raises(ValueError, match="other.*no equation"):
-        simulation.run(state, 0.0, 1.0)
+        simulation.run(state, 1.0)
 
 
 def test_a_key_evolved_by_two_equations_raises() -> None:
@@ -154,7 +154,7 @@ def test_a_wrong_shape_raises(shape: tuple[int, ...]) -> None:
     state = {"scalar": torch.zeros(shape, dtype=mesh.complex_dtype)}
 
     with pytest.raises(ValueError, match="scalar.*shape"):
-        simulation.run(state, 0.0, 1.0)
+        simulation.run(state, 1.0)
 
 
 def test_a_wrong_shape_of_a_key_no_term_reads_raises() -> None:
@@ -163,7 +163,7 @@ def test_a_wrong_shape_of_a_key_no_term_reads_raises() -> None:
     state = {"scalar": torch.zeros(8, 8, dtype=mesh.complex_dtype)}
 
     with pytest.raises(ValueError, match="scalar.*shape"):
-        simulation.run(state, 0.0, 1.0)
+        simulation.run(state, 1.0)
 
 
 @pytest.mark.parametrize("dtype", [torch.complex64, torch.float64])
@@ -173,7 +173,7 @@ def test_a_wrong_dtype_raises(dtype: torch.dtype) -> None:
     state = {"scalar": torch.zeros(mesh.spectral_shape, dtype=dtype)}
 
     with pytest.raises(ValueError, match="scalar.*dtype"):
-        simulation.run(state, 0.0, 1.0)
+        simulation.run(state, 1.0)
 
 
 def test_a_wrong_device_raises() -> None:
@@ -182,15 +182,15 @@ def test_a_wrong_device_raises() -> None:
     state = {"scalar": zeros_spectral(mesh).to("meta")}
 
     with pytest.raises(ValueError, match="scalar.*device"):
-        simulation.run(state, 0.0, 1.0)
+        simulation.run(state, 1.0)
 
 
-def test_an_end_before_the_start_raises() -> None:
+def test_an_end_before_zero_raises() -> None:
     mesh = make_mesh()
     simulation = make_simulation(mesh, [scalar_equation(mesh)])
 
-    with pytest.raises(ValueError, match="end"):
-        simulation.run({"scalar": zeros_spectral(mesh)}, 1.0, 0.5)
+    with pytest.raises(ValueError, match="end -0.5 is before 0"):
+        simulation.run({"scalar": zeros_spectral(mesh)}, -0.5)
 
 
 @pytest.mark.parametrize("value", [0.0, -0.1, math.inf, math.nan])
@@ -213,7 +213,7 @@ def test_a_divergence_free_initial_state_runs() -> None:
     simulation = make_simulation(mesh, [equation])
     velocity_spectral = mesh.project(gradient_velocity_spectral(mesh).flip(-3))
 
-    final = simulation.run({"velocity": velocity_spectral}, 0.0, 0.1)
+    final = simulation.run({"velocity": velocity_spectral}, 0.1)
 
     assert torch.equal(final["velocity"], velocity_spectral)
 
@@ -223,6 +223,6 @@ def test_an_unprojected_variable_need_not_be_divergence_free() -> None:
     simulation = make_simulation(mesh, [Equation("momentum", "velocity", [])])
     velocity_spectral = gradient_velocity_spectral(mesh)
 
-    final = simulation.run({"velocity": velocity_spectral}, 0.0, 0.1)
+    final = simulation.run({"velocity": velocity_spectral}, 0.1)
 
     assert torch.equal(final["velocity"], velocity_spectral)

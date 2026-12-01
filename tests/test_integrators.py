@@ -97,7 +97,7 @@ def relative_error(scheme: type[RK4], time_step: float) -> float:
     initial = scalar_state(mesh)
     end = 0.8
 
-    final = simulation.run(initial, 0.0, end)
+    final = simulation.run(initial, end)
 
     expected_spectral = exact_scalar(mesh, initial["scalar"], end)
     return norm(final["scalar"] - expected_spectral) / norm(expected_spectral)
