@@ -13,9 +13,9 @@ snapshot, every half large-eddy time, also holds the energy spectrum, the budget
 spectra of advection, diffusion and forcing, and the raw moments and histogram
 counts of the longitudinal derivatives. The window starts after 10 large-eddy
 times and lasts 20; at the end, the case writes its window statistic into the
-output directory and logs it, the derivative skewness standardized from the raw
-moments averaged over the window and the components; resuming a finished run logs
-the window statistic it already wrote.
+output directory and logs it, the derivative skewness standardized from the
+window means of the raw moments, taken over the components; resuming a finished
+run logs the window statistic it already wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -38,7 +38,7 @@ from specflow.mesh import Mesh
 from specflow.outputs import Diagnostic, Outputs
 from specflow.processing import diagnostics, distributions, scales, spectra
 from specflow.processing.spectra import Shells
-from specflow.processing.statistics import TIME_AVERAGE_NAME, window_statistic
+from specflow.processing.statistics import TIME_STATISTICS_NAME, window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
     Diffusion,
@@ -204,18 +204,18 @@ def sampled_diagnostics(mesh: Mesh, equation: Equation) -> dict[str, Diagnostic]
 
 
 def read_window(path: Path) -> dict[str, torch.Tensor]:
-    """Return every mean and standard error of a time-average file, by path."""
+    """Return every mean and standard error of a time-statistics file, by path."""
     window: dict[str, torch.Tensor] = {}
-    with h5py.File(path, "r") as average:
+    with h5py.File(path, "r") as statistics:
         for kind in ("mean", "standard_error"):
-            group = average[kind]
+            group = statistics[kind]
             if not isinstance(group, h5py.Group):
-                raise ValueError(f"time-average entry {kind!r} is not a group")
+                raise ValueError(f"time-statistics entry {kind!r} is not a group")
             for name in group:
                 dataset = group[name]
                 if not isinstance(dataset, h5py.Dataset):
                     raise ValueError(
-                        f"time-average entry {kind}/{name} is not a dataset"
+                        f"time-statistics entry {kind}/{name} is not a dataset"
                     )
                 window[f"{kind}/{name}"] = torch.as_tensor(dataset[()])
     return window
@@ -279,10 +279,10 @@ def main() -> None:
         state = {"velocity": initial_velocity_spectral(mesh)}
         simulation.run(state, END)
 
-    average = output / TIME_AVERAGE_NAME
-    if not average.exists():
-        window_statistic(output, average, WINDOW_START, END, BLOCK_LENGTH)
-    log_window(mesh, average, viscosity)
+    statistics = output / TIME_STATISTICS_NAME
+    if not statistics.exists():
+        window_statistic(output, statistics, WINDOW_START, END, BLOCK_LENGTH)
+    log_window(mesh, statistics, viscosity)
 
 
 if __name__ == "__main__":

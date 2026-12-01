@@ -13,7 +13,7 @@ import torch
 
 from specflow.outputs import TIME_SERIES_NAME
 from specflow.processing.distributions import standardized_moments
-from specflow.processing.statistics import TIME_AVERAGE_NAME
+from specflow.processing.statistics import TIME_STATISTICS_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"
@@ -85,9 +85,9 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
 
 
 def read_window(path: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(path / TIME_AVERAGE_NAME, "r") as average:
+    with h5py.File(path / TIME_STATISTICS_NAME, "r") as statistics:
         return {
-            f"{kind}/{name}": read_dataset(average, f"{kind}/{name}")
+            f"{kind}/{name}": read_dataset(statistics, f"{kind}/{name}")
             for kind in ("mean", "standard_error")
             for name in (*TIME_SERIES, "longitudinal_derivative_moments")
         }
@@ -142,14 +142,14 @@ def test_each_snapshot_holds_the_sampled_diagnostics_and_the_forcing_state(
 def test_the_case_writes_the_window_statistic_of_its_output(
     cpu_output: Path,
 ) -> None:
-    with h5py.File(cpu_output / TIME_AVERAGE_NAME, "r") as average:
+    with h5py.File(cpu_output / TIME_STATISTICS_NAME, "r") as statistics:
         snapshot_samples = int(
-            torch.as_tensor(average.attrs["snapshot_samples"]).item()
+            torch.as_tensor(statistics.attrs["snapshot_samples"]).item()
         )
         series_samples = int(
-            torch.as_tensor(average.attrs["time_series_samples"]).item()
+            torch.as_tensor(statistics.attrs["time_series_samples"]).item()
         )
-        block_length = int(torch.as_tensor(average.attrs["block_length"]).item())
+        block_length = int(torch.as_tensor(statistics.attrs["block_length"]).item())
 
     window = read_window(cpu_output)
 

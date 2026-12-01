@@ -131,12 +131,12 @@ def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tens
     return means.std(dim=0, correction=1) / math.sqrt(blocks)
 
 
-def test_the_window_means_of_sampled_diagnostics_are_their_analytic_time_averages(
+def test_the_window_means_of_sampled_diagnostics_match_their_analytic_values(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
     run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(tmp_path / "run", statistic, 0.25, 1, block_length=2)
 
@@ -160,7 +160,7 @@ def test_a_trailing_partial_block_is_left_out_of_the_standard_error_only(
 ) -> None:
     mesh = make_mesh()
     run(mesh, random_outputs(tmp_path / "run"), 2.25)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(tmp_path / "run", statistic, 0, 2.25, block_length=3)
 
@@ -180,7 +180,7 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
 ) -> None:
     mesh = make_mesh()
     run(mesh, random_outputs(tmp_path / "run"), 2)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(tmp_path / "run", statistic, 0.25, 2, block_length=2)
 
@@ -195,7 +195,7 @@ def test_time_series_columns_get_a_mean_and_a_standard_error_over_the_window(
 ) -> None:
     mesh = make_mesh()
     run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(tmp_path / "run", statistic, 0.25, 1, block_length=2)
 
@@ -214,13 +214,13 @@ def test_time_series_columns_get_a_mean_and_a_standard_error_over_the_window(
     )
 
 
-def test_the_time_average_file_records_its_window_shells_and_mesh(
+def test_the_time_statistics_file_records_its_window_shells_and_mesh(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
     shells = Shells(mesh)
     run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=Path(__file__).parent,
@@ -257,7 +257,7 @@ def test_the_time_average_file_records_its_window_shells_and_mesh(
 def test_the_statistic_refuses_to_overwrite_a_file(tmp_path: Path) -> None:
     mesh = make_mesh()
     run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
     statistic.write_bytes(b"earlier window")
 
     with pytest.raises(FileExistsError):
@@ -274,7 +274,7 @@ def test_fewer_than_two_blocks_raise(
 ) -> None:
     mesh = make_mesh()
     run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="two blocks"):
         window_statistic(tmp_path / "run", statistic, start, end, block_length)
@@ -295,7 +295,7 @@ def test_a_window_without_a_snapshot_of_a_run_with_sampled_diagnostics_raises(
 ) -> None:
     mesh = make_mesh()
     run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="0 snapshot samples"):
         window_statistic(tmp_path / "run", statistic, 0.26, 0.49, block_length=1)
@@ -312,7 +312,7 @@ def test_snapshots_with_sampled_diagnostics_of_other_shapes_raise(
         return torch.zeros(round(time / INTERVAL) + 1, dtype=torch.float64)
 
     run(mesh, Outputs(tmp_path / "run", INTERVAL, sampled={"growing": growing}), 1)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="growing"):
         window_statistic(tmp_path / "run", statistic, 0, 1, block_length=1)
@@ -325,7 +325,7 @@ def test_snapshots_with_other_sampled_diagnostics_raise(tmp_path: Path) -> None:
     run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
     with h5py.File(tmp_path / "run" / "snapshot_000002.h5", "a") as snapshot:
         del snapshot["diagnostics/dissipation"]
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="dissipation"):
         window_statistic(tmp_path / "run", statistic, 0, 1, block_length=1)

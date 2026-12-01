@@ -1,14 +1,14 @@
-r"""Statistics over a window of a run's outputs, written to a time-average file.
+r"""Statistics over a window of a run's outputs, written to a time-statistics file.
 
 The window $[t_0, t_1]$ takes the snapshots and the time-series rows with
-$t_0 \le t \le t_1$; each is a sample of its source. The time-average file,
-``time_average.h5`` by convention, holds ``mean/<name>`` and
+$t_0 \le t \le t_1$; each is a sample of its source. The time-statistics file,
+``time_statistics.h5`` by convention, holds ``mean/<name>`` and
 ``standard_error/<name>`` for every sampled diagnostic of the snapshots and every
 diagnostic of the time series, the shells ``shells/wavenumbers`` and
 ``shells/counts`` when the snapshots hold them, and the attributes ``start``,
 ``end``, ``snapshot_samples``, ``time_series_samples``, ``block_length``,
 ``points``, ``length``, ``dimension``, ``dtype`` and ``commit`` (that of the code
-writing the file). Integer diagnostics, such as counts, average in float64.
+writing the file). Integer diagnostics, such as counts, are accumulated in float64.
 
 The mean is unweighted over all samples of a source. The standard error splits
 them into contiguous blocks of ``block_length`` samples, drops a trailing partial
@@ -29,7 +29,7 @@ from specflow.outputs import (
     snapshot_paths,
 )
 
-TIME_AVERAGE_NAME = "time_average.h5"
+TIME_STATISTICS_NAME = "time_statistics.h5"
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 
 
@@ -40,17 +40,17 @@ def window_statistic(
     end: float,
     block_length: int,
 ) -> None:
-    """Write the time-average file of a window of an output directory.
+    """Write the time-statistics file of a window of an output directory.
 
     Args:
         directory: The output directory of a run.
-        path: The time-average file, never overwritten.
+        path: The time-statistics file, never overwritten.
         start: The start of the window.
         end: The end of the window.
         block_length: The number of samples in a block.
 
     Raises:
-        FileExistsError: The time-average file exists.
+        FileExistsError: The time-statistics file exists.
         FileNotFoundError: The directory holds no snapshot.
         ValueError: The block length is below 1, a snapshot of the window holds
             other sampled diagnostics or shapes than the first snapshot, or a
@@ -82,8 +82,8 @@ def window_statistic(
                 f"samples, fewer than two blocks of {block_length}"
             )
     path.parent.mkdir(parents=True, exist_ok=True)
-    with h5py.File(path, "w-") as average:
-        average.attrs.update(
+    with h5py.File(path, "w-") as statistics:
+        statistics.attrs.update(
             {
                 "start": start,
                 "end": end,
@@ -97,12 +97,12 @@ def window_statistic(
         for samples in sources.values():
             for name, values in samples.items():
                 mean, standard_error = _mean_and_standard_error(values, block_length)
-                average.create_dataset(f"mean/{name}", data=mean.numpy())
-                average.create_dataset(
+                statistics.create_dataset(f"mean/{name}", data=mean.numpy())
+                statistics.create_dataset(
                     f"standard_error/{name}", data=standard_error.numpy()
                 )
         for name, values in shells.items():
-            average.create_dataset(f"shells/{name}", data=values.numpy())
+            statistics.create_dataset(f"shells/{name}", data=values.numpy())
 
 
 def _snapshot_samples(

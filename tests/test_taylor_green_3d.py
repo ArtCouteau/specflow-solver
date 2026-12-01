@@ -304,7 +304,7 @@ def test_the_case_writes_its_sampled_diagnostics_into_each_snapshot(
     case_output: Path, tmp_path: Path
 ) -> None:
     snapshots = read_snapshots(case_output)
-    statistic = tmp_path / "time_average.h5"
+    statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(case_output, statistic, 0.0, CASE_END, CASE_BLOCK_LENGTH)
 
