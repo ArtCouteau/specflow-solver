@@ -101,17 +101,25 @@ _Avoid_: dealiasing, spectral filter
 A quantity derived from one state for monitoring or analysis: a scalar such as kinetic energy, dissipation, enstrophy or divergence, or a function such as a spectrum, a PDF or a structure function.
 _Avoid_: observable, quantity
 
+**Average**:
+The mean of a field over the periodic domain, computed as a Parseval sum over the wavenumbers and written $\langle \cdot \rangle$.
+_Avoid_: spatial mean, volume average, mean
+
 **Fluctuation**:
-A field minus its mean over the periodic domain.
+A field minus its average.
 _Avoid_: perturbation, fluctuating part
 
 **Statistic**:
-A diagnostic accumulated over the samples of a window, such as a time-averaged spectrum or a PDF built from many states.
+A diagnostic accumulated over the samples of a window, such as the window mean of a spectrum or a PDF built from many states.
 _Avoid_: diagnostic, average
 
 **Window**:
 The time interval whose samples a statistic accumulates, taken in a statistically steady state.
 _Avoid_: averaging period
+
+**Window mean**:
+The mean of a diagnostic over the samples of a window.
+_Avoid_: time average, average
 
 **Dissipation**:
 The rate at which kinetic energy is lost to viscosity. A diagnostic, not a term.
@@ -143,8 +151,15 @@ _Avoid_: solver
 One integration of a simulation up to an end time: a fresh run from an initial state at time 0, or a resumed run from the latest snapshot.
 _Avoid_: restart, job
 
+**Time-step controller**:
+The rule that proposes each time step from the state: a fixed time step, or one set by a CFL number.
+_Avoid_: time stepper, step-size control
+
+**Landing tolerance**:
+The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
+
 **Snapshot**:
-The state, the term states and the diagnostics meant to be averaged, saved at one output time; a resumed run starts from the latest one.
+The state, the term states and the diagnostics sampled for a statistic, saved at one output time; a resumed run starts from the latest one.
 _Avoid_: dump, checkpoint, restart file
 
 ## Parallelism
