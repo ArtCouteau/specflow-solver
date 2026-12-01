@@ -11,7 +11,12 @@ dependencies = ["torch", "h5py"]
 cases = ["matplotlib"]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "pyright"]
+dev = [
+    "pytest",
+    "ruff",
+    "pyright",
+    "pre-commit>=4.7.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.9.0,<0.14.0"]

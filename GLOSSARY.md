@@ -5,7 +5,7 @@ Specflow simulates flows in a periodic domain with a pseudo-spectral method: var
 ## Domain
 
 **Periodic domain**:
-The region $[0, L)^d$, with $d = 1$, 2 or 3, periodic in every direction.
+The cube of side $L$ in $d = 1$, 2 or 3 dimensions, periodic in every direction.
 _Avoid_: triply periodic domain, box
 
 **Mesh**:
@@ -58,7 +58,7 @@ The time derivative of a variable, as a function of the state and the time.
 _Avoid_: RHS, right-hand side
 
 **Linear operator**:
-The part of an equation's tendency formed by its linear terms: one multiplier per wavenumber, such as $-\nu \kappa^2$.
+The part of an equation's tendency formed by its linear terms: one multiplier per wavenumber.
 _Avoid_: stiff part, implicit part
 
 **Contribution**:
@@ -71,11 +71,11 @@ _Avoid_: pressure term, pressure solve
 ## Terms
 
 **Advection**:
-Transport of a variable by the velocity, such as $u_j \partial_j u_i$ or $u_j \partial_j \theta$. The only dealiased term.
+Transport of a variable by the velocity, the velocity included. The only dealiased term.
 _Avoid_: convection
 
 **Diffusion**:
-The linear term $\alpha \nabla^2 q$ with a constant diffusivity $\alpha$ (the viscosity $\nu$ for velocity).
+The linear term of molecular diffusion of a variable, with a constant diffusivity (the viscosity, for the velocity).
 _Avoid_: viscous term, dissipation
 
 **Stress closure**:
@@ -114,11 +114,11 @@ The time interval whose samples a statistic accumulates, taken in a statisticall
 _Avoid_: averaging period
 
 **Dissipation**:
-The rate at which kinetic energy is lost to viscosity, $2 \nu \langle S_{ij} S_{ij} \rangle$, with $S_{ij}$ the strain rate. A diagnostic, not a term.
+The rate at which kinetic energy is lost to viscosity. A diagnostic, not a term.
 _Avoid_: diffusion
 
 **Injection rate**:
-The rate at which forcing adds kinetic energy, $\langle u_i f_i \rangle$. A diagnostic, not a term.
+The rate at which forcing adds kinetic energy. A diagnostic, not a term.
 _Avoid_: power input, energy input
 
 **Budget**:
