@@ -1,22 +1,21 @@
 """Snapshots and the diagnostics time series of a simulation, in one directory.
 
 Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
-spectral state, each variable under ``state/<equation>/<variable>`` with the name
-of the equation evolving it, and the metadata as attributes: ``time``, ``step``,
-``time_step`` (the time step proposed from the snapshot's state), ``points``,
-``length``, ``dimension``, ``dtype`` and ``commit`` (empty unless the package is
-the ``src/specflow`` of a git checkout). A snapshot also holds each
-term state under ``terms/<equation>/<term>/<key>``, each sampled diagnostic,
-evaluated at its sample time, under ``diagnostics/<name>``, and, when there are
-any, the shell centres and mode counts under ``shells/wavenumbers`` and
-``shells/counts``. The time series, ``time_series.h5``, created at the first
-output time, holds one resizable dataset each for ``time``, ``step`` and every
-diagnostic, with one row per evaluation up to the latest snapshot's step: each
-output time appends its rows before writing its snapshot, so that a run failing
-in between leaves rows past the latest snapshot, which resume refuses. Fields go
-through the decomposition's gather and scatter, while term states, replicated on
-every rank, are written as they are and loaded whole. Only rank 0 writes, and
-nothing is ever deleted or overwritten.
+spectral state, each variable under ``state/<equation>/<variable>`` with the name of the
+equation evolving it, and the metadata as attributes: ``time``, ``step``, ``time_step``
+(the time step proposed from the snapshot's state), ``points``, ``length``,
+``dimension``, ``dtype`` and ``commit`` (empty unless the package is the
+``src/specflow`` of a git checkout). A snapshot also holds what each stochastic process
+saved under ``stochastic_processes/<name>/<key>``, each sampled diagnostic, evaluated at
+its sample time, under ``diagnostics/<name>``, and, when there are any, the shell
+centres and mode counts under ``shells/wavenumbers`` and ``shells/counts``. The time
+series, ``time_series.h5``, created at the first output time, holds one resizable
+dataset each for ``time``, ``step`` and every diagnostic, with one row per evaluation up
+to the latest snapshot's step: each output time appends its rows before writing its
+snapshot, so that a run failing in between leaves rows past the latest snapshot, which
+resume refuses. Fields go through the decomposition's gather and scatter, while
+stochastic processes, replicated on every rank, are written as they are and loaded
+whole. Only rank 0 writes, and nothing is ever deleted or overwritten.
 """
 
 import math
@@ -34,7 +33,7 @@ from specflow.processing.spectra import Shells
 from specflow.terms import State
 
 type Diagnostic = Callable[[State, float], torch.Tensor]
-type TermStates = Mapping[str, Mapping[str, Mapping[str, torch.Tensor]]]
+type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
@@ -47,8 +46,8 @@ class Snapshot:
     """A state loaded from a snapshot, with its time, step and proposed time step.
 
     ``equations`` maps each variable to the name of the equation it was stored
-    under, and ``term_states`` holds the term states by equation and term, on the
-    CPU.
+    under, and ``stochastic_processes`` holds what each stochastic process saved, by
+    name, on the CPU.
     """
 
     state: dict[str, torch.Tensor]
@@ -56,7 +55,7 @@ class Snapshot:
     step: int
     time_step: float
     equations: dict[str, str]
-    term_states: dict[str, dict[str, dict[str, torch.Tensor]]]
+    stochastic_processes: dict[str, dict[str, torch.Tensor]]
 
 
 class Outputs:
@@ -180,15 +179,16 @@ class OutputWriter:
     def write(
         self,
         state: State,
-        term_states: TermStates,
+        stochastic_processes: SavedProcesses,
         time: float,
         step: int,
         time_step: float,
     ) -> None:
         """Append the buffered diagnostics, then write the snapshot of an output time.
 
-        ``term_states`` holds the term states by equation and term. The output time
-        is a sample time, at which the sampled diagnostics are evaluated.
+        ``stochastic_processes`` holds what each stochastic process saved, by name.
+        The output time is a sample time, at which the sampled diagnostics are
+        evaluated.
 
         Raises:
             FloatingPointError: A buffered or a sampled diagnostic is not finite;
@@ -220,13 +220,12 @@ class OutputWriter:
                         f"state/{self._equations[key]}/{key}",
                         data=tensor.cpu().numpy(),
                     )
-                for equation, terms in term_states.items():
-                    for term, term_state in terms.items():
-                        for key, tensor in term_state.items():
-                            snapshot.create_dataset(
-                                f"terms/{equation}/{term}/{key}",
-                                data=tensor.cpu().numpy(),
-                            )
+                for name, saved in stochastic_processes.items():
+                    for key, tensor in saved.items():
+                        snapshot.create_dataset(
+                            f"stochastic_processes/{name}/{key}",
+                            data=tensor.cpu().numpy(),
+                        )
                 for name, tensor in sampled.items():
                     snapshot.create_dataset(f"diagnostics/{name}", data=tensor.numpy())
                 for name, tensor in self._shells.items():
@@ -318,7 +317,7 @@ class OutputWriter:
 def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
     """Return a snapshot, its state by variable, scattered onto the mesh's device.
 
-    The term states, replicated on every rank, are loaded whole on the CPU.
+    The stochastic processes, replicated on every rank, are loaded whole on the CPU.
 
     Raises:
         ValueError: The snapshot was written on a mesh of other points, length,
@@ -347,21 +346,20 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
             for key in group:
                 state[str(key)] = _load_field(group, str(key), mesh)
                 equations[str(key)] = equation
-        term_states: dict[str, dict[str, dict[str, torch.Tensor]]] = {}
-        if "terms" in snapshot:
-            for equation in _groups(snapshot, "terms", path):
-                name = f"terms/{equation}"
-                term_states[equation] = {
-                    term: _load_term_state(group, f"{name}/{term}", path)
-                    for term, group in _groups(snapshot, name, path).items()
-                }
+        stochastic_processes: dict[str, dict[str, torch.Tensor]] = {}
+        if "stochastic_processes" in snapshot:
+            groups = _groups(snapshot, "stochastic_processes", path)
+            stochastic_processes = {
+                name: _load_saved(group, f"stochastic_processes/{name}", path)
+                for name, group in groups.items()
+            }
         return Snapshot(
             state,
             _number(attrs, "time"),
             int(_number(attrs, "step")),
             _number(attrs, "time_step"),
             equations,
-            term_states,
+            stochastic_processes,
         )
 
 
@@ -378,16 +376,14 @@ def _groups(group: h5py.Group, name: str, path: Path) -> dict[str, h5py.Group]:
     return groups
 
 
-def _load_term_state(
-    group: h5py.Group, name: str, path: Path
-) -> dict[str, torch.Tensor]:
-    term_state: dict[str, torch.Tensor] = {}
+def _load_saved(group: h5py.Group, name: str, path: Path) -> dict[str, torch.Tensor]:
+    saved: dict[str, torch.Tensor] = {}
     for key in group:
         dataset = group[key]
         if not isinstance(dataset, h5py.Dataset):
             raise ValueError(f"snapshot {path} entry {name}/{key} is not a dataset")
-        term_state[str(key)] = torch.as_tensor(dataset[()])
-    return term_state
+        saved[str(key)] = torch.as_tensor(dataset[()])
+    return saved
 
 
 def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:

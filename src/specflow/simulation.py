@@ -8,11 +8,12 @@ from dataclasses import dataclass
 
 import torch
 
-from specflow.equation import Equation, merge_reads
+from specflow.equation import Equation, merge_reads, unique_processes
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, OutputWriter, TermStates
-from specflow.terms import State, StatefulTerm
+from specflow.outputs import Outputs, OutputWriter, SavedProcesses
+from specflow.stochastic import StochasticProcess
+from specflow.terms import State
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ class _StartingPoint:
     time: float
     step: int
     time_step: float | None
-    term_states: TermStates | None
+    saved: SavedProcesses | None
 
 
 class Simulation:
@@ -34,9 +35,9 @@ class Simulation:
     of the snapshot interval and the end of each run; the integrator lands on them
     exactly, so that a resumed run lands on the times of the uninterrupted one. A
     snapshot stores the time step the integrator proposed from its state.
-    Each stateful term, an instance used in one place only, is advanced once after
-    every step, before the diagnostics of the step's end, and every snapshot stores
-    its term state. A fresh run with outputs always writes a snapshot at time 0.
+    Each stochastic process the terms read is advanced once after every step, before
+    the diagnostics of the step's end, and every snapshot stores it. A fresh run
+    with outputs always writes a snapshot at time 0.
     """
 
     def __init__(
@@ -51,13 +52,13 @@ class Simulation:
         self.integrator = integrator
         self.outputs = outputs
         self._components = self._check_consistency()
-        self._stateful_terms = self._find_stateful_terms()
+        self._processes = self._collect_processes()
 
     def run(self, state: State, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, integrated from ``state`` at time 0.
 
         The run starts fresh: at step 0, with the controller's initial time step and
-        every term state reset, and its outputs refuse a directory that holds
+        every stochastic process started, and its outputs refuse a directory that holds
         snapshots. The tensors of ``state`` are copied once and never modified; the
         run executes under inference mode, so the returned tensors are inference
         tensors.
@@ -74,14 +75,14 @@ class Simulation:
         """Return the state at ``end``, continuing the latest snapshot of the outputs.
 
         The run starts from the snapshot's state, time, step, proposed time step and
-        term states, and executes under inference mode, so the returned tensors are
-        inference tensors.
+        stochastic processes, and executes under inference mode, so the returned
+        tensors are inference tensors.
 
         Raises:
             ValueError: The simulation has no outputs, ``end`` is before the
                 snapshot's time, a variable is stored under another equation's name,
-                a stateful term has no term state in the snapshot, or the snapshot
-                holds a term state that no term claims.
+                a stochastic process is missing from the snapshot, or the snapshot
+                holds a stochastic process that no term reads.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -91,13 +92,13 @@ class Simulation:
         _check_end(snapshot.time, end)
         self._check_state(snapshot.state)
         self._check_equations(snapshot.equations)
-        self._check_term_states(snapshot.term_states)
+        self._check_saved(snapshot.stochastic_processes)
         start = _StartingPoint(
             snapshot.state,
             snapshot.time,
             snapshot.step,
             snapshot.time_step,
-            snapshot.term_states,
+            snapshot.stochastic_processes,
         )
         return self._integrate(start, end)
 
@@ -122,19 +123,18 @@ class Simulation:
                 raise ValueError(f"terms read {key!r}, which no equation evolves")
         return {variable: reads.get(variable) for variable in variables}
 
-    def _find_stateful_terms(self) -> list[tuple[str, StatefulTerm]]:
-        stateful: list[tuple[str, StatefulTerm]] = []
-        for equation in self.equations:
-            for term in equation.terms:
-                if not isinstance(term, StatefulTerm):
-                    continue
-                if any(term is other for _, other in stateful):
-                    raise ValueError(
-                        f"stateful term {term.name!r} used more than once; "
-                        f"give each use its own instance"
-                    )
-                stateful.append((equation.name, term))
-        return stateful
+    def _collect_processes(self) -> tuple[StochasticProcess, ...]:
+        processes = unique_processes(
+            process
+            for equation in self.equations
+            for process in equation.stochastic_processes
+        )
+        names: set[str] = set()
+        for process in processes:
+            if process.name in names:
+                raise ValueError(f"stochastic process name {process.name!r} used twice")
+            names.add(process.name)
+        return processes
 
     def _check_equations(self, stored: Mapping[str, str]) -> None:
         for equation in self.equations:
@@ -145,26 +145,20 @@ class Simulation:
                     f"{name!r} in the latest snapshot, expected {equation.name!r}"
                 )
 
-    def _check_term_states(self, term_states: TermStates) -> None:
-        claimed = {f"{equation}/{term.name}" for equation, term in self._stateful_terms}
-        stored = {
-            f"{equation}/{term}"
-            for equation, terms in term_states.items()
-            for term in terms
-        }
-        for name in sorted(claimed - stored):
-            raise ValueError(f"term {name} has no term state in the latest snapshot")
-        for name in sorted(stored - claimed):
+    def _check_saved(self, saved: SavedProcesses) -> None:
+        read = {process.name for process in self._processes}
+        for name in sorted(read - saved.keys()):
             raise ValueError(
-                f"the latest snapshot holds the term state of {name}, "
-                f"which no term claims"
+                f"stochastic process {name!r} is missing from the latest snapshot"
+            )
+        for name in sorted(saved.keys() - read):
+            raise ValueError(
+                f"the latest snapshot holds the stochastic process {name!r}, "
+                f"which no term reads"
             )
 
-    def _term_states(self) -> dict[str, dict[str, Mapping[str, torch.Tensor]]]:
-        term_states: dict[str, dict[str, Mapping[str, torch.Tensor]]] = {}
-        for equation, term in self._stateful_terms:
-            term_states.setdefault(equation, {})[term.name] = term.term_state
-        return term_states
+    def _saved(self) -> dict[str, Mapping[str, torch.Tensor]]:
+        return {process.name: process.saved for process in self._processes}
 
     def _check_state(self, state: State) -> None:
         for variable in self._components:
@@ -202,18 +196,18 @@ class Simulation:
     def _integrate(self, start: _StartingPoint, end: float) -> dict[str, torch.Tensor]:
         integrator = self.integrator
         outputs = self.outputs
-        resumed = start.term_states is not None
+        resumed = start.saved is not None
         writer: OutputWriter | None = None
         stops: Iterable[float] = [end]
         if outputs is not None:
             writer = outputs.open(self.mesh, self._equation_names(), resumed)
             interval = outputs.snapshot_interval
             stops = _output_times(start.time, end, interval, resumed)
-        for equation, term in self._stateful_terms:
-            if start.term_states is None:
-                term.reset()
+        for process in self._processes:
+            if start.saved is None:
+                process.start()
             else:
-                term.load(start.term_states[equation][term.name])
+                process.resume(start.saved[process.name])
         state = {key: tensor.clone() for key, tensor in start.state.items()}
         time, step = start.time, start.step
         integrator.setup(self.equations, state, start.time_step, time=time, step=step)
@@ -224,15 +218,15 @@ class Simulation:
             while time < stop:
                 taken = integrator.step(time, stop)
                 time = stop if taken == stop - time else time + taken
-                for _, term in self._stateful_terms:
-                    term.advance(taken)
+                for process in self._processes:
+                    process.advance(taken)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
                 if writer is not None:
                     writer.sample(state, time, step)
             if writer is not None:
                 proposed = integrator.time_step
-                writer.write(state, self._term_states(), time, step, proposed)
+                writer.write(state, self._saved(), time, step, proposed)
                 wall = clock.perf_counter()
                 cfl_number = integrator.cfl_number
                 cfl = "" if cfl_number is None else f"CFL {cfl_number:.3g}, "

@@ -131,10 +131,10 @@ def test_each_snapshot_holds_the_sampled_diagnostics_and_the_forcing_state(
     for path in paths:
         with h5py.File(path, "r") as snapshot:
             sampled = read_group(snapshot, "diagnostics")
-            terms = read_group(snapshot, "terms/momentum/forcing")
+            forcing = read_group(snapshot, "stochastic_processes/forcing")
             shells = read_dataset(snapshot, "shells/wavenumbers").shape
         assert sorted(sampled) == list(SAMPLED)
-        assert sorted(terms) == ["coefficients", "generator"]
+        assert sorted(forcing) == ["generator", "values"]
         assert sampled["forcing_budget_spectrum"].shape == shells
         assert sampled["forcing_budget_spectrum"][3:].abs().max().item() == 0.0
 

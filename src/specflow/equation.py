@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import torch
 
+from specflow.stochastic import StochasticProcess
 from specflow.terms import LinearTerm, NonlinearTerm, State, Term
 
 type Projection = Callable[[torch.Tensor], torch.Tensor]
@@ -12,11 +13,12 @@ type Projection = Callable[[torch.Tensor], torch.Tensor]
 class Equation:
     """The tendency of one variable: its linear operator plus its nonlinear tendency.
 
-    ``name`` names the equation's group in a snapshot and ``reads`` merges the reads
-    of the terms. ``linear_operator`` is the
-    sum of the linear terms' multipliers, zero without linear terms. Only the
-    nonlinear tendency and the contributions are projected; the linear operator
-    commutes with the projection.
+    ``name`` names the equation's group in a snapshot, ``reads`` merges the reads of
+    the terms and ``stochastic_processes`` lists once each stochastic process the
+    terms read.
+    ``linear_operator`` is the sum of the linear terms' multipliers, zero without
+    linear terms. Only the nonlinear tendency and the contributions are projected;
+    the linear operator commutes with the projection.
     """
 
     def __init__(
@@ -34,6 +36,11 @@ class Equation:
         self._nonlinear_terms = [t for t in self.terms if isinstance(t, NonlinearTerm)]
         self._validate()
         self.reads = merge_reads(term.reads for term in self.terms)
+        self.stochastic_processes = unique_processes(
+            process
+            for term in self._nonlinear_terms
+            for process in term.stochastic_processes
+        )
         self.linear_operator = _sum_multipliers(self._linear_terms)
 
     def _validate(self) -> None:
@@ -92,6 +99,16 @@ def merge_reads(
                     f"{merged[key]} and {components}"
                 )
     return merged
+
+
+def unique_processes(
+    processes: Iterable[StochasticProcess],
+) -> tuple[StochasticProcess, ...]:
+    """Keep each stochastic process once, in order of first appearance."""
+    unique: dict[int, StochasticProcess] = {}
+    for process in processes:
+        unique.setdefault(id(process), process)
+    return tuple(unique.values())
 
 
 def _sum_multipliers(terms: Sequence[LinearTerm]) -> torch.Tensor:

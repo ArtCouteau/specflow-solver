@@ -10,6 +10,7 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.simulation import Simulation
+from specflow.stochastic import StochasticProcess
 from specflow.terms import Diffusion, NonlinearTerm, State
 
 
@@ -27,6 +28,11 @@ class Reader(NonlinearTerm):
     @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {self.key: self.components}
+
+    @property
+    @override
+    def stochastic_processes(self) -> Sequence[StochasticProcess]:
+        return ()
 
     @override
     def contribution(self, state: State, time: float) -> torch.Tensor:

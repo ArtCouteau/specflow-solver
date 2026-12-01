@@ -1,5 +1,5 @@
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import override
 
 import pytest
@@ -18,6 +18,7 @@ from specflow.integrators import (
 )
 from specflow.mesh import Mesh
 from specflow.simulation import Simulation
+from specflow.stochastic import StochasticProcess
 from specflow.terms import Diffusion, NonlinearTerm, State
 
 POINTS = 16
@@ -40,6 +41,11 @@ class Rotation(NonlinearTerm):
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {"scalar": ()}
 
+    @property
+    @override
+    def stochastic_processes(self) -> Sequence[StochasticProcess]:
+        return ()
+
     @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
         return state["scalar"] * (1j * FREQUENCY)
@@ -58,6 +64,11 @@ class BlowingUp(NonlinearTerm):
     @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {"velocity": (2,)}
+
+    @property
+    @override
+    def stochastic_processes(self) -> Sequence[StochasticProcess]:
+        return ()
 
     @override
     def contribution(self, state: State, time: float) -> torch.Tensor:

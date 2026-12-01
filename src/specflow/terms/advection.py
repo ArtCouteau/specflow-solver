@@ -1,6 +1,6 @@
 """Transport by the velocity, in each of its forms."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import override
 
 import torch
@@ -8,6 +8,7 @@ import torch
 from specflow import algebra
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.mesh import Mesh
+from specflow.stochastic import StochasticProcess
 from specflow.terms.base import NonlinearTerm, State
 
 
@@ -39,6 +40,11 @@ class Advection(NonlinearTerm):
     @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {self._velocity: (self._mesh.dimension,), self._variable: self._shape}
+
+    @property
+    @override
+    def stochastic_processes(self) -> Sequence[StochasticProcess]:
+        return ()
 
     @property
     def _shape(self) -> tuple[int, ...]:

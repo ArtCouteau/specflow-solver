@@ -1,5 +1,5 @@
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import override
 
 import pytest
@@ -8,6 +8,7 @@ import torch
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
+from specflow.stochastic import StochasticProcess
 from specflow.terms import Diffusion, NonlinearTerm, State
 
 TOLERANCE = 1e-12
@@ -49,6 +50,11 @@ class Source(NonlinearTerm):
     @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {self.variable: self.components}
+
+    @property
+    @override
+    def stochastic_processes(self) -> Sequence[StochasticProcess]:
+        return ()
 
     @override
     def contribution(self, state: State, time: float) -> torch.Tensor:

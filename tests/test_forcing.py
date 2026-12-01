@@ -13,12 +13,8 @@ from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.processing import diagnostics
 from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum
 from specflow.simulation import Simulation
-from specflow.terms import (
-    Diffusion,
-    DivergenceAdvection,
-    OrnsteinUhlenbeckForcing,
-    StatefulTerm,
-)
+from specflow.stochastic import StochasticProcess
+from specflow.terms import Diffusion, DivergenceAdvection, OrnsteinUhlenbeckForcing
 
 POINTS = 16
 TOLERANCE = 1e-14
@@ -81,12 +77,17 @@ def contribution(forcing: OrnsteinUhlenbeckForcing, time: float = 0.0) -> torch.
     return forcing.contribution({}, time)
 
 
-def test_the_forcing_is_a_stateful_term_reading_nothing() -> None:
+def process(forcing: OrnsteinUhlenbeckForcing) -> StochasticProcess:
+    (only,) = forcing.stochastic_processes
+    return only
+
+
+def test_the_forcing_reads_nothing_and_one_process_named_after_it() -> None:
     forcing = make_forcing(make_mesh())
 
-    assert isinstance(forcing, StatefulTerm)
     assert forcing.name == "forcing"
     assert dict(forcing.reads) == {}
+    assert process(forcing).name == "forcing"
 
 
 @pytest.mark.parametrize("length", LENGTHS)
@@ -111,7 +112,7 @@ def test_the_contribution_is_zero_outside_the_forced_modes(
 def test_the_contribution_is_solenoidal_and_real(dimension: int, length: float) -> None:
     mesh = make_mesh(dimension, length)
     forcing = make_forcing(mesh)
-    forcing.advance(0.1)
+    process(forcing).advance(0.1)
 
     forcing_spectral = contribution(forcing)
 
@@ -154,7 +155,7 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     shells = Shells(mesh)
     velocity_spectral = random_velocity_spectral(mesh)
     forcing = make_forcing(mesh)
-    forcing.advance(0.1)
+    process(forcing).advance(0.1)
     equation = forced_navier_stokes(mesh, forcing)
     state = {"velocity": velocity_spectral}
     tendency_spectral = torch.full_like(velocity_spectral, math.nan)
@@ -187,35 +188,37 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(
     for seed in range(draws):
         forcing = make_forcing(mesh, seed)
         if time_step is not None:
-            forcing.advance(time_step)
+            process(forcing).advance(time_step)
         samples[seed] = 2 * diagnostics.kinetic_energy(mesh, contribution(forcing))
 
     error = samples.std() / math.sqrt(draws)
     assert abs(samples.mean().item() - AMPLITUDE**2) <= 3 * error.item()
 
 
-def test_the_contribution_is_reused_over_the_stages_of_a_step() -> None:
+def test_the_contribution_is_frozen_over_the_stages_of_a_step() -> None:
     forcing = make_forcing(make_mesh())
 
     first = contribution(forcing, 0.0).clone()
     again = contribution(forcing, 0.3).clone()
-    forcing.advance(0.1)
+    process(forcing).advance(0.1)
     advanced = contribution(forcing, 0.3)
 
     assert torch.equal(again, first)
     assert not torch.equal(advanced, first)
 
 
-def test_the_term_state_is_the_coefficients_and_the_generator_on_the_cpu() -> None:
-    mesh = make_mesh(dtype=torch.float32)
+@pytest.mark.parametrize("dimension", DIMENSIONS)
+def test_the_process_holds_two_real_values_per_component_of_each_forced_mode(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension, dtype=torch.float32)
     forcing = make_forcing(mesh)
 
-    term_state = forcing.term_state
+    values = process(forcing).values
 
-    assert term_state.keys() == {"coefficients", "generator"}
-    assert term_state["coefficients"].device.type == "cpu"
-    assert term_state["coefficients"].dtype == torch.float32
-    assert term_state["generator"].device.type == "cpu"
+    assert values.numel() == 2 * dimension * int(forced_modes(mesh).sum().item())
+    assert values.dtype == torch.float32
+    assert values.device.type == "cpu"
     assert contribution(forcing).dtype == torch.complex64
 
 
@@ -230,7 +233,7 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
         forcing = make_forcing(mesh, seed)
         before = contribution(forcing).clone()
         for _ in range(substeps):
-            forcing.advance(lag / substeps)
+            process(forcing).advance(lag / substeps)
         after = contribution(forcing)
         samples[seed] = diagnostics.injection_rate(mesh, before, after) / AMPLITUDE**2
 
@@ -239,90 +242,27 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
     assert abs(samples.mean().item() - expected) <= 3 * error.item()
 
 
-def test_reset_restarts_from_the_initial_draw() -> None:
+def test_starting_the_process_restarts_the_contribution() -> None:
     forcing = make_forcing(make_mesh())
     initial = contribution(forcing).clone()
-    initial_state = {key: t.clone() for key, t in forcing.term_state.items()}
-    forcing.advance(0.1)
+    process(forcing).advance(0.1)
 
-    forcing.reset()
+    process(forcing).start()
 
     assert torch.equal(contribution(forcing), initial)
-    for key, tensor in initial_state.items():
-        assert torch.equal(forcing.term_state[key], tensor)
 
 
-def test_load_continues_the_sequence_of_another_forcing() -> None:
+def test_resuming_the_process_continues_the_contribution_of_another_forcing() -> None:
     mesh = make_mesh()
     source = make_forcing(mesh)
-    source.advance(0.1)
+    process(source).advance(0.1)
     target = make_forcing(mesh, seed=SEED + 1)
-    saved = {key: t.clone() for key, t in source.term_state.items()}
 
-    target.load(saved)
-    saved["coefficients"].zero_()
-    source.advance(0.2)
-    target.advance(0.2)
+    process(target).resume(process(source).saved)
+    process(source).advance(0.2)
+    process(target).advance(0.2)
 
     assert torch.equal(contribution(target), contribution(source))
-    for key, tensor in source.term_state.items():
-        assert torch.equal(target.term_state[key], tensor)
-
-
-def test_load_with_coefficients_of_another_shape_raises() -> None:
-    mesh = make_mesh()
-    term_state = dict(make_forcing(mesh).term_state)
-    term_state["coefficients"] = term_state["coefficients"][:, 1:]
-
-    with pytest.raises(ValueError, match="coefficients"):
-        make_forcing(mesh).load(term_state)
-
-
-@pytest.mark.parametrize("key", ["coefficients", "generator"])
-def test_load_with_a_missing_key_raises(key: str) -> None:
-    mesh = make_mesh()
-    term_state = dict(make_forcing(mesh).term_state)
-    del term_state[key]
-
-    with pytest.raises(ValueError, match=f"missing.*'{key}'"):
-        make_forcing(mesh).load(term_state)
-
-
-def test_load_with_an_extra_key_raises() -> None:
-    mesh = make_mesh()
-    term_state = dict(make_forcing(mesh).term_state)
-    term_state["history"] = torch.zeros(())
-
-    with pytest.raises(ValueError, match="unexpected.*'history'"):
-        make_forcing(mesh).load(term_state)
-
-
-def test_load_with_a_generator_state_of_another_dtype_raises() -> None:
-    mesh = make_mesh()
-    term_state = dict(make_forcing(mesh).term_state)
-    term_state["generator"] = term_state["generator"].to(torch.int64)
-
-    with pytest.raises(ValueError, match="generator.*dtype"):
-        make_forcing(mesh).load(term_state)
-
-
-def test_advance_and_reset_overwrite_the_contribution_in_place() -> None:
-    forcing = make_forcing(make_mesh())
-    forcing_spectral = contribution(forcing)
-    coefficients = forcing.term_state["coefficients"]
-    initial = forcing_spectral.clone()
-
-    forcing.advance(0.1)
-
-    assert contribution(forcing) is forcing_spectral
-    assert forcing.term_state["coefficients"] is coefficients
-    assert not torch.equal(forcing_spectral, initial)
-
-    forcing.reset()
-
-    assert contribution(forcing) is forcing_spectral
-    assert forcing.term_state["coefficients"] is coefficients
-    assert torch.equal(forcing_spectral, initial)
 
 
 def snapshots(directory: Path, mesh: Mesh) -> list[Snapshot]:
@@ -355,23 +295,23 @@ def test_a_resumed_forced_run_reproduces_the_uninterrupted_one(
     ]
     assert torch.equal(final["velocity"], whole[-1].state["velocity"])
     for one, other in zip(split, whole, strict=True):
-        stored = other.term_states["momentum"]["forcing"]
-        assert stored.keys() == {"coefficients", "generator"}
+        stored = other.stochastic_processes["forcing"]
+        assert stored.keys() == {"values", "generator"}
         for key, tensor in stored.items():
-            assert torch.equal(one.term_states["momentum"]["forcing"][key], tensor)
+            assert torch.equal(one.stochastic_processes["forcing"][key], tensor)
 
 
 @pytest.mark.gpu
-def test_the_same_seed_gives_the_same_coefficients_on_cpu_and_gpu() -> None:
+def test_the_same_seed_gives_the_same_contribution_on_cpu_and_gpu() -> None:
     cpu_forcing = make_forcing(make_mesh())
     gpu_forcing = make_forcing(make_mesh(device=torch.device("cuda")))
 
     for time_step in [0.05, 0.2, 0.01]:
-        cpu_forcing.advance(time_step)
-        gpu_forcing.advance(time_step)
+        process(cpu_forcing).advance(time_step)
+        process(gpu_forcing).advance(time_step)
 
-    for key, tensor in cpu_forcing.term_state.items():
-        assert torch.equal(gpu_forcing.term_state[key], tensor)
+    for key, tensor in process(cpu_forcing).saved.items():
+        assert torch.equal(process(gpu_forcing).saved[key], tensor)
     gpu_spectral = contribution(gpu_forcing)
     assert gpu_spectral.device.type == "cuda"
     assert torch.equal(gpu_spectral.cpu(), contribution(cpu_forcing))
@@ -416,7 +356,7 @@ def test_an_amplitude_not_non_negative_and_finite_raises(amplitude: float) -> No
 def test_a_zero_amplitude_gives_a_zero_contribution() -> None:
     mesh = make_mesh()
     forcing = OrnsteinUhlenbeckForcing(mesh, CORRELATION_TIME, 0.0, 2.0, SEED)
-    forcing.advance(0.1)
+    process(forcing).advance(0.1)
 
     forcing_spectral = contribution(forcing)
 
