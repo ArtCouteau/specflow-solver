@@ -15,8 +15,7 @@ from specflow.outputs import Outputs
 from specflow.simulation import Simulation
 from specflow.spectra import Shells
 from specflow.statistics import window_statistic
-from specflow.terms import State
-from specflow.terms import Diffusion
+from specflow.terms import Diffusion, State
 from specflow.time_step import FixedTimeStep
 
 POINTS = 16

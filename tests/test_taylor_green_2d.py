@@ -9,7 +9,7 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, Integrator
 from specflow.mesh import Mesh
 from specflow.simulation import Simulation
-from specflow.terms import Advection, Diffusion
+from specflow.terms import Diffusion, DivergenceAdvection
 from specflow.time_step import FixedTimeStep
 
 POINTS = 16
@@ -37,7 +37,7 @@ def run(
     mesh = make_mesh()
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
     simulation = Simulation(mesh, [equation], integrator, FixedTimeStep(time_step))

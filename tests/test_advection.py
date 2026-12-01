@@ -7,7 +7,7 @@ from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.terms import Advection, Diffusion
+from specflow.terms import Advection, Diffusion, DivergenceAdvection
 
 POINTS = 12
 TOLERANCE = 1e-12
@@ -47,7 +47,16 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
-    return Advection(mesh, TwoThirdsDealiasing(mesh), variable)
+    return DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), variable)
+
+
+def build(advection_class: type[Advection], mesh: Mesh) -> Advection:
+    return advection_class(mesh, TwoThirdsDealiasing(mesh), "velocity")
+
+
+def test_advection_without_a_form_raises_at_instantiation() -> None:
+    with pytest.raises(TypeError, match="abstract"):
+        build(Advection, make_mesh(2))
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:

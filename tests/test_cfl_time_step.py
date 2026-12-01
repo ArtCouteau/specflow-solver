@@ -15,7 +15,7 @@ from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.simulation import Simulation
-from specflow.terms import Advection, Diffusion, NonlinearTerm, State
+from specflow.terms import Diffusion, DivergenceAdvection, NonlinearTerm, State
 from specflow.time_step import CFLTimeStep
 
 POINTS = 16
@@ -36,7 +36,7 @@ def make_simulation(
 ) -> Simulation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
     time_step = CFLTimeStep("velocity", TARGET, initial)

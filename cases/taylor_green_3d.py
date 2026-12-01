@@ -30,7 +30,7 @@ from specflow.mesh import Mesh
 from specflow.outputs import TIME_SERIES_NAME, Diagnostic, Outputs
 from specflow.simulation import Simulation
 from specflow.spectra import Shells
-from specflow.terms import Advection, Diffusion, State
+from specflow.terms import Diffusion, DivergenceAdvection, State
 from specflow.time_step import CFLTimeStep
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
@@ -151,7 +151,7 @@ def main() -> None:
     mesh = Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 
