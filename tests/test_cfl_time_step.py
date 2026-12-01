@@ -11,12 +11,11 @@ from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, DivergenceAdvection, NonlinearTerm, State
-from specflow.time_step import CFLTimeStep
 
 POINTS = 16
 LENGTH = 1.0
@@ -39,8 +38,8 @@ def make_simulation(
         DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
-    time_step = CFLTimeStep("velocity", TARGET, initial)
-    return Simulation(mesh, [equation], IFRK4(), time_step, outputs)
+    controller = CFLTimeStep(mesh, "velocity", TARGET, initial)
+    return Simulation(mesh, [equation], IFRK4(controller), outputs)
 
 
 def taylor_green_with_mean_flow(mesh: Mesh) -> dict[str, torch.Tensor]:
@@ -163,7 +162,6 @@ def test_a_reused_controller_restarts_from_its_initial_time_step(
         mesh,
         first.equations,
         first.integrator,
-        first.time_step,
         Outputs(tmp_path / "second", INTERVAL),
     )
 
@@ -200,8 +198,8 @@ def test_a_non_finite_cfl_number_raises_with_its_step_and_time() -> None:
     equation = Equation(
         "momentum", "velocity", [BlowingUp(after=0.31)], projection=mesh.project
     )
-    time_step = CFLTimeStep("velocity", TARGET, TARGET / speed)
-    simulation = Simulation(mesh, [equation], IFRK4(), time_step)
+    controller = CFLTimeStep(mesh, "velocity", TARGET, TARGET / speed)
+    simulation = Simulation(mesh, [equation], IFRK4(controller))
 
     with pytest.raises(FloatingPointError, match="CFL number.*step 9, time 0.3375"):
         simulation.run(uniform_flow(mesh, MEAN_FLOW), 0, 1)
@@ -222,14 +220,14 @@ def test_invalid_cfl_time_step_parameters_raise(
     target: float, initial: float, max_growth: float, message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        CFLTimeStep("velocity", target, initial, max_growth)
+        CFLTimeStep(make_mesh(), "velocity", target, initial, max_growth)
 
 
 @pytest.mark.parametrize("initial", [0.0, -INITIAL, math.inf, math.nan])
 def test_reset_with_an_initial_time_step_not_positive_and_finite_raises(
     initial: float,
 ) -> None:
-    time_step = CFLTimeStep("velocity", TARGET, INITIAL)
+    controller = CFLTimeStep(make_mesh(), "velocity", TARGET, INITIAL)
 
     with pytest.raises(ValueError, match="initial time step"):
-        time_step.reset(initial)
+        controller.reset(initial)

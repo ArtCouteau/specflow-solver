@@ -7,7 +7,7 @@ import torch
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.processing import diagnostics
@@ -19,7 +19,6 @@ from specflow.terms import (
     OrnsteinUhlenbeckForcing,
     StatefulTerm,
 )
-from specflow.time_step import CFLTimeStep
 
 POINTS = 16
 TOLERANCE = 1e-14
@@ -333,8 +332,8 @@ def snapshots(directory: Path, mesh: Mesh) -> list[Snapshot]:
 
 def make_simulation(mesh: Mesh, path: Path) -> Simulation:
     equation = forced_navier_stokes(mesh, make_forcing(mesh))
-    time_step = CFLTimeStep("velocity", 0.5, 0.01)
-    return Simulation(mesh, [equation], IFRK4(), time_step, Outputs(path, 0.1))
+    controller = CFLTimeStep(mesh, "velocity", 0.5, 0.01)
+    return Simulation(mesh, [equation], IFRK4(controller), Outputs(path, 0.1))
 
 
 def test_a_resumed_forced_run_reproduces_the_uninterrupted_one(

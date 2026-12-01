@@ -33,7 +33,7 @@ from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Diagnostic, Outputs
 from specflow.processing import diagnostics, distributions, scales, spectra
@@ -46,7 +46,6 @@ from specflow.terms import (
     OrnsteinUhlenbeckForcing,
     State,
 )
-from specflow.time_step import CFLTimeStep
 
 LENGTH = 2 * math.pi
 LARGEST_FORCED_WAVENUMBER = 2 * 2 * math.pi / LENGTH
@@ -272,8 +271,8 @@ def main() -> None:
         diagnostics_interval=diagnostics_interval(mesh),
         sampled=sampled_diagnostics(mesh, equation),
     )
-    time_step = CFLTimeStep("velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(), time_step, outputs)
+    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
+    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
         simulation.resume(END)
     else:

@@ -16,14 +16,13 @@ import specflow
 from specflow import flows
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, load_snapshot
 from specflow.processing import diagnostics, spectra
 from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, State
-from specflow.time_step import FixedTimeStep
 
 POINTS = 16
 LENGTH = 2 * math.pi
@@ -76,7 +75,7 @@ def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
         "velocity",
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
-    return Simulation(mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs)
+    return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
 
 
 def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
@@ -139,7 +138,7 @@ def test_a_snapshot_stores_each_variable_under_its_equation(tmp_path: Path) -> N
         Equation("transport", "scalar", [Diffusion(mesh, "scalar", VISCOSITY)]),
     ]
     simulation = Simulation(
-        mesh, equations, IFRK4(), FixedTimeStep(TIME_STEP), Outputs(tmp_path, 1.0)
+        mesh, equations, IFRK4(FixedTimeStep(TIME_STEP)), Outputs(tmp_path, 1.0)
     )
     initial = {
         "velocity": exact_spectral(mesh, 0),
@@ -539,7 +538,7 @@ def test_resume_without_outputs_raises() -> None:
         "velocity",
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
-    simulation = Simulation(mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP))
+    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)))
 
     with pytest.raises(ValueError, match="outputs"):
         simulation.resume(1)
@@ -567,9 +566,7 @@ def test_resume_with_a_renamed_equation_raises(tmp_path: Path) -> None:
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
     outputs = Outputs(tmp_path, INTERVAL)
-    simulation = Simulation(
-        mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs
-    )
+    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
 
     with pytest.raises(ValueError, match="'velocity'.*'momentum'.*'navier_stokes'"):
         simulation.resume(1)
@@ -689,19 +686,18 @@ from pathlib import Path
 import specflow
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
 from specflow.simulation import Simulation
 from specflow.processing.spectra import Shells
 from specflow.terms import Diffusion
-from specflow.time_step import FixedTimeStep
 
 assert Path(specflow.__file__).is_relative_to(sys.argv[2])
 mesh = Mesh(8, 1.0, 1, SerialDecomposition(8, 1))
 equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.1)])
 simulation = Simulation(
-    mesh, [equation], IFRK4(), FixedTimeStep(0.1), Outputs(sys.argv[1], 1.0)
+    mesh, [equation], IFRK4(FixedTimeStep(0.1)), Outputs(sys.argv[1], 1.0)
 )
 simulation.run({"scalar": mesh.decomposition.to_spectral(mesh.coordinates[0])}, 0, 0)
 """

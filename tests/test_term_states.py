@@ -9,7 +9,7 @@ import torch
 
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.simulation import Simulation
@@ -21,7 +21,6 @@ from specflow.terms import (
     StatefulTerm,
     Term,
 )
-from specflow.time_step import FixedTimeStep
 
 POINTS = 8
 TIME_STEP = 0.25
@@ -80,7 +79,7 @@ def make_simulation(
     mesh: Mesh, terms: Sequence[Term], outputs: Outputs | None = None
 ) -> Simulation:
     equation = Equation("transport", "scalar", terms)
-    return Simulation(mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs)
+    return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
 
 
 def counter_outputs(path: Path, counter: Counter) -> Outputs:

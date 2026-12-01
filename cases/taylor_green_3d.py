@@ -25,14 +25,13 @@ from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import TIME_SERIES_NAME, Diagnostic, Outputs
 from specflow.processing import diagnostics, distributions, spectra
 from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, DivergenceAdvection, State
-from specflow.time_step import CFLTimeStep
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
 LENGTH = 2 * math.pi
@@ -172,8 +171,8 @@ def main() -> None:
         named,
         sampled=sampled_diagnostics(mesh, equation),
     )
-    time_step = CFLTimeStep("velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(), time_step, outputs)
+    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
+    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
         simulation.resume(END)
     else:

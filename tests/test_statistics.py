@@ -9,7 +9,7 @@ import torch
 from specflow import flows
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
 from specflow.processing import diagnostics, spectra
@@ -17,7 +17,6 @@ from specflow.processing.spectra import Shells
 from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, State
-from specflow.time_step import FixedTimeStep
 
 POINTS = 16
 LENGTH = 2 * math.pi
@@ -69,9 +68,7 @@ def run(mesh: Mesh, outputs: Outputs, end: float) -> None:
         "velocity",
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
-    simulation = Simulation(
-        mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs
-    )
+    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, 0, end)
 
 
