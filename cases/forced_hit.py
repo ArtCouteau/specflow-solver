@@ -29,16 +29,17 @@ from pathlib import Path
 import h5py
 import torch
 
-from specflow import diagnostics, distributions, flows, scales, spectra
+from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Diagnostic, Outputs
+from specflow.processing import diagnostics, distributions, scales, spectra
+from specflow.processing.spectra import Shells
+from specflow.processing.statistics import TIME_AVERAGE_NAME, window_statistic
 from specflow.simulation import Simulation
-from specflow.spectra import Shells
-from specflow.statistics import TIME_AVERAGE_NAME, window_statistic
 from specflow.terms import (
     Diffusion,
     DivergenceAdvection,

@@ -6,7 +6,7 @@ import torch
 from specflow import flows
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.spectra import Shells, energy_spectrum
+from specflow.processing.spectra import Shells, energy_spectrum
 
 POINTS = 12
 TOLERANCE = 1e-14
