@@ -30,7 +30,7 @@ import h5py
 import torch
 
 from specflow.mesh import Mesh
-from specflow.spectra import Shells
+from specflow.processing.spectra import Shells
 from specflow.terms import State
 
 type Diagnostic = Callable[[State, float], torch.Tensor]

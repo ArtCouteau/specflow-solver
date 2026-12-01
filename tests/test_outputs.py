@@ -13,14 +13,15 @@ import pytest
 import torch
 
 import specflow
-from specflow import diagnostics, flows, spectra
+from specflow import flows
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, load_snapshot
+from specflow.processing import diagnostics, spectra
+from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
-from specflow.spectra import Shells
 from specflow.terms import Diffusion, State
 from specflow.time_step import FixedTimeStep
 
@@ -692,7 +693,7 @@ from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
 from specflow.simulation import Simulation
-from specflow.spectra import Shells
+from specflow.processing.spectra import Shells
 from specflow.terms import Diffusion
 from specflow.time_step import FixedTimeStep
 

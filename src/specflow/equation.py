@@ -6,8 +6,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import torch
 
-from specflow.diagnostics import rms
 from specflow.mesh import Mesh
+from specflow.processing.averages import rms
 from specflow.terms import LinearTerm, NonlinearTerm, State, Term
 
 type Projection = Callable[[torch.Tensor], torch.Tensor]

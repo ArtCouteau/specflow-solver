@@ -8,15 +8,16 @@ import h5py
 import pytest
 import torch
 
-from specflow import diagnostics, flows
+from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import TIME_SERIES_NAME, Outputs
+from specflow.processing import diagnostics
+from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
-from specflow.statistics import window_statistic
 from specflow.terms import Advection, Diffusion, State
 from specflow.time_step import CFLTimeStep
 

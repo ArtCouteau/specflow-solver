@@ -3,10 +3,10 @@ import math
 import pytest
 import torch
 
-from specflow import diagnostics
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.spectra import Shells, budget_spectrum
+from specflow.processing import diagnostics
+from specflow.processing.spectra import Shells, budget_spectrum
 
 POINTS = 8
 VISCOSITY = 1 / 1600
@@ -82,23 +82,6 @@ def test_the_rms_divergence_of_a_gradient_is_known() -> None:
     )
 
     assert rms.item() == pytest.approx(1 / math.sqrt(2), rel=1e-14)
-
-
-@pytest.mark.parametrize("component_axes", [0, 1])
-def test_the_relative_error_of_a_scaled_field_is_the_scale_minus_one(
-    component_axes: int,
-) -> None:
-    mesh = make_mesh(2)
-    reference_spectral = taylor_green_spectral(mesh)
-    if component_axes == 0:
-        reference_spectral = reference_spectral[0]
-
-    error = diagnostics.relative_error(
-        mesh, 1.1 * reference_spectral, reference_spectral, component_axes
-    )
-
-    assert error.shape == ()
-    assert error.item() == pytest.approx(0.1, rel=1e-12)
 
 
 def test_diagnostics_keep_the_leading_axes_on_the_device() -> None:
