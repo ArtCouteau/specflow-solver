@@ -139,8 +139,12 @@ _Avoid_: cumulative transfer
 The time integration of a set of equations from an initial state over a time interval, together with its outputs.
 _Avoid_: solver
 
+**Run**:
+One integration of a simulation up to an end time: a fresh run from an initial state at time 0, or a resumed run from the latest snapshot.
+_Avoid_: restart, job
+
 **Snapshot**:
-The state, the term states and the diagnostics meant to be averaged, saved at one output time; a restart starts from a snapshot.
+The state, the term states and the diagnostics meant to be averaged, saved at one output time; a resumed run starts from the latest one.
 _Avoid_: dump, checkpoint, restart file
 
 ## Parallelism
