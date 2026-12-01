@@ -1,4 +1,5 @@
 import math
+from collections.abc import Callable
 
 import pytest
 import torch
@@ -46,15 +47,47 @@ def test_the_energy_spectrum_equals_the_prescribed_one(
     torch.testing.assert_close(actual, spectrum, rtol=TOLERANCE, atol=atol)
 
 
+def taylor_green_2d(length: float) -> torch.Tensor:
+    mesh = make_mesh(2, length)
+    velocity_physical = flows.taylor_green_2d_physical(mesh, 0.1, 0.5)
+    return mesh.decomposition.to_spectral(velocity_physical)
+
+
+def taylor_green_3d(length: float) -> torch.Tensor:
+    mesh = make_mesh(3, length)
+    return mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
+
+
+def random_2d(length: float) -> torch.Tensor:
+    return random_velocity(make_mesh(2, length))
+
+
+def random_3d(length: float) -> torch.Tensor:
+    return random_velocity(make_mesh(3, length))
+
+
+@pytest.mark.parametrize("length", LENGTHS)
+@pytest.mark.parametrize(
+    "velocity", [taylor_green_2d, taylor_green_3d, random_2d, random_3d]
+)
+def test_every_navier_stokes_initial_velocity_is_divergence_free(
+    velocity: Callable[[float], torch.Tensor], length: float
+) -> None:
+    velocity_spectral = velocity(length)
+    mesh = make_mesh(velocity_spectral.shape[0], length)
+
+    divergence_spectral = mesh.divergence(velocity_spectral)
+
+    scale = float(mesh.wavenumbers.abs().max() * velocity_spectral.abs().max())
+    assert float(divergence_spectral.abs().max().item()) <= TOLERANCE * scale
+
+
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_velocity_is_divergence_free_with_no_mean(dimension: int) -> None:
+def test_the_random_velocity_has_no_mean(dimension: int) -> None:
     mesh = make_mesh(dimension)
 
     velocity_spectral = random_velocity(mesh)
 
-    divergence_spectral = mesh.divergence(velocity_spectral)
-    scale = float(velocity_spectral.abs().max().item())
-    assert float(divergence_spectral.abs().max().item()) <= TOLERANCE * scale
     mean = velocity_spectral[(..., *dimension * (0,))]
     assert torch.equal(mean, torch.zeros_like(mean))
 
