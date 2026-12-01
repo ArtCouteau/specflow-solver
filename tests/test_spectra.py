@@ -9,7 +9,7 @@ from specflow.equation import Equation
 from specflow.mesh import Mesh
 from specflow.processing import diagnostics
 from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum, flux
-from specflow.terms import Advection, Diffusion
+from specflow.terms import Diffusion, DivergenceAdvection
 
 POINTS = 12
 TOLERANCE = 1e-14
@@ -55,7 +55,7 @@ def shell_width(mesh: Mesh) -> float:
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     return Equation("momentum", "velocity", terms, projection=mesh.project)
 

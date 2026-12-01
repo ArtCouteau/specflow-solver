@@ -1,197 +1,21 @@
-"""The two kinds of terms of an equation, and the terms built on them.
-
-A linear term is diagonal in spectral space: its contribution is its multiplier
-times the equation's variable, and the multiplier enters the linear operator.
-A nonlinear term computes its contribution from the state and the time. Both declare
-``reads``, the state keys they read with the component shape expected for each,
-``()`` for a scalar and ``(d,)`` for a vector. A stateful term is a nonlinear term
-with a term state, frozen over the stages of a step and advanced once after it.
-"""
+"""Forcing of the velocity by an Ornstein-Uhlenbeck process."""
 
 import math
-from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import override
 
 import torch
 
-from specflow import algebra
-from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.mesh import Mesh
-
-type State = Mapping[str, torch.Tensor]
-
-
-class LinearTerm(ABC):
-    """A term fully described by one constant multiplier per wavenumber."""
-
-    @property
-    @abstractmethod
-    def name(self) -> str:
-        """The key of the term's contribution."""
-
-    @property
-    @abstractmethod
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        """The component shape of each state key the term reads."""
-
-    @property
-    @abstractmethod
-    def multiplier(self) -> torch.Tensor:
-        """The multiplier of each wavenumber, broadcast over the components."""
-
-
-class NonlinearTerm(ABC):
-    """A term evaluated from the state and the time."""
-
-    @property
-    @abstractmethod
-    def name(self) -> str:
-        """The key of the term's contribution."""
-
-    @property
-    @abstractmethod
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        """The component shape of each state key the term reads."""
-
-    @abstractmethod
-    def contribution(self, state: State, time: float) -> torch.Tensor:
-        """Return the term's contribution in spectral space, before any projection."""
-
-
-class StatefulTerm(NonlinearTerm):
-    """A nonlinear term with a term state, which the simulation alone advances.
-
-    The simulation calls ``reset`` at the start of a run, ``load`` at the start of
-    a resumed run and ``advance`` after every step, before any diagnostic.
-    """
-
-    @property
-    @abstractmethod
-    def term_state(self) -> Mapping[str, torch.Tensor]:
-        """The tensors of the term state, by key."""
-
-    @abstractmethod
-    def load(self, term_state: Mapping[str, torch.Tensor]) -> None:
-        """Set the term state from CPU tensors by key, copying them."""
-
-    @abstractmethod
-    def reset(self) -> None:
-        """Set the term state to its initial value."""
-
-    @abstractmethod
-    def advance(self, time_step: float) -> None:
-        """Advance the term state over a step of ``time_step``."""
-
-
-type Term = LinearTerm | NonlinearTerm
-
-
-class Diffusion(LinearTerm):
-    r"""The linear term $\alpha \nabla^2 q$ of a variable, with a constant $\alpha$."""
-
-    def __init__(
-        self,
-        mesh: Mesh,
-        variable: str,
-        diffusivity: float,
-        components: tuple[int, ...] = (),
-    ) -> None:
-        self._variable = variable
-        self._components = components
-        self._multiplier = mesh.wavenumbers_squared * -diffusivity
-
-    @property
-    @override
-    def name(self) -> str:
-        return "diffusion"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {self._variable: self._components}
-
-    @property
-    @override
-    def multiplier(self) -> torch.Tensor:
-        return self._multiplier
-
-
-class Advection(NonlinearTerm):
-    r"""The nonlinear term of transport by the velocity, in divergence form.
-
-    The velocity advects itself, $-\partial_j (u_i u_j)$, and any other variable is a
-    scalar, $-\partial_j (u_j \theta)$. The product is dealiased; the term is not
-    projected.
-    """
-
-    def __init__(
-        self,
-        mesh: Mesh,
-        dealiasing: TwoThirdsDealiasing,
-        variable: str,
-        velocity: str = "velocity",
-    ) -> None:
-        self._mesh = mesh
-        self._dealiasing = dealiasing
-        self._variable = variable
-        self._velocity = velocity
-
-    @property
-    @override
-    def name(self) -> str:
-        return "advection"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {self._velocity: (self._mesh.dimension,), self._variable: self._shape}
-
-    @property
-    def _shape(self) -> tuple[int, ...]:
-        if self._variable == self._velocity:
-            return (self._mesh.dimension,)
-        return ()
-
-    @override
-    def contribution(self, state: State, time: float) -> torch.Tensor:
-        velocity_spectral = state[self._velocity]
-        if self._variable == self._velocity:
-            flux_spectral = self._dealiasing.product(
-                self._velocity_flux, velocity_spectral
-            )
-        else:
-            flux_spectral = self._dealiasing.product(
-                self._scalar_flux, state[self._variable], velocity_spectral
-            )
-        return self._mesh.divergence(flux_spectral).neg_()
-
-    def _velocity_flux(self, velocity_physical: torch.Tensor) -> torch.Tensor:
-        return algebra.outer(velocity_physical, velocity_physical, self._mesh.dimension)
-
-    def _scalar_flux(
-        self, scalar_physical: torch.Tensor, velocity_physical: torch.Tensor
-    ) -> torch.Tensor:
-        component_axis = -self._mesh.dimension - 1
-        return scalar_physical.unsqueeze(component_axis) * velocity_physical
+from specflow.terms.base import State, StatefulTerm
 
 
 class OrnsteinUhlenbeckForcing(StatefulTerm):
     r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$.
 
-    The coefficients $a$ of the forced modes start from a draw of the steady
-    distribution and evolve at each ``advance`` by the exact update
-    $a \leftarrow a e^{-\Delta t / \tau} + \sigma \sqrt{1 - e^{-2 \Delta t / \tau}}
-    \, \xi$, with $\xi$ unit Gaussian noise drawn solenoidal and Hermitian, so that the
-    force is real and the projection removes none of it. The variance is shared
-    equally by the forced modes and the directions normal to each wavenumber, so that
-    the steady mean of $\langle f_i f_i \rangle$ is the amplitude squared. The
-    coefficients and the generator live on the CPU, in the mesh's dtype, so that one
-    seed gives one forcing on every device and rank: the term state is
-    ``coefficients``, the real and imaginary parts of each component of each forced
-    mode on a last axis, and ``generator``, the generator's state. The contribution
-    is placed in the local spectral block once per ``advance`` and reused over the
-    stages of a step; it reads no state key. ``reset``, ``load`` and ``advance``
+    The term state is ``coefficients``, the real and imaginary parts of each component
+    of each forced mode on a last axis, and ``generator``, the state of the CPU
+    generator. The term reads no state key. ``reset``, ``load`` and ``advance``
     overwrite the contribution and the coefficients in place.
 
     Args:

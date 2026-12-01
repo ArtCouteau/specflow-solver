@@ -19,7 +19,7 @@ from specflow.mesh import Mesh
 from specflow.outputs import Outputs
 from specflow.processing import averages, diagnostics
 from specflow.simulation import Simulation
-from specflow.terms import Advection, Diffusion, State
+from specflow.terms import Diffusion, DivergenceAdvection, State
 from specflow.time_step import CFLTimeStep
 
 POINTS = 64
@@ -43,7 +43,7 @@ def main() -> None:
     mesh = Mesh(POINTS, LENGTH, 2, SerialDecomposition(POINTS, 2))
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 

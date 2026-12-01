@@ -40,7 +40,12 @@ from specflow.processing import diagnostics, distributions, scales, spectra
 from specflow.processing.spectra import Shells
 from specflow.processing.statistics import TIME_AVERAGE_NAME, window_statistic
 from specflow.simulation import Simulation
-from specflow.terms import Advection, Diffusion, OrnsteinUhlenbeckForcing, State
+from specflow.terms import (
+    Diffusion,
+    DivergenceAdvection,
+    OrnsteinUhlenbeckForcing,
+    State,
+)
 from specflow.time_step import CFLTimeStep
 
 LENGTH = 2 * math.pi
@@ -256,7 +261,7 @@ def main() -> None:
     )
     terms = [
         Diffusion(mesh, "velocity", viscosity, components=(3,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
         forcing,
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)

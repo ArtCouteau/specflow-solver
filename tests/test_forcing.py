@@ -14,8 +14,8 @@ from specflow.processing import diagnostics
 from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum
 from specflow.simulation import Simulation
 from specflow.terms import (
-    Advection,
     Diffusion,
+    DivergenceAdvection,
     OrnsteinUhlenbeckForcing,
     StatefulTerm,
 )
@@ -72,7 +72,7 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
 def forced_navier_stokes(mesh: Mesh, forcing: OrnsteinUhlenbeckForcing) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
         forcing,
     ]
     return Equation("momentum", "velocity", terms, projection=mesh.project)
