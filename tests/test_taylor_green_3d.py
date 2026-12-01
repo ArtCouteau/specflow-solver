@@ -12,14 +12,13 @@ from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import TIME_SERIES_NAME, Outputs
 from specflow.processing import diagnostics
 from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, DivergenceAdvection, State
-from specflow.time_step import CFLTimeStep
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
@@ -103,8 +102,8 @@ def run_taylor_green_3d(
 
     named = {"energy": energy, "dissipation": dissipation, "enstrophy": enstrophy}
     outputs = Outputs(path, END, named)
-    time_step = CFLTimeStep("velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(), time_step, outputs)
+    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
+    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)
     state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
 

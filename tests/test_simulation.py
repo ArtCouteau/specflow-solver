@@ -7,11 +7,10 @@ import torch
 
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, NonlinearTerm, State
-from specflow.time_step import FixedTimeStep
 
 
 class Reader(NonlinearTerm):
@@ -39,7 +38,7 @@ def make_mesh(dimension: int = 1) -> Mesh:
 
 
 def make_simulation(mesh: Mesh, equations: Sequence[Equation]) -> Simulation:
-    return Simulation(mesh, equations, IFRK4(), FixedTimeStep(0.1))
+    return Simulation(mesh, equations, IFRK4(FixedTimeStep(0.1)))
 
 
 def scalar_equation(mesh: Mesh) -> Equation:

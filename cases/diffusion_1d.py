@@ -13,13 +13,12 @@ import torch
 from specflow import flows
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
 from specflow.processing import averages
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, State
-from specflow.time_step import FixedTimeStep
 
 POINTS = 32
 LENGTH = 2 * math.pi
@@ -52,9 +51,7 @@ def main() -> None:
         return averages.relative_error(mesh, state["scalar"], exact_spectral(time))
 
     outputs = Outputs(arguments.output, SNAPSHOT_INTERVAL, {"error": error})
-    simulation = Simulation(
-        mesh, [equation], IFRK4(), FixedTimeStep(TIME_STEP), outputs
-    )
+    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     final = simulation.run({"scalar": exact_spectral(0.0)}, 0.0, END)
     logger.info(f"relative error at t = {END:g}: {error(final, END).item():.3e}")
 

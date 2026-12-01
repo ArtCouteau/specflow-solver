@@ -8,26 +8,23 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 import torch
 
 from specflow.equation import Equation
-from specflow.integrators import Integrator, Stepper
+from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, TermStates
 from specflow.terms import State, StatefulTerm
-from specflow.time_step import TimeStepController
-
-LANDING_TOLERANCE = 1e-10
 
 logger = logging.getLogger(__name__)
 
 
 class Simulation:
-    """Equations advanced by an integrator, with time steps from a controller.
+    """Equations advanced by an integrator, which owns its time-step controller.
 
     ``run`` starts fresh from a given state and ``resume`` continues the latest
     snapshot of the outputs. With outputs, the output times are the start of the
     directory's first run, every snapshot interval after it, and the end of each
-    run; steps are shortened to land on them exactly, so that a resumed run lands
-    on the times of the uninterrupted one. The controller proposes a time step once
-    per state reached, and a snapshot stores the time step proposed from its state.
+    run; the integrator lands on them exactly, so that a resumed run lands on the
+    times of the uninterrupted one. A snapshot stores the time step the integrator
+    proposed from its state.
     Each stateful term is advanced once after every step, before the diagnostics of
     the step's end, and every snapshot stores its term state.
     """
@@ -37,13 +34,11 @@ class Simulation:
         mesh: Mesh,
         equations: Sequence[Equation],
         integrator: Integrator,
-        time_step: TimeStepController,
         outputs: Outputs | None = None,
     ) -> None:
         self.mesh = mesh
         self.equations = tuple(equations)
         self.integrator = integrator
-        self.time_step = time_step
         self.outputs = outputs
         self._components = self._check_consistency()
         self._stateful_terms = self._find_stateful_terms()
@@ -58,13 +53,12 @@ class Simulation:
         """
         _check_end(start, end)
         self._check_state(state)
-        self.time_step.reset()
         outputs = self.outputs
         if outputs is None:
-            return self._run(state, None, start, [end], None)
+            return self._run(state, None, None, start, [end], None)
         writer = outputs.open(self.mesh, self._equation_names(), start)
         stops = _output_times(start, start, end, outputs.snapshot_interval, False)
-        return self._run(state, None, start, stops, writer)
+        return self._run(state, None, None, start, stops, writer)
 
     def resume(self, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, continuing the latest snapshot of the outputs.
@@ -88,18 +82,25 @@ class Simulation:
         self._check_state(snapshot.state)
         self._check_equations(snapshot.equations)
         self._check_term_states(snapshot.term_states)
-        self.time_step.reset(snapshot.time_step)
         writer = outputs.open(
             self.mesh, self._equation_names(), snapshot.start, resumed=True
         )
         interval = outputs.snapshot_interval
         stops = _output_times(snapshot.start, time, end, interval, True)
-        return self._run(snapshot.state, snapshot.term_states, time, stops, writer)
+        return self._run(
+            snapshot.state,
+            snapshot.term_states,
+            snapshot.time_step,
+            time,
+            stops,
+            writer,
+        )
 
     def _run(
         self,
         state: State,
         term_states: TermStates | None,
+        initial_time_step: float | None,
         start: float,
         stops: Iterable[float],
         writer: OutputWriter | None,
@@ -111,8 +112,7 @@ class Simulation:
                 else:
                     term.load(term_states[equation][term.name])
             owned = {key: tensor.clone() for key, tensor in state.items()}
-            stepper = self.integrator.start(self.equations, owned)
-            self._integrate(stepper, owned, start, stops, writer)
+            self._integrate(owned, initial_time_step, start, stops, writer)
         return owned
 
     def _equation_names(self) -> dict[str, str]:
@@ -211,39 +211,34 @@ class Simulation:
 
     def _integrate(
         self,
-        stepper: Stepper,
-        state: State,
+        state: dict[str, torch.Tensor],
+        initial_time_step: float | None,
         start: float,
         stops: Iterable[float],
         writer: OutputWriter | None,
     ) -> None:
+        integrator = self.integrator
         time = start
         step = 0 if writer is None else writer.step
-        proposed = self._propose(state, time, step)
+        integrator.setup(self.equations, state, initial_time_step, time=time, step=step)
         wall_start, step_start = clock.perf_counter(), step
         if writer is not None and not writer.resumed:
             writer.sample(state, time, step)
         for stop in stops:
             while time < stop:
-                if stop - time <= proposed * (1 + LANDING_TOLERANCE):
-                    taken = stop - time
-                    stepper.step(time, taken)
-                    time = stop
-                else:
-                    taken = proposed
-                    stepper.step(time, taken)
-                    time += taken
+                taken = integrator.step(time, stop)
+                time = stop if taken == stop - time else time + taken
                 for _, term in self._stateful_terms:
                     term.advance(taken)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
                 if writer is not None:
                     writer.sample(state, time, step)
-                proposed = self._propose(state, time, step)
             if writer is not None:
+                proposed = integrator.time_step
                 writer.write(state, self._term_states(), time, step, proposed)
                 wall = clock.perf_counter()
-                cfl_number = self.time_step.cfl_number
+                cfl_number = integrator.cfl_number
                 cfl = "" if cfl_number is None else f"CFL {cfl_number:.3g}, "
                 per_step = (wall - wall_start) / max(step - step_start, 1)
                 logger.info(
@@ -251,15 +246,6 @@ class Simulation:
                     f"{cfl}{per_step:.3g} s per step"
                 )
                 wall_start, step_start = wall, step
-
-    def _propose(self, state: State, time: float, step: int) -> float:
-        proposed = self.time_step.propose(self.mesh, state)
-        cfl_number = self.time_step.cfl_number
-        if cfl_number is not None and not math.isfinite(cfl_number):
-            raise FloatingPointError(
-                f"CFL number is not finite at step {step}, time {time:.6g}"
-            )
-        return proposed
 
 
 def _check_end(start: float, end: float) -> None:
