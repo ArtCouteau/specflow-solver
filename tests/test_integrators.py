@@ -1,5 +1,6 @@
 import math
 from collections.abc import Mapping
+from typing import override
 
 import pytest
 import torch
@@ -10,7 +11,7 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, Integrator
 from specflow.mesh import Mesh
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, State
+from specflow.terms import Diffusion, NonlinearTerm, State
 from specflow.time_step import FixedTimeStep
 
 POINTS = 16
@@ -19,15 +20,18 @@ FREQUENCY = 3.0
 AMPLITUDES = {1: 1.0, 2: -0.5, 3: 0.25}
 
 
-class Rotation:
+class Rotation(NonlinearTerm):
     @property
+    @override
     def name(self) -> str:
         return "rotation"
 
     @property
+    @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {"scalar": ()}
 
+    @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
         return state["scalar"] * (1j * FREQUENCY)
 

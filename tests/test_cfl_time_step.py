@@ -2,6 +2,7 @@ import logging
 import math
 from collections.abc import Mapping
 from pathlib import Path
+from typing import override
 
 import pytest
 import torch
@@ -14,7 +15,7 @@ from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.simulation import Simulation
-from specflow.terms import Advection, Diffusion, State
+from specflow.terms import Advection, Diffusion, NonlinearTerm, State
 from specflow.time_step import CFLTimeStep
 
 POINTS = 16
@@ -173,18 +174,21 @@ def test_a_reused_controller_restarts_from_its_initial_time_step(
     ] == [(s.time, s.step, s.time_step) for s in snapshots(mesh, tmp_path / "first")]
 
 
-class BlowingUp:
+class BlowingUp(NonlinearTerm):
     def __init__(self, after: float) -> None:
         self.after = after
 
     @property
+    @override
     def name(self) -> str:
         return "blowing up"
 
     @property
+    @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {"velocity": (2,)}
 
+    @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
         value = math.nan if time > self.after else 0.0
         return torch.full_like(state["velocity"], value)

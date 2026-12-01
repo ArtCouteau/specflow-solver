@@ -3,13 +3,14 @@
 Spatial axes are the last ``dimension`` axes of a field; the leading axes are free.
 """
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Protocol, override
+from typing import override
 
 import torch
 
 
-class Decomposition(Protocol):
+class Decomposition(ABC):
     """The interface every decomposition provides to the mesh and the physics.
 
     Attributes:
@@ -20,41 +21,42 @@ class Decomposition(Protocol):
     dimension: int
 
     @property
+    @abstractmethod
     def rank(self) -> int:
         """The rank of this process."""
-        ...
 
     @property
+    @abstractmethod
     def world_size(self) -> int:
         """The number of ranks."""
-        ...
 
     @property
+    @abstractmethod
     def spectral_slices(self) -> tuple[slice, ...]:
         """The local index ranges of the global spectral axes, one per spatial axis."""
-        ...
 
     @property
+    @abstractmethod
     def physical_slices(self) -> tuple[slice, ...]:
         """The local index ranges of the global physical axes, one per spatial axis."""
-        ...
 
+    @abstractmethod
     def to_spectral(self, field_physical: torch.Tensor) -> torch.Tensor:
         """Return the Fourier coefficients of a field, with forward normalization."""
-        ...
 
+    @abstractmethod
     def to_physical(self, field_spectral: torch.Tensor) -> torch.Tensor:
         """Return a field at the mesh points, with forward normalization."""
-        ...
 
+    @abstractmethod
     def sum(self, field: torch.Tensor) -> torch.Tensor:
         """Return the sum over the spatial axes, on the field's device."""
-        ...
 
+    @abstractmethod
     def max(self, field: torch.Tensor) -> torch.Tensor:
         """Return the maximum over the spatial axes, on the field's device."""
-        ...
 
+    @abstractmethod
     def binned_sum(
         self, field: torch.Tensor, bins: torch.Tensor, bin_count: int
     ) -> torch.Tensor:
@@ -64,15 +66,14 @@ class Decomposition(Protocol):
         to the shape of ``field``. The bins form a last axis of length ``bin_count``,
         on the field's device and in its dtype; an empty bin is zero.
         """
-        ...
 
+    @abstractmethod
     def gather(self, field_spectral: torch.Tensor) -> torch.Tensor:
         """Return the full field on rank 0, from the local part on each rank."""
-        ...
 
+    @abstractmethod
     def scatter(self, field_spectral: torch.Tensor) -> torch.Tensor:
         """Return each rank's local part of a full field held on rank 0."""
-        ...
 
 
 @dataclass(frozen=True)

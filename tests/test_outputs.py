@@ -6,6 +6,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import override
 
 import h5py
 import pytest
@@ -456,6 +457,7 @@ class FailingGatherDecomposition(SerialDecomposition):
     failing_call: int
     calls: list[int] = field(default_factory=list[int])
 
+    @override
     def gather(self, field_spectral: torch.Tensor) -> torch.Tensor:
         self.calls.append(len(self.calls))
         if len(self.calls) == self.failing_call:
@@ -728,6 +730,7 @@ def test_the_code_commit_is_empty_inside_another_repository(tmp_path: Path) -> N
 @dataclass(frozen=True)
 class OtherRankDecomposition(SerialDecomposition):
     @property
+    @override
     def rank(self) -> int:
         return 1
 
