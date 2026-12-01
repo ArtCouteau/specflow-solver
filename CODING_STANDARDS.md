@@ -9,7 +9,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 
 ## Names
 
-- The names given to equations, variables, terms, term-state keys and diagnostics are snake_case (`momentum`, `velocity`, `advection`, `kinetic_energy`). They become the group and dataset names of the outputs (`docs/adr/0009-output-file-layout.md`), so they are never empty and never hold a `/`. Nothing checks this at run time; a review does.
+- The names given to equations, variables, terms, stochastic processes and their keys, and diagnostics are snake_case (`momentum`, `velocity`, `advection`, `kinetic_energy`). They become the group and dataset names of the outputs (`docs/adr/0009-output-file-layout.md`), so they are never empty and never hold a `/`. Nothing checks this at run time; a review does.
 
 ## Tensors
 

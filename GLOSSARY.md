@@ -46,12 +46,9 @@ A term that is linear in its equation's variable and diagonal in spectral space,
 Any term that is not a linear term, evaluated from the state (advection, stress closures, forcing). Forcing is one, although it does not depend on the state.
 _Avoid_: explicit term
 
-**Term state**:
-The internal state of a term: its history and, for a random term, its random generator. It belongs to the term, not to the state.
-_Avoid_: auxiliary state
-
-**History**:
-The previous values a term carries from one step to the next, such as the forcing coefficients. Part of the term state.
+**Stochastic process**:
+Random values that evolve in time independently of the flow, advanced once after each step and read by a term, such as the Ornstein–Uhlenbeck process behind forcing. It is separate from the state and from the terms that read it, and it carries its own random generator.
+_Avoid_: process (alone), term state, history, auxiliary state
 
 **Tendency**:
 The time derivative of a variable, as a function of the state and the time.
@@ -159,7 +156,7 @@ _Avoid_: time stepper, step-size control
 The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
 
 **Snapshot**:
-The state, the term states and the diagnostics sampled for a statistic, saved at one output time; a resumed run starts from the latest one.
+The state, the stochastic processes and the diagnostics sampled for a statistic, saved at one output time; a resumed run starts from the latest one.
 _Avoid_: dump, checkpoint, restart file
 
 ## Parallelism
@@ -168,5 +165,5 @@ _Avoid_: dump, checkpoint, restart file
 The split of the mesh across ranks; the serial decomposition gives the whole mesh to rank 0.
 
 **Rank**:
-One process of a distributed simulation, holding its part of the decomposition; ranks are numbered from 0. Never the order of a tensor.
+One process of a distributed simulation, holding its part of the decomposition; ranks are numbered from 0. Never the order of a tensor; "process" alone always means a rank, never a stochastic process.
 _Avoid_: process, worker
