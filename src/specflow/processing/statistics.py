@@ -4,7 +4,8 @@ The window $[t_0, t_1]$ takes the snapshots and the time-series rows with
 $t_0 \le t \le t_1$; each is a sample of its source. The time-statistics file,
 ``time_statistics.h5`` by convention, holds ``mean/<name>`` and
 ``standard_error/<name>`` for every sampled diagnostic of the snapshots and every
-diagnostic of the time series, the shells ``shells/wavenumbers`` and
+diagnostic of the time series, or for the chosen names only, read from the snapshots
+alone, the shells ``shells/wavenumbers`` and
 ``shells/counts`` when the snapshots hold them, and the attributes ``start``,
 ``end``, ``snapshot_samples``, ``time_series_samples``, ``block_length``,
 ``points``, ``length``, ``dimension``, ``dtype`` and ``commit`` (that of the code
@@ -17,6 +18,7 @@ means, $B - 1$ in its denominator.
 """
 
 import math
+from collections.abc import Iterable
 from pathlib import Path
 
 import h5py
@@ -39,6 +41,7 @@ def window_statistic(
     start: float,
     end: float,
     block_length: int,
+    names: Iterable[str] | None = None,
 ) -> None:
     """Write the time-statistics file of a window of an output directory.
 
@@ -48,12 +51,16 @@ def window_statistic(
         start: The start of the window.
         end: The end of the window.
         block_length: The number of samples in a block.
+        names: The diagnostics to average, read from the snapshots alone; every
+            diagnostic of the snapshots and of the time series if omitted.
 
     Raises:
         FileExistsError: The time-statistics file exists.
         FileNotFoundError: The directory holds no snapshot.
-        ValueError: The block length is below 1, a snapshot of the window holds
-            other sampled diagnostics or shapes than the first snapshot, or a
+        ValueError: The block length is below 1, a chosen name is absent from a
+            snapshot of the window or from the first snapshot, a snapshot of the
+            window holds other sampled diagnostics or shapes than the first
+            snapshot, or a
             source with diagnostics holds fewer than two blocks in the window;
             nothing is written.
     """
@@ -65,13 +72,19 @@ def window_statistic(
     paths = snapshot_paths(directory)
     if not paths:
         raise FileNotFoundError(f"{directory} holds no snapshot")
+    chosen = None if names is None else tuple(names)
     with h5py.File(paths[0], "r") as first:
         mesh = {name: first.attrs[name] for name in MESH_ATTRIBUTES}
-        layout = _layout(_datasets(first, "diagnostics"))
-    snapshots, snapshot_count, shells = _snapshot_samples(paths, start, end, layout)
-    series, series_count = _time_series_samples(
-        directory / TIME_SERIES_NAME, start, end
+        layout = _layout(_diagnostics(first, chosen))
+    snapshots, snapshot_count, shells = _snapshot_samples(
+        paths, start, end, layout, chosen
     )
+    series: dict[str, torch.Tensor] = {}
+    series_count = 0
+    if chosen is None:
+        series, series_count = _time_series_samples(
+            directory / TIME_SERIES_NAME, start, end
+        )
     sources = {"snapshot": snapshots, "time series": series}
     counts = {"snapshot": snapshot_count, "time series": series_count}
     held = {"snapshot": bool(layout), "time series": bool(series)}
@@ -110,6 +123,7 @@ def _snapshot_samples(
     start: float,
     end: float,
     layout: dict[str, tuple[int, ...]],
+    names: tuple[str, ...] | None,
 ) -> tuple[dict[str, torch.Tensor], int, dict[str, torch.Tensor]]:
     samples: dict[str, list[torch.Tensor]] = {}
     shells: dict[str, torch.Tensor] = {}
@@ -119,7 +133,7 @@ def _snapshot_samples(
             if not start <= _number(snapshot.attrs, "time") <= end:
                 continue
             count += 1
-            diagnostics = _datasets(snapshot, "diagnostics")
+            diagnostics = _diagnostics(snapshot, names)
             found = _layout(diagnostics)
             if found != layout:
                 raise ValueError(
@@ -147,6 +161,20 @@ def _time_series_samples(
         if name not in RESERVED_NAMES
     }
     return samples, int(inside.sum().item())
+
+
+def _diagnostics(
+    snapshot: h5py.File, names: tuple[str, ...] | None
+) -> dict[str, torch.Tensor]:
+    if names is None:
+        return _datasets(snapshot, "diagnostics")
+    diagnostics: dict[str, torch.Tensor] = {}
+    for name in names:
+        dataset = snapshot.get(f"diagnostics/{name}")
+        if not isinstance(dataset, h5py.Dataset):
+            raise ValueError(f"{snapshot.filename} holds no diagnostic {name!r}")
+        diagnostics[name] = torch.as_tensor(dataset[()])
+    return diagnostics
 
 
 def _datasets(file: h5py.File, group_name: str) -> dict[str, torch.Tensor]:

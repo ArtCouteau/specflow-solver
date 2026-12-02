@@ -7,6 +7,7 @@ import pytest
 import torch
 
 from specflow import flows
+from specflow.catalogue import Average, KineticEnergySpectral, ToPhysical, Variable
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
@@ -15,6 +16,7 @@ from specflow.outputs import Outputs
 from specflow.processing import diagnostics, spectra
 from specflow.processing.spectra import Shells
 from specflow.processing.statistics import window_statistic
+from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, State
 
@@ -86,6 +88,15 @@ def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:
 
     sampled = {"spectrum": spectrum, "dissipation": dissipation}
     return Outputs(path, INTERVAL, {"energy": energy}, sampled=sampled)
+
+
+def catalogue_outputs(path: Path) -> Outputs:
+    velocity = Variable("velocity")
+    expressions = {
+        "energy": Average(KineticEnergySpectral(velocity)),
+        "velocity_physical": ToPhysical(velocity),
+    }
+    return Outputs(path, INTERVAL, expressions=[expressions])
 
 
 def random_outputs(path: Path) -> Outputs:
@@ -329,5 +340,102 @@ def test_snapshots_with_other_sampled_diagnostics_raise(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="dissipation"):
         window_statistic(tmp_path / "run", statistic, 0, 1, block_length=1)
+
+    assert not statistic.exists()
+
+
+def test_the_window_statistic_of_chosen_names_holds_those_names_only(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    run(mesh, catalogue_outputs(tmp_path / "run"), 1)
+    statistic = tmp_path / "time_statistics.h5"
+
+    window_statistic(
+        tmp_path / "run", statistic, 0.25, 1, block_length=2, names=["energy"]
+    )
+
+    times = [0.25, 0.5, 0.75, 1.0]
+    exact = torch.tensor([exact_energy(time) for time in times], dtype=torch.float64)
+    with h5py.File(statistic, "r") as average:
+        assert group_names(average, "mean") == ["energy"]
+        assert group_names(average, "standard_error") == ["energy"]
+        mean = read_dataset(average, "mean/energy")
+        standard_error = read_dataset(average, "standard_error/energy")
+        assert average.attrs["snapshot_samples"] == len(times)
+    assert mean.item() == pytest.approx(exact.mean().item(), rel=1e-10)
+    assert standard_error.item() == pytest.approx(
+        block_standard_error(exact, 2).item(), rel=1e-6
+    )
+
+
+def test_a_name_may_go_to_both_the_time_series_and_the_window_statistic(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    run(mesh, catalogue_outputs(tmp_path / "run"), 1)
+    time_series(tmp_path / "run", ["energy"])
+    statistic = tmp_path / "time_statistics.h5"
+
+    window_statistic(
+        tmp_path / "run", statistic, 0.25, 1, block_length=2, names=["energy"]
+    )
+
+    times = [0.25, 0.5, 0.75, 1.0]
+    exact = sum(exact_energy(time) for time in times) / len(times)
+    with h5py.File(statistic, "r") as average:
+        assert group_names(average, "mean") == ["energy"]
+        assert read_dataset(average, "mean/energy").item() == pytest.approx(
+            exact, rel=1e-10
+        )
+
+
+def test_the_window_statistic_of_chosen_names_refuses_to_overwrite_a_file(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    run(mesh, catalogue_outputs(tmp_path / "run"), 1)
+    statistic = tmp_path / "time_statistics.h5"
+    statistic.write_bytes(b"earlier window")
+
+    with pytest.raises(FileExistsError):
+        window_statistic(
+            tmp_path / "run", statistic, 0.25, 1, block_length=2, names=["energy"]
+        )
+
+    assert statistic.read_bytes() == b"earlier window"
+
+
+def test_a_chosen_name_absent_from_the_snapshots_raises(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    run(mesh, catalogue_outputs(tmp_path / "run"), 1)
+    statistic = tmp_path / "time_statistics.h5"
+
+    with pytest.raises(ValueError, match="enstrophy"):
+        window_statistic(
+            tmp_path / "run",
+            statistic,
+            0.25,
+            1,
+            block_length=2,
+            names=["energy", "enstrophy"],
+        )
+
+    assert not statistic.exists()
+
+
+def test_a_chosen_name_absent_from_one_snapshot_of_the_window_raises(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    run(mesh, catalogue_outputs(tmp_path / "run"), 1)
+    with h5py.File(tmp_path / "run" / "snapshot_000002.h5", "a") as snapshot:
+        del snapshot["diagnostics/energy"]
+    statistic = tmp_path / "time_statistics.h5"
+
+    with pytest.raises(ValueError, match="energy"):
+        window_statistic(
+            tmp_path / "run", statistic, 0, 1, block_length=1, names=["energy"]
+        )
 
     assert not statistic.exists()
