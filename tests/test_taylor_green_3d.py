@@ -14,11 +14,12 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs
+from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshots
 from specflow.processing import diagnostics
 from specflow.processing.statistics import window_statistic
+from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection, State
+from specflow.terms import Diffusion, DivergenceAdvection
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
@@ -34,12 +35,14 @@ SAMPLED = (
     "longitudinal_derivative_counts",
     "longitudinal_derivative_moments",
 )
+SHELLS = ("shell_counts", "shell_wavenumbers")
 VISCOSITY = 1 / 1600
 LENGTH = 2 * math.pi
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 DIAGNOSTICS = ("energy", "dissipation", "enstrophy")
 END = 10.0
+SNAPSHOT_INTERVAL = 0.1
 PEAK_DISSIPATION = 1.28486e-2
 PEAK_DISSIPATION_TOLERANCE = 0.03
 PEAK_TIME = 8.98
@@ -91,17 +94,7 @@ def run_taylor_green_3d(
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 
-    def energy(state: State, time: float) -> torch.Tensor:
-        return diagnostics.kinetic_energy(mesh, state["velocity"])
-
-    def dissipation(state: State, time: float) -> torch.Tensor:
-        return diagnostics.dissipation(mesh, state["velocity"], VISCOSITY)
-
-    def enstrophy(state: State, time: float) -> torch.Tensor:
-        return diagnostics.enstrophy(mesh, state["velocity"])
-
-    named = {"energy": energy, "dissipation": dissipation, "enstrophy": enstrophy}
-    outputs = Outputs(path, END, named)
+    outputs = Outputs(path, SNAPSHOT_INTERVAL)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)
@@ -109,6 +102,14 @@ def run_taylor_green_3d(
 
     simulation.run(state, end)
 
+    for snapshot in snapshots(path, mesh):
+        velocity_spectral = snapshot.state["velocity"]
+        snapshot.write("energy", diagnostics.kinetic_energy(mesh, velocity_spectral))
+        snapshot.write(
+            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
+        )
+        snapshot.write("enstrophy", diagnostics.enstrophy(mesh, velocity_spectral))
+    time_series(path, DIAGNOSTICS)
     with h5py.File(path / TIME_SERIES_NAME, "r") as series:
         return {name: read_dataset(series, name) for name in ("time", *DIAGNOSTICS)}
 
@@ -116,7 +117,7 @@ def run_taylor_green_3d(
 def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
     dataset = file[name]
     assert isinstance(dataset, h5py.Dataset)
-    return torch.from_numpy(dataset[()])
+    return torch.as_tensor(dataset[()])
 
 
 def peak(time: torch.Tensor, values: torch.Tensor) -> tuple[float, float]:
@@ -179,6 +180,15 @@ def test_initial_dissipation_is_three_quarters_of_the_viscosity(
     assert series["energy"][0].item() == pytest.approx(0.125, rel=1e-12)
     assert series["dissipation"][0].item() == pytest.approx(0.75 * VISCOSITY, rel=1e-12)
     assert series["enstrophy"][0].item() == pytest.approx(0.375, rel=1e-12)
+
+
+def test_a_short_run_matches_the_reference_at_its_output_times(
+    tmp_path: Path,
+) -> None:
+    series = run_taylor_green_3d(16, 0.3, tmp_path, torch.device("cpu"))
+
+    assert series["time"].tolist() == pytest.approx([0.0, 0.1, 0.2, 0.3], abs=1e-12)
+    assert_matches_reference_curve(series["time"], series["dissipation"])
 
 
 def test_reference_dissipation_passes_both_checks() -> None:
@@ -285,7 +295,6 @@ def read_snapshots(path: Path) -> list[dict[str, torch.Tensor]]:
             group = snapshot["diagnostics"]
             assert isinstance(group, h5py.Group)
             names = [f"diagnostics/{key}" for key in group]
-            names += ["shells/wavenumbers", "shells/counts"]
             entries = {name: read_dataset(snapshot, name) for name in names}
             entries["step"] = torch.as_tensor(snapshot.attrs["step"])
         snapshots.append(entries)
@@ -300,7 +309,7 @@ def read_series_rows(path: Path, steps: torch.Tensor) -> dict[str, torch.Tensor]
     return {name: column[rows] for name, column in columns.items()}
 
 
-def test_the_case_writes_its_sampled_diagnostics_into_each_snapshot(
+def test_the_case_writes_its_diagnostics_into_each_snapshot(
     case_output: Path, tmp_path: Path
 ) -> None:
     snapshots = read_snapshots(case_output)
@@ -311,13 +320,14 @@ def test_the_case_writes_its_sampled_diagnostics_into_each_snapshot(
     assert len(snapshots) == CASE_SNAPSHOTS
     for snapshot in snapshots:
         stored = sorted(key for key in snapshot if key.startswith("diagnostics/"))
-        assert stored == [f"diagnostics/{name}" for name in SAMPLED]
-        shells = snapshot["shells/wavenumbers"].shape
+        names = sorted((*SAMPLED, *DIAGNOSTICS, *SHELLS))
+        assert stored == [f"diagnostics/{name}" for name in names]
+        shells = snapshot["diagnostics/shell_wavenumbers"].shape
         for name in SAMPLED:
             if name.endswith("spectrum"):
                 assert snapshot[f"diagnostics/{name}"].shape == shells
         assert snapshot["diagnostics/longitudinal_derivative_moments"].shape == (4, 3)
-        assert snapshot["shells/counts"].sum().item() == CASE_POINTS**3
+        assert snapshot["diagnostics/shell_counts"].sum().item() == CASE_POINTS**3
     with h5py.File(statistic, "r") as average:
         assert average.attrs["samples"] == CASE_SNAPSHOTS
         for name in SAMPLED:
@@ -326,7 +336,7 @@ def test_the_case_writes_its_sampled_diagnostics_into_each_snapshot(
                 assert read_dataset(average, f"{kind}/{name}").shape == shape
 
 
-def test_the_sampled_spectra_close_on_the_time_series(case_output: Path) -> None:
+def test_the_spectra_close_on_the_time_series(case_output: Path) -> None:
     snapshots = read_snapshots(case_output)
     steps = torch.stack([snapshot["step"] for snapshot in snapshots])
     rows = read_series_rows(case_output, steps)
@@ -345,7 +355,7 @@ def test_the_sampled_spectra_close_on_the_time_series(case_output: Path) -> None
         assert advection == pytest.approx(0.0, abs=1e-14)
 
 
-def test_the_sampled_counts_hold_every_point_of_each_component(
+def test_the_counts_hold_every_point_of_each_component(
     case_output: Path,
 ) -> None:
     for snapshot in read_snapshots(case_output):
@@ -365,3 +375,13 @@ def test_the_initial_moments_of_the_longitudinal_derivatives(
     assert moments[1].tolist() == pytest.approx([0.125, 0.125, 0.0], abs=1e-15)
     assert moments[2].tolist() == pytest.approx([0.0] * 3, abs=1e-15)
     assert moments[3].tolist() == pytest.approx([(3 / 8) ** 3] * 2 + [0.0], abs=1e-15)
+
+
+def test_the_case_builds_its_time_series_from_the_snapshots(case_output: Path) -> None:
+    steps = torch.stack([snapshot["step"] for snapshot in read_snapshots(case_output)])
+
+    with h5py.File(case_output / TIME_SERIES_NAME, "r") as series:
+        assert sorted(series) == sorted(("time", "step", *DIAGNOSTICS))
+        assert torch.equal(read_dataset(series, "step"), steps)
+        time = read_dataset(series, "time")
+    assert time.tolist() == [CASE_END * index / 4 for index in range(CASE_SNAPSHOTS)]
