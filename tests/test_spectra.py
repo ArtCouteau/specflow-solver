@@ -67,7 +67,7 @@ def tendency_spectral(
     equation.nonlinear_tendency(
         {"velocity": velocity_spectral}, 0.0, nonlinear_spectral
     )
-    return nonlinear_spectral.add_(equation.linear_operator * velocity_spectral)
+    return nonlinear_spectral.add_(equation.linear_multiplier * velocity_spectral)
 
 
 def energy_rate(

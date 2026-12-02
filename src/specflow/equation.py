@@ -11,14 +11,14 @@ type Projection = Callable[[torch.Tensor], torch.Tensor]
 
 
 class Equation:
-    """The tendency of one variable: its linear operator plus its nonlinear tendency.
+    """The tendency of one variable: its linear multiplier plus its nonlinear tendency.
 
     ``name`` names the equation's group in a snapshot, ``reads`` merges the reads of
     the terms and ``stochastic_processes`` lists once each stochastic process the
     terms read.
-    ``linear_operator`` is the sum of the linear terms' multipliers, zero without
+    ``linear_multiplier`` is the sum of the linear terms' multipliers, zero without
     linear terms. Only the nonlinear tendency and the contributions are projected;
-    the linear operator commutes with the projection.
+    the linear multiplier commutes with the projection.
     """
 
     def __init__(
@@ -41,7 +41,7 @@ class Equation:
             for term in self._nonlinear_terms
             for process in term.stochastic_processes
         )
-        self.linear_operator = _sum_multipliers(self._linear_terms)
+        self.linear_multiplier = _sum_multipliers(self._linear_terms)
 
     def _validate(self) -> None:
         names: set[str] = set()
@@ -112,7 +112,7 @@ def unique_processes(
 
 
 def _sum_multipliers(terms: Sequence[LinearTerm]) -> torch.Tensor:
-    linear_operator = torch.zeros(())
+    linear_multiplier = torch.zeros(())
     for term in terms:
-        linear_operator = linear_operator + term.multiplier
-    return linear_operator
+        linear_multiplier = linear_multiplier + term.multiplier
+    return linear_multiplier

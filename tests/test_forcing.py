@@ -160,7 +160,7 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     state = {"velocity": velocity_spectral}
     tendency_spectral = torch.full_like(velocity_spectral, math.nan)
     equation.nonlinear_tendency(state, 0.0, tendency_spectral)
-    tendency_spectral.add_(equation.linear_operator * velocity_spectral)
+    tendency_spectral.add_(equation.linear_multiplier * velocity_spectral)
 
     spectra = [
         budget_spectrum(shells, velocity_spectral, contribution_spectral)
