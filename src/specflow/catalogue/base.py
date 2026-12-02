@@ -70,8 +70,7 @@ class Diagnostic(ABC):
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         """Return the value, from the values of the inputs and the context."""
 
-    @property
-    def attributes(self) -> Mapping[str, float | tuple[float, ...]]:
+    def attributes(self, mesh: Mesh) -> Mapping[str, float | tuple[float, ...]]:
         """What reading the value needs besides its constants, by attribute name."""
         return {}
 

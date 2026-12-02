@@ -35,7 +35,8 @@ class Variable(Field[Spectral]):
 class Constant(Scalar):
     """A number, recorded as an attribute of every dataset using it.
 
-    The attribute is named after the input it was passed as.
+    The attribute is named after the input it was passed as, and the value is in
+    float64 whatever the mesh's dtype, so that it reads back exactly.
     """
 
     value: float
@@ -47,8 +48,7 @@ class Constant(Scalar):
 
     @override
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
-        mesh = context.mesh
-        return torch.tensor(self.value, dtype=mesh.dtype, device=mesh.device)
+        return torch.tensor(self.value, dtype=torch.float64, device=context.mesh.device)
 
 
 @dataclass(frozen=True)
@@ -74,7 +74,7 @@ class Contribution(Field[Spectral]):
 
 @dataclass(frozen=True)
 class Time(Scalar):
-    """The output time."""
+    """The output time, in float64 whatever the mesh's dtype."""
 
     @property
     @override
@@ -84,4 +84,4 @@ class Time(Scalar):
     @override
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         mesh = context.mesh
-        return torch.tensor(context.time, dtype=mesh.dtype, device=mesh.device)
+        return torch.tensor(context.time, dtype=torch.float64, device=mesh.device)

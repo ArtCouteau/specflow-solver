@@ -10,6 +10,7 @@ import torch
 
 from specflow import flows
 from specflow.catalogue import (
+    Constant,
     Context,
     Diagnostic,
     Field,
@@ -18,8 +19,10 @@ from specflow.catalogue import (
     Physical,
     Slice,
     Spectral,
+    Time,
     ToPhysical,
     Variable,
+    resolve,
 )
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
@@ -28,6 +31,7 @@ from specflow.mesh import Mesh
 from specflow.outputs import Outputs
 from specflow.processing.diagnostics import longitudinal_derivatives
 from specflow.processing.distributions import histogram, raw_moments
+from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
@@ -37,8 +41,8 @@ VISCOSITY = 0.1
 VELOCITY = Variable("velocity")
 
 
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 2, SerialDecomposition(POINTS, 2))
+def make_mesh(dtype: torch.dtype = torch.float64) -> Mesh:
+    return Mesh(POINTS, LENGTH, 2, SerialDecomposition(POINTS, 2), dtype=dtype)
 
 
 def taylor_green(mesh: Mesh) -> torch.Tensor:
@@ -46,8 +50,12 @@ def taylor_green(mesh: Mesh) -> torch.Tensor:
     return mesh.decomposition.to_spectral(velocity_physical)
 
 
-def run_at_time_0(path: Path, expressions: dict[str, Diagnostic]) -> None:
-    mesh = make_mesh()
+def run_at_time_0(
+    path: Path,
+    expressions: dict[str, Diagnostic],
+    dtype: torch.dtype = torch.float64,
+) -> None:
+    mesh = make_mesh(dtype)
     outputs = Outputs(path, 1.0, expressions=[expressions])
     equation = Equation("momentum", "velocity", [Diffusion(mesh, "velocity", 0.1)])
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(0.1)), outputs)
@@ -192,3 +200,47 @@ def test_a_slice_outside_the_mesh_fails_before_step_0(
         run_at_time_0(tmp_path, {"cut": Slice(ToPhysical(VELOCITY), axis, index)})
 
     assert not list(tmp_path.glob("snapshot_*.h5"))
+
+
+def test_the_histogram_edges_attribute_holds_the_edges_it_bins_with(
+    tmp_path: Path,
+) -> None:
+    run_at_time_0(
+        tmp_path,
+        {"counts": Histogram(ToPhysical(VELOCITY), -0.3, 0.7, 3)},
+        torch.float32,
+    )
+
+    edges = torch.linspace(-0.3, 0.7, 4, dtype=torch.float32)
+    counts = read(tmp_path, "counts")
+    assert torch.equal(counts.attrs["edges"], edges.to(torch.float64))
+
+
+@dataclass(frozen=True)
+class TwoRankDecomposition(SerialDecomposition):
+    @property
+    @override
+    def world_size(self) -> int:
+        return 2
+
+
+def test_a_slice_refuses_a_decomposition_over_several_ranks() -> None:
+    mesh = Mesh(POINTS, LENGTH, 2, TwoRankDecomposition(POINTS, 2))
+    equation = Equation("momentum", "velocity", [Diffusion(mesh, "velocity", 0.1)])
+
+    with pytest.raises(ValueError, match="serial"):
+        resolve({"cut": Slice(ToPhysical(VELOCITY), 0, 0)}, [equation], mesh)
+
+
+def test_the_time_and_the_constants_keep_their_float64_value_on_a_float32_mesh() -> (
+    None
+):
+    mesh = make_mesh(torch.float32)
+    equation = Equation("momentum", "velocity", [Diffusion(mesh, "velocity", 0.1)])
+    plan = resolve({"time": Time(), "constant": Constant(0.1)}, [equation], mesh)
+    context = Context(mesh, Shells(mesh), {}, 0.1, [equation])
+
+    values = plan.evaluate(context)
+
+    assert values["time"].item() == 0.1
+    assert values["constant"].item() == 0.1

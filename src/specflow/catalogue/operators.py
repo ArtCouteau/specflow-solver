@@ -145,26 +145,23 @@ class Histogram(Scalar):
     @override
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         mesh = context.mesh
-        edges = self._edges(mesh.dtype, mesh.device)
-        return histogram(mesh, inputs[0], edges)
+        return histogram(mesh, inputs[0], self._edges(mesh).to(mesh.device))
 
-    @property
     @override
-    def attributes(self) -> Mapping[str, float | tuple[float, ...]]:
-        return {"edges": tuple(self._edges(torch.float64, None).tolist())}
+    def attributes(self, mesh: Mesh) -> Mapping[str, float | tuple[float, ...]]:
+        return {"edges": tuple(self._edges(mesh).to(torch.float64).tolist())}
 
-    def _edges(self, dtype: torch.dtype, device: torch.device | None) -> torch.Tensor:
-        return torch.linspace(
-            self.lower, self.upper, self.bins + 1, dtype=dtype, device=device
-        )
+    def _edges(self, mesh: Mesh) -> torch.Tensor:
+        return torch.linspace(self.lower, self.upper, self.bins + 1, dtype=mesh.dtype)
 
 
 @dataclass(frozen=True)
 class Slice(Diagnostic):
-    """A field at one index of one spatial axis, gathered on rank 0.
+    """A field at one index of one spatial axis, on the serial decomposition only.
 
     Its axis and index are attributes. Being one spatial axis short, it is neither
-    a field nor a scalar, and no operator takes it.
+    a field nor a scalar, and no operator takes it. The decomposition can gather
+    only a spectral field, so a slice refuses a decomposition over several ranks.
     """
 
     field: Field[Physical]
@@ -179,17 +176,20 @@ class Slice(Diagnostic):
     @override
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         mesh = context.mesh
-        gathered = mesh.decomposition.gather(inputs[0])
-        return gathered.select(self.axis - mesh.dimension, self.index).clone()
+        return inputs[0].select(self.axis - mesh.dimension, self.index).clone()
 
-    @property
     @override
-    def attributes(self) -> Mapping[str, float | tuple[float, ...]]:
+    def attributes(self, mesh: Mesh) -> Mapping[str, float | tuple[float, ...]]:
         return {"axis": self.axis, "index": self.index}
 
     @override
     def misfits(self, mesh: Mesh) -> tuple[str, ...]:
         found: list[str] = []
+        ranks = mesh.decomposition.world_size
+        if ranks > 1:
+            found.append(
+                f"a slice needs the serial decomposition, not one over {ranks} ranks"
+            )
         if not 0 <= self.axis < mesh.dimension:
             found.append(f"slice axis {self.axis} is outside a {mesh.dimension}D mesh")
         if not 0 <= self.index < mesh.points:

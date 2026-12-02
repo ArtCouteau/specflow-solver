@@ -183,7 +183,7 @@ class Outputs:
             if mesh.decomposition.rank != 0:
                 continue
             with h5py.File(path, "a") as snapshot:
-                _write_diagnostics(snapshot, evaluated, expressions, constants)
+                _write_diagnostics(snapshot, evaluated, expressions, constants, mesh)
                 if plan.uses_shells and "shells" not in snapshot:
                     _write_shells(snapshot, shells)
 
@@ -301,6 +301,7 @@ class OutputWriter:
                     evaluated,
                     self._outputs.expressions,
                     self._outputs.constants,
+                    mesh,
                 )
                 if self._plan.uses_shells:
                     _write_shells(snapshot, self._shells)
@@ -367,11 +368,12 @@ def _write_diagnostics(
     evaluated: Mapping[str, torch.Tensor],
     expressions: Mapping[str, catalogue.Diagnostic],
     constants: Mapping[str, Mapping[str, float]],
+    mesh: Mesh,
 ) -> None:
     for name, tensor in evaluated.items():
         dataset = snapshot.create_dataset(f"diagnostics/{name}", data=tensor.numpy())
         dataset.attrs.update(constants[name])
-        dataset.attrs.update(expressions[name].attributes)
+        dataset.attrs.update(expressions[name].attributes(mesh))
 
 
 def _write_shells(snapshot: h5py.File, shells: Shells) -> None:
