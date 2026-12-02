@@ -87,7 +87,13 @@ def counter_outputs(path: Path, counter: Counter) -> Outputs:
     def elapsed(state: State, time: float) -> torch.Tensor:
         return counter.values[1].clone()
 
-    return Outputs(path, INTERVAL, {"count": count}, sampled={"elapsed": elapsed})
+    return Outputs(
+        path,
+        INTERVAL,
+        {"count": count},
+        sampled={"elapsed": elapsed},
+        state="every",
+    )
 
 
 def initial_state(mesh: Mesh) -> dict[str, torch.Tensor]:
@@ -199,7 +205,7 @@ def test_a_snapshot_without_processes_loads_none(tmp_path: Path) -> None:
     mesh = make_mesh()
     terms = [Diffusion(mesh, "scalar", 0.1)]
 
-    make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL)).run(
+    make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL, state="every")).run(
         initial_state(mesh), 0.0
     )
 
@@ -247,12 +253,14 @@ def test_resume_with_a_process_missing_from_the_snapshot_raises(
 ) -> None:
     mesh = make_mesh()
     terms = [Diffusion(mesh, "scalar", 0.1)]
-    make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL)).run(
+    make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL, state="every")).run(
         initial_state(mesh), 0.6
     )
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     simulation = make_simulation(
-        mesh, [Counted(Counter())], Outputs(tmp_path, INTERVAL)
+        mesh,
+        [Counted(Counter())],
+        Outputs(tmp_path, INTERVAL, state="every"),
     )
 
     with pytest.raises(ValueError, match="'counter'.*missing from the latest snapshot"):
@@ -263,12 +271,16 @@ def test_resume_with_a_process_missing_from_the_snapshot_raises(
 
 def test_resume_with_a_process_no_term_reads_raises(tmp_path: Path) -> None:
     mesh = make_mesh()
-    make_simulation(mesh, [Counted(Counter())], Outputs(tmp_path, INTERVAL)).run(
-        initial_state(mesh), 0.6
-    )
+    make_simulation(
+        mesh,
+        [Counted(Counter())],
+        Outputs(tmp_path, INTERVAL, state="every"),
+    ).run(initial_state(mesh), 0.6)
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     terms = [Diffusion(mesh, "scalar", 0.1)]
-    simulation = make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL))
+    simulation = make_simulation(
+        mesh, terms, Outputs(tmp_path, INTERVAL, state="every")
+    )
 
     with pytest.raises(ValueError, match="'counter'.*which no term reads"):
         simulation.resume(1.2)

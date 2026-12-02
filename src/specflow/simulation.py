@@ -31,12 +31,12 @@ class Simulation:
     """Equations advanced by an integrator, which owns its time-step controller.
 
     ``run`` starts fresh at time 0 from a given state and ``resume`` continues the
-    latest snapshot of the outputs. With outputs, the output times are the multiples
-    of the snapshot interval and the end of each run; the integrator lands on them
-    exactly, so that a resumed run lands on the times of the uninterrupted one. A
-    snapshot stores the time step the integrator proposed from its state.
-    Each stochastic process the terms read is advanced once after every step, before
-    the diagnostics of the step's end, and every snapshot stores it. A fresh run
+    latest snapshot of the outputs holding the state. With outputs, the output times
+    are the multiples of the snapshot interval and the end of each run; the integrator
+    lands on them exactly, so that a resumed run lands on the times of the
+    uninterrupted one. A snapshot stores the time step the integrator proposed from its
+    state. Each stochastic process the terms read is advanced once after every step,
+    before the diagnostics of the step's end, and is stored with the state. A fresh run
     with outputs always writes a snapshot at time 0.
     """
 
@@ -72,7 +72,7 @@ class Simulation:
         return self._integrate(_StartingPoint(state, 0.0, 0, None, None), end)
 
     def resume(self, end: float) -> dict[str, torch.Tensor]:
-        """Return the state at ``end``, continuing the latest snapshot of the outputs.
+        """Return the state at ``end``, continuing the latest snapshot with the state.
 
         The run starts from the snapshot's state, time, step, proposed time step and
         stochastic processes, and executes under inference mode, so the returned
@@ -83,7 +83,7 @@ class Simulation:
                 snapshot's time, a variable is stored under another equation's name,
                 a stochastic process is missing from the snapshot, or the snapshot
                 holds a stochastic process that no term reads.
-            FileNotFoundError: The output directory holds no snapshot.
+            FileNotFoundError: No snapshot of the output directory holds the state.
         """
         outputs = self.outputs
         if outputs is None:
@@ -223,7 +223,7 @@ class Simulation:
                     writer.sample(state, time, step)
             if writer is not None:
                 proposed = integrator.time_step
-                writer.write(state, self._saved(), time, step, proposed)
+                writer.write(state, self._saved(), time, step, proposed, stop == end)
                 wall = clock.perf_counter()
                 cfl_number = integrator.cfl_number
                 cfl = "" if cfl_number is None else f"CFL {cfl_number:.3g}, "
