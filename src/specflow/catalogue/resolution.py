@@ -12,7 +12,7 @@ from typing import override
 
 import torch
 
-from specflow.catalogue.base import Context, Diagnostic
+from specflow.catalogue.base import Context, Diagnostic, Profile
 from specflow.catalogue.leaves import Constant, Contribution, Variable
 from specflow.catalogue.replacements import REPLACEMENTS
 from specflow.equation import Equation
@@ -43,6 +43,11 @@ class Plan:
         for node in order:
             for read in self._inputs[node]:
                 self._consumers[read] += 1
+
+    @property
+    def uses_shells(self) -> bool:
+        """Whether a node is a profile, so that the shells are written with it."""
+        return any(isinstance(node, Profile) for node in self._order)
 
     def evaluate(self, context: Context) -> dict[str, torch.Tensor]:
         """Return the value of each requested diagnostic, by name."""
