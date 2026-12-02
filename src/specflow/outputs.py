@@ -375,8 +375,10 @@ def process_snapshots(
 
     The offline pass loads each snapshot onto the mesh, in index order, and calls
     ``diagnostics`` on it; every rank computes, and rank 0 writes each returned
-    tensor as it is, with the ``commit`` of the code as an attribute. Every snapshot
-    is computed before any is written, and nothing else in a snapshot changes.
+    tensor as it is, with the ``commit`` of the code as an attribute, before loading
+    the next one. The names returned for the first snapshot are checked against
+    every chosen snapshot before anything is written, and every later snapshot must
+    return the same names. Nothing else in a snapshot changes.
 
     Args:
         directory: The output directory of a run.
@@ -386,8 +388,10 @@ def process_snapshots(
 
     Raises:
         FileNotFoundError: A chosen snapshot does not exist; nothing is written.
-        ValueError: A name is reserved, holds a ``/`` or is already held by its
-            snapshot; nothing is written.
+        ValueError: A name of the first snapshot is reserved, holds a ``/`` or is
+            already held by a chosen snapshot, and nothing is written; or a later
+            snapshot returns other names, and it and the later ones are not
+            written.
     """
     directory = Path(directory)
     chosen = _snapshot_indices(directory) if indices is None else sorted(set(indices))
@@ -395,31 +399,39 @@ def process_snapshots(
     for path in paths:
         if not path.is_file():
             raise FileNotFoundError(f"{path} does not exist")
-    computed: list[dict[str, torch.Tensor]] = []
-    for path in paths:
-        held = _diagnostic_names(path)
-        values = {
-            name: tensor.cpu()
-            for name, tensor in diagnostics(load_snapshot(path, mesh)).items()
-        }
-        for name in values:
-            if name in RESERVED_NAMES:
-                raise ValueError(f"diagnostic name {name!r} is reserved")
-            if "/" in name:
-                raise ValueError(f"diagnostic name {name!r} holds a '/'")
-            if name in held:
-                raise ValueError(f"{path} already holds the diagnostic {name!r}")
-        computed.append(values)
-    if mesh.decomposition.rank != 0:
-        return
+    held = {path: _diagnostic_names(path) for path in paths}
+    writes = mesh.decomposition.rank == 0
     commit = code_commit()
-    for path, values in zip(paths, computed, strict=True):
+    names: set[str] | None = None
+    for path in paths:
+        values = diagnostics(load_snapshot(path, mesh))
+        if names is None:
+            names = set(values)
+            _check_names(names, held)
+        elif set(values) != names:
+            raise ValueError(
+                f"{path} returns the diagnostics {sorted(values)}, expected "
+                f"{sorted(names)} as for the first snapshot"
+            )
+        if not writes:
+            continue
         with h5py.File(path, "r+") as snapshot:
             for name, tensor in values.items():
                 dataset = snapshot.create_dataset(
-                    f"diagnostics/{name}", data=tensor.numpy()
+                    f"diagnostics/{name}", data=tensor.cpu().numpy()
                 )
                 dataset.attrs["commit"] = commit
+
+
+def _check_names(names: set[str], held: Mapping[Path, set[str]]) -> None:
+    for name in sorted(names):
+        if name in RESERVED_NAMES:
+            raise ValueError(f"diagnostic name {name!r} is reserved")
+        if "/" in name:
+            raise ValueError(f"diagnostic name {name!r} holds a '/'")
+        for path, held_names in held.items():
+            if name in held_names:
+                raise ValueError(f"{path} already holds the diagnostic {name!r}")
 
 
 def _diagnostic_names(path: Path) -> set[str]:

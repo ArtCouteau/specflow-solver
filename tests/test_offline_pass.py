@@ -295,6 +295,24 @@ def test_a_refused_name_writes_nothing(tmp_path: Path, name: str, match: str) ->
     assert [read_diagnostics(path).keys() for path in paths] == 4 * [set()] + [{"held"}]
 
 
+def test_a_snapshot_returning_other_names_than_the_first_raises(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    paths = run(mesh, tmp_path)
+
+    def changing(snapshot: Snapshot) -> dict[str, torch.Tensor]:
+        name = "early" if snapshot.time < 0.6 else "late"
+        return {name: torch.zeros(())}
+
+    with pytest.raises(ValueError, match="snapshot_000003.*'late'.*'early'"):
+        process_snapshots(tmp_path, mesh, changing)
+
+    assert [read_diagnostics(path).keys() for path in paths] == 3 * [{"early"}] + 2 * [
+        set()
+    ]
+
+
 def test_a_chosen_subset_of_snapshots_leaves_the_others_untouched(
     tmp_path: Path,
 ) -> None:
