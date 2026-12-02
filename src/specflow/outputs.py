@@ -7,7 +7,8 @@ equation evolving it, and the metadata as attributes: ``time``, ``step``, ``time
 ``dimension``, ``dtype`` and ``commit`` (empty unless the package is the
 ``src/specflow`` of a git checkout). A snapshot also holds what each stochastic process
 saved under ``stochastic_processes/<name>/<key>``, each sampled diagnostic, evaluated at
-its sample time, under ``diagnostics/<name>``, and, when there are any, the shell
+its sample time, under ``diagnostics/<name>``, as does each diagnostic the offline
+pass, ``process_snapshots``, adds after the run, and, when there are any, the shell
 centres and mode counts under ``shells/wavenumbers`` and ``shells/counts``. The time
 series, ``time_series.h5``, created at the first output time, holds one resizable
 dataset each for ``time``, ``step`` and every diagnostic, with one row per evaluation up
@@ -21,7 +22,7 @@ whole. Only rank 0 writes, and nothing is ever deleted or overwritten.
 import math
 import re
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from specflow.terms import State
 
 type Diagnostic = Callable[[State, float], torch.Tensor]
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
+type SnapshotDiagnostics = Callable[[Snapshot], Mapping[str, torch.Tensor]]
 
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
@@ -361,6 +363,69 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
             equations,
             stochastic_processes,
         )
+
+
+def process_snapshots(
+    directory: Path | str,
+    mesh: Mesh,
+    diagnostics: SnapshotDiagnostics,
+    indices: Iterable[int] | None = None,
+) -> None:
+    """Add the diagnostics of each snapshot of a run under ``diagnostics/<name>``.
+
+    The offline pass loads each snapshot onto the mesh, in index order, and calls
+    ``diagnostics`` on it; every rank computes, and rank 0 writes each returned
+    tensor as it is, with the ``commit`` of the code as an attribute. Every snapshot
+    is computed before any is written, and nothing else in a snapshot changes.
+
+    Args:
+        directory: The output directory of a run.
+        mesh: The mesh the snapshots were written on.
+        diagnostics: A function of a snapshot returning its diagnostics by name.
+        indices: The indices of the snapshots to process, all of them by default.
+
+    Raises:
+        FileNotFoundError: A chosen snapshot does not exist; nothing is written.
+        ValueError: A name is reserved, holds a ``/`` or is already held by its
+            snapshot; nothing is written.
+    """
+    directory = Path(directory)
+    chosen = _snapshot_indices(directory) if indices is None else sorted(set(indices))
+    paths = [_snapshot_path(directory, index) for index in chosen]
+    for path in paths:
+        if not path.is_file():
+            raise FileNotFoundError(f"{path} does not exist")
+    computed: list[dict[str, torch.Tensor]] = []
+    for path in paths:
+        held = _diagnostic_names(path)
+        values = {
+            name: tensor.cpu()
+            for name, tensor in diagnostics(load_snapshot(path, mesh)).items()
+        }
+        for name in values:
+            if name in RESERVED_NAMES:
+                raise ValueError(f"diagnostic name {name!r} is reserved")
+            if "/" in name:
+                raise ValueError(f"diagnostic name {name!r} holds a '/'")
+            if name in held:
+                raise ValueError(f"{path} already holds the diagnostic {name!r}")
+        computed.append(values)
+    if mesh.decomposition.rank != 0:
+        return
+    commit = code_commit()
+    for path, values in zip(paths, computed, strict=True):
+        with h5py.File(path, "r+") as snapshot:
+            for name, tensor in values.items():
+                dataset = snapshot.create_dataset(
+                    f"diagnostics/{name}", data=tensor.numpy()
+                )
+                dataset.attrs["commit"] = commit
+
+
+def _diagnostic_names(path: Path) -> set[str]:
+    with h5py.File(path, "r") as snapshot:
+        group = snapshot.get("diagnostics")
+        return {str(name) for name in group} if isinstance(group, h5py.Group) else set()
 
 
 def _groups(group: h5py.Group, name: str, path: Path) -> dict[str, h5py.Group]:
