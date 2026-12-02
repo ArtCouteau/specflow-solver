@@ -8,7 +8,19 @@ its result.
 from collections.abc import Callable
 
 from specflow.catalogue.base import Diagnostic
-from specflow.catalogue.fields import KineticEnergyPhysical, KineticEnergySpectral
+from specflow.catalogue.fields import (
+    DissipationPhysical,
+    EnstrophyPhysical,
+    EnstrophySpectral,
+    FluctuationKineticEnergyPhysical,
+    FluctuationKineticEnergySpectral,
+    InjectionRatePhysical,
+    InjectionRateSpectral,
+    KineticEnergyPhysical,
+    KineticEnergySpectral,
+    PseudoDissipationPhysical,
+    PseudoDissipationSpectral,
+)
 from specflow.catalogue.operators import Average
 
 type Replacement = Callable[[Diagnostic], Diagnostic | None]
@@ -23,4 +35,66 @@ def parseval_kinetic_energy(expression: Diagnostic) -> Diagnostic | None:
             return None
 
 
-REPLACEMENTS: tuple[Replacement, ...] = (parseval_kinetic_energy,)
+def parseval_fluctuation_kinetic_energy(expression: Diagnostic) -> Diagnostic | None:
+    """Return the average kinetic energy of the fluctuation as a Parseval sum."""
+    match expression:
+        case Average(field=FluctuationKineticEnergyPhysical(velocity=velocity)):
+            return Average(FluctuationKineticEnergySpectral(velocity))
+        case _:
+            return None
+
+
+def parseval_pseudo_dissipation(expression: Diagnostic) -> Diagnostic | None:
+    """Return the average pseudo-dissipation as a Parseval sum."""
+    match expression:
+        case Average(
+            field=PseudoDissipationPhysical(velocity=velocity, viscosity=viscosity)
+        ):
+            return Average(PseudoDissipationSpectral(velocity, viscosity))
+        case _:
+            return None
+
+
+def parseval_enstrophy(expression: Diagnostic) -> Diagnostic | None:
+    """Return the average enstrophy as a Parseval sum."""
+    match expression:
+        case Average(field=EnstrophyPhysical(velocity=velocity)):
+            return Average(EnstrophySpectral(velocity))
+        case _:
+            return None
+
+
+def parseval_injection_rate(expression: Diagnostic) -> Diagnostic | None:
+    """Return the average injection rate of a contribution as a Parseval sum."""
+    match expression:
+        case Average(
+            field=InjectionRatePhysical(velocity=velocity, contribution=contribution)
+        ):
+            return Average(InjectionRateSpectral(velocity, contribution))
+        case _:
+            return None
+
+
+def dissipation_as_pseudo_dissipation(expression: Diagnostic) -> Diagnostic | None:
+    r"""Return the average dissipation as the Parseval average pseudo-dissipation.
+
+    Valid for a divergence-free velocity, as the projection makes it:
+    $2 \langle S_{ij} S_{ij} \rangle = \langle \partial_j u_i \, \partial_j u_i
+    \rangle + \langle (\partial_i u_i)^2 \rangle$, with the derivatives on the
+    wavenumbers the projection is built on.
+    """
+    match expression:
+        case Average(field=DissipationPhysical(velocity=velocity, viscosity=viscosity)):
+            return Average(PseudoDissipationSpectral(velocity, viscosity))
+        case _:
+            return None
+
+
+REPLACEMENTS: tuple[Replacement, ...] = (
+    parseval_kinetic_energy,
+    parseval_fluctuation_kinetic_energy,
+    parseval_pseudo_dissipation,
+    parseval_enstrophy,
+    parseval_injection_rate,
+    dissipation_as_pseudo_dissipation,
+)
