@@ -54,9 +54,9 @@ _Avoid_: process (alone), term state, history, auxiliary state
 The time derivative of a variable, as a function of the state and the time.
 _Avoid_: RHS, right-hand side
 
-**Linear operator**:
-The part of an equation's tendency formed by its linear terms: one multiplier per wavenumber.
-_Avoid_: stiff part, implicit part
+**Linear multiplier**:
+The part of an equation's tendency formed by its linear terms: one multiplier per wavenumber, the sum of theirs.
+_Avoid_: linear operator, stiff part, implicit part
 
 **Contribution**:
 The part of an equation's tendency produced by one term, with the equation's projection applied.
@@ -95,11 +95,23 @@ _Avoid_: dealiasing, spectral filter
 ## Analysis
 
 **Diagnostic**:
-A quantity derived from one state for monitoring or analysis: a scalar such as kinetic energy, dissipation, enstrophy or divergence, or a function such as a spectrum, a PDF or a structure function.
+Anything derived from one state for monitoring or analysis and output under its own name: a scalar such as the average kinetic energy, a function such as a spectrum or the moments of a field, or a slice of a field.
 _Avoid_: observable, quantity
 
+**Catalogue**:
+The fixed set of fields, operators and diagnostics Specflow can compute, from which a case composes the outputs of a simulation.
+_Avoid_: registry, pool
+
+**Operator**:
+A function of a field that yields a field or a diagnostic: a transform to physical or to spectral space, or average, slice, moments, histogram, spectrum or flux. The average kinetic energy is the average of the kinetic energy.
+_Avoid_: operation
+
+**Bundle**:
+A name in the catalogue standing for several diagnostics, such as the HIT scales; each is still output under its own name.
+_Avoid_: group, set
+
 **Average**:
-The mean of a field over the periodic domain, computed as a Parseval sum over the wavenumbers and written $\langle \cdot \rangle$.
+The mean of a field over the periodic domain, written $\langle \cdot \rangle$; it equals the Parseval sum over the wavenumbers.
 _Avoid_: spatial mean, volume average, mean
 
 **Fluctuation**:
@@ -118,9 +130,17 @@ _Avoid_: averaging period
 The mean of a diagnostic over the samples of a window.
 _Avoid_: time average, average
 
+**Kinetic energy**:
+The field $\tfrac12 u_i u_i$; its average is the total kinetic energy of the flow.
+_Avoid_: TKE, energy (alone)
+
 **Dissipation**:
-The rate at which kinetic energy is lost to viscosity. A diagnostic, not a term.
-_Avoid_: diffusion
+The local rate $2 \nu S_{ij} S_{ij}$ at which kinetic energy is lost to viscosity; its average is that of the whole flow. A diagnostic, not a term.
+_Avoid_: diffusion, dissipation rate
+
+**Pseudo-dissipation**:
+The field $\nu \, \partial_j u_i \, \partial_j u_i$, whose average equals that of the dissipation for a divergence-free velocity, although the fields differ.
+_Avoid_: dissipation
 
 **Injection rate**:
 The rate at which forcing adds kinetic energy. A diagnostic, not a term.
@@ -156,7 +176,7 @@ _Avoid_: time stepper, step-size control
 The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
 
 **Snapshot**:
-The state, the stochastic processes and the diagnostics sampled for a statistic, saved at one output time; a resumed run starts from the latest one.
+The diagnostics saved at one output time, with the state and the stochastic processes in every snapshot or only in the final one; a resumed run starts from the latest snapshot holding the state.
 _Avoid_: dump, checkpoint, restart file
 
 ## Parallelism
