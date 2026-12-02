@@ -397,3 +397,22 @@ def test_the_initial_moments_of_the_longitudinal_derivatives(
     assert moments[1].tolist() == pytest.approx([0.125, 0.125, 0.0], abs=1e-15)
     assert moments[2].tolist() == pytest.approx([0.0] * 3, abs=1e-15)
     assert moments[3].tolist() == pytest.approx([(3 / 8) ** 3] * 2 + [0.0], abs=1e-15)
+
+
+def test_the_case_extends_a_finished_run_to_a_later_end(tmp_path: Path) -> None:
+    path = tmp_path / "output"
+    command = [sys.executable, str(CASE), str(CASE_POINTS), "--output", str(path)]
+    subprocess.run([*command, "--end", "0.2"], check=True, capture_output=True)
+
+    subprocess.run(
+        [*command, "--resume", "--end", "0.4"], check=True, capture_output=True
+    )
+
+    times: list[float] = []
+    holding: list[bool] = []
+    for snapshot_path in sorted(path.glob("snapshot_*.h5")):
+        with h5py.File(snapshot_path, "r") as snapshot:
+            times.append(float(torch.as_tensor(snapshot.attrs["time"]).item()))
+            holding.append("state" in snapshot)
+    assert times == pytest.approx([0.0, 0.1, 0.2, 0.3, 0.4], abs=1e-12)
+    assert holding == [False, False, True, False, True]

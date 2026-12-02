@@ -5,12 +5,16 @@ J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The run writes 
 snapshot every 0.1 into its output directory, ``taylor_green_3d_<N>`` by default,
 holding the average kinetic energy, dissipation and enstrophy, the energy spectrum,
 the budget spectra of advection and diffusion, and the raw moments and histogram
-counts of the longitudinal derivatives; the state is in the final snapshot only. At
-the end, the case builds the time series of the averages and logs its peak
-dissipation against the reference's; the flow decays, so a window statistic would
-only show the wiring.
+counts of the longitudinal derivatives; the state is in the final snapshot only,
+since 200 full states at $512^3$ would not fit. So only a finished run can be
+resumed, to extend it to a later end time; a killed run left no state behind and
+must restart in a fresh directory. At the end, the case builds the time series of
+the averages, unless the directory holds one already, and logs its peak dissipation
+against the reference's; the flow decays, so a window statistic would only show the
+wiring.
 
-Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
+Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--end TIME]
+[--resume]``.
 """
 
 import argparse
@@ -119,13 +123,22 @@ def requested_diagnostics(
 
 
 def main() -> None:
-    """Run the case, or resume it, and log its peak dissipation."""
+    """Run the case, or extend a finished run, and log its peak dissipation."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--end", type=float, default=END, help="the end time")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help=(
+            "extend a finished run to a later end time; a killed run left no "
+            "state behind and must restart in a fresh directory"
+        ),
+    )
     arguments = parser.parse_args()
     points: int = arguments.points
+    end: float = arguments.end
     output: Path = arguments.output or Path(f"taylor_green_3d_{points}")
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
 
@@ -141,11 +154,11 @@ def main() -> None:
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
-        simulation.resume(END)
+        simulation.resume(end)
     else:
         velocity_physical = flows.taylor_green_3d_physical(mesh)
         state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
-        simulation.run(state, END)
+        simulation.run(state, end)
 
     if not (output / TIME_SERIES_NAME).exists():
         time_series(output, SERIES)
