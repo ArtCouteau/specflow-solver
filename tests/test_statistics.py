@@ -1,24 +1,39 @@
 import math
 import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import override
 
 import h5py
 import pytest
 import torch
 
 from specflow import flows
-from specflow.catalogue import Average, KineticEnergySpectral, ToPhysical, Variable
+from specflow.catalogue import (
+    Average,
+    Constant,
+    Context,
+    Diagnostic,
+    DissipationPhysical,
+    KineticEnergyPhysical,
+    KineticEnergySpectral,
+    Scalar,
+    Spectrum,
+    Time,
+    ToPhysical,
+    Variable,
+)
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
-from specflow.processing import diagnostics, spectra
 from specflow.processing.spectra import Shells
 from specflow.processing.statistics import window_statistic
 from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, State
+from specflow.terms import Diffusion
 
 POINTS = 16
 LENGTH = 2 * math.pi
@@ -74,20 +89,14 @@ def run(mesh: Mesh, outputs: Outputs, end: float) -> None:
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
 
 
-def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:
-    shells = Shells(mesh)
-
-    def energy(state: State, time: float) -> torch.Tensor:
-        return diagnostics.kinetic_energy(mesh, state["velocity"])
-
-    def spectrum(state: State, time: float) -> torch.Tensor:
-        return spectra.energy_spectrum(shells, state["velocity"])
-
-    def dissipation(state: State, time: float) -> torch.Tensor:
-        return diagnostics.dissipation(mesh, state["velocity"], VISCOSITY)
-
-    sampled = {"spectrum": spectrum, "dissipation": dissipation}
-    return Outputs(path, INTERVAL, {"energy": energy}, sampled=sampled)
+def spectrum_outputs(path: Path) -> Outputs:
+    velocity = Variable("velocity")
+    expressions = {
+        "energy": Average(KineticEnergyPhysical(velocity)),
+        "spectrum": Spectrum(KineticEnergySpectral(velocity)),
+        "dissipation": Average(DissipationPhysical(velocity, Constant(VISCOSITY))),
+    }
+    return Outputs(path, INTERVAL, [expressions])
 
 
 def catalogue_outputs(path: Path) -> Outputs:
@@ -99,13 +108,37 @@ def catalogue_outputs(path: Path) -> Outputs:
     return Outputs(path, INTERVAL, expressions=[expressions])
 
 
+@dataclass(frozen=True)
+class Noise(Scalar):
+    generator: torch.Generator
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return ()
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return torch.randn(COMPONENTS, generator=self.generator, dtype=torch.float64)
+
+
+@dataclass(frozen=True)
+class Growing(Scalar):
+    time: Time = Time()
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.time,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return torch.zeros(round(inputs[0].item() / INTERVAL) + 1, dtype=torch.float64)
+
+
 def random_outputs(path: Path) -> Outputs:
-    generator = torch.Generator().manual_seed(0)
-
-    def noise(state: State, time: float) -> torch.Tensor:
-        return torch.randn(COMPONENTS, generator=generator, dtype=torch.float64)
-
-    return Outputs(path, INTERVAL, sampled={"noise": noise})
+    noise = Noise(torch.Generator().manual_seed(0))
+    return Outputs(path, INTERVAL, [{"noise": noise}])
 
 
 def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
@@ -120,12 +153,7 @@ def group_names(file: h5py.File, name: str) -> list[str]:
     return sorted(str(key) for key in group)
 
 
-def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(directory / "time_series.h5", "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
-
-
-def read_sampled(directory: Path, name: str) -> tuple[list[float], torch.Tensor]:
+def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tensor]:
     times: list[float] = []
     values: list[torch.Tensor] = []
     for path in sorted(directory.glob("snapshot_*.h5")):
@@ -142,11 +170,11 @@ def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tens
     return means.std(dim=0, correction=1) / math.sqrt(blocks)
 
 
-def test_the_window_means_of_sampled_diagnostics_match_their_analytic_values(
+def test_the_window_means_of_diagnostics_match_their_analytic_values(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
+    run(mesh, spectrum_outputs(tmp_path / "run"), 1)
     statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(tmp_path / "run", statistic, 0.25, 1, block_length=2)
@@ -175,7 +203,7 @@ def test_a_trailing_partial_block_is_left_out_of_the_standard_error_only(
 
     window_statistic(tmp_path / "run", statistic, 0, 2.25, block_length=3)
 
-    times, samples = read_sampled(tmp_path / "run", "noise")
+    times, samples = read_diagnostic(tmp_path / "run", "noise")
     assert len(times) == 10
     with h5py.File(statistic, "r") as average:
         mean = read_dataset(average, "mean/noise")
@@ -201,36 +229,12 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
     assert standard_error.square().mean().item() == pytest.approx(1 / samples, rel=0.05)
 
 
-def test_time_series_columns_get_a_mean_and_a_standard_error_over_the_window(
-    tmp_path: Path,
-) -> None:
-    mesh = make_mesh()
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
-    statistic = tmp_path / "time_statistics.h5"
-
-    window_statistic(tmp_path / "run", statistic, 0.25, 1, block_length=2)
-
-    series = read_time_series(tmp_path / "run")
-    inside = (series["time"] >= 0.25) & (series["time"] <= 1)
-    times = series["time"][inside].tolist()
-    exact = torch.tensor([exact_energy(time) for time in times], dtype=torch.float64)
-    with h5py.File(statistic, "r") as average:
-        mean = read_dataset(average, "mean/energy")
-        standard_error = read_dataset(average, "standard_error/energy")
-        time_series_samples = average.attrs["time_series_samples"]
-    assert time_series_samples == len(times) == 10
-    assert mean.item() == pytest.approx(exact.mean().item(), rel=1e-12)
-    assert standard_error.item() == pytest.approx(
-        block_standard_error(exact, 2).item(), rel=1e-10
-    )
-
-
 def test_the_time_statistics_file_records_its_window_shells_and_mesh(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
     shells = Shells(mesh)
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
+    run(mesh, spectrum_outputs(tmp_path / "run"), 1)
     statistic = tmp_path / "time_statistics.h5"
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -255,7 +259,6 @@ def test_the_time_statistics_file_records_its_window_shells_and_mesh(
             "start": 0.25,
             "end": 1.0,
             "snapshot_samples": 4,
-            "time_series_samples": 10,
             "block_length": 2,
             "points": POINTS,
             "length": LENGTH,
@@ -267,7 +270,7 @@ def test_the_time_statistics_file_records_its_window_shells_and_mesh(
 
 def test_the_statistic_refuses_to_overwrite_a_file(tmp_path: Path) -> None:
     mesh = make_mesh()
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
+    run(mesh, spectrum_outputs(tmp_path / "run"), 1)
     statistic = tmp_path / "time_statistics.h5"
     statistic.write_bytes(b"earlier window")
 
@@ -284,7 +287,7 @@ def test_fewer_than_two_blocks_raise(
     tmp_path: Path, start: float, end: float, block_length: int
 ) -> None:
     mesh = make_mesh()
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
+    run(mesh, spectrum_outputs(tmp_path / "run"), 1)
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="two blocks"):
@@ -295,17 +298,17 @@ def test_fewer_than_two_blocks_raise(
 
 def test_a_block_length_below_one_raises(tmp_path: Path) -> None:
     mesh = make_mesh()
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
+    run(mesh, spectrum_outputs(tmp_path / "run"), 1)
 
     with pytest.raises(ValueError, match="block length"):
         window_statistic(tmp_path / "run", tmp_path / "average.h5", 0, 1, 0)
 
 
-def test_a_window_without_a_snapshot_of_a_run_with_sampled_diagnostics_raises(
+def test_a_window_without_a_snapshot_of_a_run_with_diagnostics_raises(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
+    run(mesh, spectrum_outputs(tmp_path / "run"), 1)
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="0 snapshot samples"):
@@ -314,15 +317,11 @@ def test_a_window_without_a_snapshot_of_a_run_with_sampled_diagnostics_raises(
     assert not statistic.exists()
 
 
-def test_snapshots_with_sampled_diagnostics_of_other_shapes_raise(
+def test_snapshots_with_diagnostics_of_other_shapes_raise(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-
-    def growing(state: State, time: float) -> torch.Tensor:
-        return torch.zeros(round(time / INTERVAL) + 1, dtype=torch.float64)
-
-    run(mesh, Outputs(tmp_path / "run", INTERVAL, sampled={"growing": growing}), 1)
+    run(mesh, Outputs(tmp_path / "run", INTERVAL, [{"growing": Growing()}]), 1)
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="growing"):
@@ -331,9 +330,9 @@ def test_snapshots_with_sampled_diagnostics_of_other_shapes_raise(
     assert not statistic.exists()
 
 
-def test_snapshots_with_other_sampled_diagnostics_raise(tmp_path: Path) -> None:
+def test_snapshots_with_other_diagnostics_raise(tmp_path: Path) -> None:
     mesh = make_mesh()
-    run(mesh, spectrum_outputs(mesh, tmp_path / "run"), 1)
+    run(mesh, spectrum_outputs(tmp_path / "run"), 1)
     with h5py.File(tmp_path / "run" / "snapshot_000002.h5", "a") as snapshot:
         del snapshot["diagnostics/dissipation"]
     statistic = tmp_path / "time_statistics.h5"

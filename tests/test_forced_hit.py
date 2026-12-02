@@ -20,14 +20,25 @@ CASE = ROOT / "cases" / "forced_hit.py"
 CPU_POINTS = 16
 GPU_POINTS = 64
 INTERRUPTED_SNAPSHOT = 30
-TIME_SERIES = (
+AVERAGES = (
     "kinetic_energy",
     "fluctuation_kinetic_energy",
     "dissipation",
+    "pseudo_dissipation",
     "enstrophy",
     "injection_rate",
 )
-SAMPLED = (
+SCALES = (
+    "rms_velocity",
+    "taylor_microscale",
+    "taylor_reynolds_number",
+    "kolmogorov_length",
+    "kolmogorov_time",
+    "integral_length",
+    "large_eddy_time",
+    "resolution",
+)
+DISTRIBUTED = (
     "advection_budget_spectrum",
     "diffusion_budget_spectrum",
     "energy_spectrum",
@@ -89,7 +100,7 @@ def read_window(path: Path) -> dict[str, torch.Tensor]:
         return {
             f"{kind}/{name}": read_dataset(statistics, f"{kind}/{name}")
             for kind in ("mean", "standard_error")
-            for name in (*TIME_SERIES, "longitudinal_derivative_moments")
+            for name in (*AVERAGES, "longitudinal_derivative_moments")
         }
 
 
@@ -103,26 +114,18 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
     for index in range(snapshot + 1):
         name = f"snapshot_{index:06d}.h5"
         shutil.copy(source / name, target / name)
-    with h5py.File(target / f"snapshot_{snapshot:06d}.h5", "r") as latest:
-        step = int(torch.as_tensor(latest.attrs["step"]).item())
-    with (
-        h5py.File(source / TIME_SERIES_NAME, "r") as whole,
-        h5py.File(target / TIME_SERIES_NAME, "w") as part,
-    ):
-        rows = int((read_dataset(whole, "step") <= step).sum().item())
-        for name in whole:
-            column = read_dataset(whole, str(name))[:rows].numpy()
-            part.create_dataset(str(name), data=column, maxshape=(None,), chunks=True)
 
 
-def test_the_time_series_holds_the_energy_budget_columns(cpu_output: Path) -> None:
+def test_the_time_series_holds_the_averages_and_the_scales(cpu_output: Path) -> None:
     with h5py.File(cpu_output / TIME_SERIES_NAME, "r") as series:
         names = set(series)
+        rows = read_dataset(series, "time").shape[0]
 
-    assert names == {"time", "step", *TIME_SERIES}
+    assert names == {"time", "step", *AVERAGES, *SCALES}
+    assert rows == 61
 
 
-def test_each_snapshot_holds_the_sampled_diagnostics_and_the_forcing_state(
+def test_each_snapshot_holds_the_diagnostics_and_the_forcing_state(
     cpu_output: Path,
 ) -> None:
     paths = sorted(cpu_output.glob("snapshot_*.h5"))
@@ -130,32 +133,30 @@ def test_each_snapshot_holds_the_sampled_diagnostics_and_the_forcing_state(
     assert len(paths) == 61
     for path in paths:
         with h5py.File(path, "r") as snapshot:
-            sampled = read_group(snapshot, "diagnostics")
+            stored = read_group(snapshot, "diagnostics")
             forcing = read_group(snapshot, "stochastic_processes/forcing")
             shells = read_dataset(snapshot, "shells/wavenumbers").shape
-        assert sorted(sampled) == list(SAMPLED)
+        assert sorted(stored) == sorted((*AVERAGES, *SCALES, *DISTRIBUTED))
         assert sorted(forcing) == ["generator", "values"]
-        assert sampled["forcing_budget_spectrum"].shape == shells
-        assert sampled["forcing_budget_spectrum"][3:].abs().max().item() == 0.0
+        assert stored["forcing_budget_spectrum"].shape == shells
+        assert stored["forcing_budget_spectrum"][3:].abs().max().item() == 0.0
 
 
 def test_the_case_writes_the_window_statistic_of_its_output(
     cpu_output: Path,
 ) -> None:
     with h5py.File(cpu_output / TIME_STATISTICS_NAME, "r") as statistics:
+        names = sorted(read_group(statistics, "mean"))
         snapshot_samples = int(
             torch.as_tensor(statistics.attrs["snapshot_samples"]).item()
-        )
-        series_samples = int(
-            torch.as_tensor(statistics.attrs["time_series_samples"]).item()
         )
         block_length = int(torch.as_tensor(statistics.attrs["block_length"]).item())
 
     window = read_window(cpu_output)
 
+    assert names == sorted((*AVERAGES, *DISTRIBUTED))
     assert snapshot_samples // block_length >= 10
-    assert series_samples // block_length >= 5
-    for name in TIME_SERIES:
+    for name in AVERAGES:
         assert window[f"standard_error/{name}"].item() > 0
 
 

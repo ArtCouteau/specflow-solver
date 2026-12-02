@@ -32,7 +32,7 @@ from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, State
+from specflow.terms import Diffusion
 
 POINTS = 16
 LENGTH = 2 * math.pi
@@ -254,24 +254,6 @@ def test_a_name_used_in_two_mappings_fails_at_construction(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="energy"):
         Outputs(
             tmp_path, INTERVAL, expressions=[{"energy": energy}, {"energy": energy}]
-        )
-
-
-def velocity_of(state: State, time: float) -> torch.Tensor:
-    return state["velocity"]
-
-
-def test_a_name_used_by_a_sampled_diagnostic_fails_at_construction(
-    tmp_path: Path,
-) -> None:
-    energy = Average(KineticEnergyPhysical(VELOCITY))
-
-    with pytest.raises(ValueError, match="energy"):
-        Outputs(
-            tmp_path,
-            INTERVAL,
-            sampled={"energy": velocity_of},
-            expressions=[{"energy": energy}],
         )
 
 

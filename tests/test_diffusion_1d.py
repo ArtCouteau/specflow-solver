@@ -1,5 +1,9 @@
 import math
+import subprocess
+import sys
+from pathlib import Path
 
+import h5py
 import torch
 
 from specflow import flows
@@ -10,6 +14,8 @@ from specflow.mesh import Mesh
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
+CASE = Path(__file__).resolve().parents[1] / "cases" / "diffusion_1d.py"
+CASE_SNAPSHOTS = 5
 POINTS = 16
 DIFFUSIVITY = 0.5
 AMPLITUDES = {1: 1.0, 2: -0.5, 3: 0.25}
@@ -49,3 +55,24 @@ def test_rk4_converges_at_fourth_order() -> None:
     fine = run(RK4, 0.01, 0.8)
 
     assert abs(math.log2(coarse / fine) - 4) <= 0.1
+
+
+def test_the_case_writes_its_relative_error_into_each_snapshot(tmp_path: Path) -> None:
+    output = tmp_path / "output"
+
+    logged = subprocess.run(
+        [sys.executable, str(CASE), "--output", str(output)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stderr
+
+    paths = sorted(output.glob("snapshot_*.h5"))
+    assert len(paths) == CASE_SNAPSHOTS
+    for path in paths:
+        with h5py.File(path, "r") as snapshot:
+            error = snapshot["diagnostics/error"]
+            assert isinstance(error, h5py.Dataset)
+            assert error[()] <= 1e-12
+            assert error.attrs["diffusivity"] == 0.1
+    assert "relative error at t = 2" in logged

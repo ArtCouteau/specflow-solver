@@ -7,6 +7,7 @@ import h5py
 import pytest
 import torch
 
+from specflow.catalogue import Average, Contribution, ToPhysical
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
@@ -80,20 +81,9 @@ def make_simulation(
     return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
 
 
-def counter_outputs(path: Path, counter: Counter) -> Outputs:
-    def count(state: State, time: float) -> torch.Tensor:
-        return counter.values[0].clone()
-
-    def elapsed(state: State, time: float) -> torch.Tensor:
-        return counter.values[1].clone()
-
-    return Outputs(
-        path,
-        INTERVAL,
-        {"count": count},
-        sampled={"elapsed": elapsed},
-        state="every",
-    )
+def counter_outputs(path: Path, term: Counted) -> Outputs:
+    count = Average(ToPhysical(Contribution(term)))
+    return Outputs(path, INTERVAL, [{"count": count}], state="every")
 
 
 def initial_state(mesh: Mesh) -> dict[str, torch.Tensor]:
@@ -147,14 +137,12 @@ def test_two_processes_with_one_name_raise() -> None:
         make_simulation(mesh, terms)
 
 
-def test_a_sampled_diagnostic_sees_the_process_of_its_own_time(
-    tmp_path: Path,
-) -> None:
+def test_a_diagnostic_sees_the_process_of_its_own_time(tmp_path: Path) -> None:
     mesh = make_mesh()
-    counter = Counter()
-    outputs = counter_outputs(tmp_path, counter)
+    term = Counted(Counter())
+    outputs = counter_outputs(tmp_path, term)
 
-    make_simulation(mesh, [Counted(counter)], outputs).run(initial_state(mesh), 1.5)
+    make_simulation(mesh, [term], outputs).run(initial_state(mesh), 1.5)
 
     paths = sorted(tmp_path.glob("snapshot_*.h5"))
     written = [load_snapshot(path, mesh) for path in paths]
@@ -162,12 +150,8 @@ def test_a_sampled_diagnostic_sees_the_process_of_its_own_time(
     assert [s.step for s in written] == [0, 3, 6, 8]
     for path, snapshot in zip(paths, written, strict=True):
         with h5py.File(path) as file:
-            elapsed = read_dataset(file, "diagnostics/elapsed").item()
-        assert math.isclose(elapsed, snapshot.time, rel_tol=1e-14)
-    with h5py.File(tmp_path / "time_series.h5") as series:
-        count = read_dataset(series, "count")
-        step = read_dataset(series, "step")
-    assert torch.equal(count, step.to(count.dtype))
+            count = read_dataset(file, "diagnostics/count").item()
+        assert count == snapshot.step
 
 
 def test_run_starts_the_processes_so_that_a_rerun_restarts() -> None:
@@ -184,10 +168,10 @@ def test_run_starts_the_processes_so_that_a_rerun_restarts() -> None:
 
 def test_each_snapshot_holds_the_process_under_its_name(tmp_path: Path) -> None:
     mesh = make_mesh()
-    counter = Counter()
-    outputs = counter_outputs(tmp_path, counter)
+    term = Counted(Counter())
+    outputs = counter_outputs(tmp_path, term)
 
-    make_simulation(mesh, [Counted(counter)], outputs).run(initial_state(mesh), 1.5)
+    make_simulation(mesh, [term], outputs).run(initial_state(mesh), 1.5)
 
     for index, step in enumerate([0, 3, 6, 8]):
         path = tmp_path / f"snapshot_{index:06d}.h5"
@@ -218,19 +202,19 @@ def test_a_snapshot_without_processes_loads_none(tmp_path: Path) -> None:
 def test_a_resumed_run_reproduces_the_uninterrupted_one(tmp_path: Path) -> None:
     mesh = make_mesh()
     whole_counter = Counter()
+    whole_term = Counted(whole_counter)
     make_simulation(
-        mesh,
-        [Counted(whole_counter)],
-        counter_outputs(tmp_path / "whole", whole_counter),
+        mesh, [whole_term], counter_outputs(tmp_path / "whole", whole_term)
     ).run(initial_state(mesh), 1.5)
-    first = Counter()
-    make_simulation(
-        mesh, [Counted(first)], counter_outputs(tmp_path / "split", first)
-    ).run(initial_state(mesh), 0.6)
+    first = Counted(Counter())
+    make_simulation(mesh, [first], counter_outputs(tmp_path / "split", first)).run(
+        initial_state(mesh), 0.6
+    )
 
     resumed = Counter()
+    resumed_term = Counted(resumed)
     final = make_simulation(
-        mesh, [Counted(resumed)], counter_outputs(tmp_path / "split", resumed)
+        mesh, [resumed_term], counter_outputs(tmp_path / "split", resumed_term)
     ).resume(1.5)
 
     whole = snapshots(tmp_path / "whole", mesh)
@@ -241,11 +225,15 @@ def test_a_resumed_run_reproduces_the_uninterrupted_one(tmp_path: Path) -> None:
         for key, tensor in other.stochastic_processes["counter"].items():
             assert torch.equal(one.stochastic_processes["counter"][key], tensor)
     assert torch.equal(resumed.values, whole_counter.values)
-    with h5py.File(tmp_path / "whole" / "time_series.h5") as series:
-        whole_count = read_dataset(series, "count")
-    with h5py.File(tmp_path / "split" / "time_series.h5") as series:
-        split_count = read_dataset(series, "count")
-    assert torch.equal(split_count, whole_count)
+    for one, other in zip(
+        sorted((tmp_path / "split").glob("snapshot_*.h5")),
+        sorted((tmp_path / "whole").glob("snapshot_*.h5")),
+        strict=True,
+    ):
+        with h5py.File(one) as split_file, h5py.File(other) as whole_file:
+            split_count = read_dataset(split_file, "diagnostics/count")
+            whole_count = read_dataset(whole_file, "diagnostics/count")
+        assert torch.equal(split_count, whole_count)
 
 
 def test_resume_with_a_process_missing_from_the_snapshot_raises(

@@ -17,10 +17,14 @@ import specflow
 from specflow import flows
 from specflow.catalogue import (
     Average,
+    Constant,
     Context,
     Diagnostic,
+    DissipationPhysical,
     KineticEnergyPhysical,
+    KineticEnergySpectral,
     Scalar,
+    Spectrum,
     Time,
     Variable,
 )
@@ -29,10 +33,9 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, StatePlacement, load_snapshot
-from specflow.processing import diagnostics, spectra
 from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, State
+from specflow.terms import Diffusion
 
 POINTS = 16
 LENGTH = 2 * math.pi
@@ -68,15 +71,15 @@ def exact_dissipation(time: float) -> float:
     )
 
 
-def energy_outputs(mesh: Mesh, path: Path, diagnostics_interval: int = 1) -> Outputs:
-    def energy(state: State, time: float) -> torch.Tensor:
-        return diagnostics.kinetic_energy(mesh, state["velocity"])
+VELOCITY = Variable("velocity")
+ENERGY = {
+    "energy": Average(KineticEnergyPhysical(VELOCITY)),
+    "dissipation": Average(DissipationPhysical(VELOCITY, Constant(VISCOSITY))),
+}
 
-    def dissipation(state: State, time: float) -> torch.Tensor:
-        return diagnostics.dissipation(mesh, state["velocity"], VISCOSITY)
 
-    named = {"energy": energy, "dissipation": dissipation}
-    return Outputs(path, INTERVAL, named, diagnostics_interval, state="every")
+def energy_outputs(path: Path) -> Outputs:
+    return Outputs(path, INTERVAL, [ENERGY], state="every")
 
 
 def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
@@ -91,7 +94,7 @@ def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
 def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
     dataset = file[name]
     assert isinstance(dataset, h5py.Dataset)
-    return torch.from_numpy(dataset[()])
+    return torch.as_tensor(dataset[()])
 
 
 def group(file: h5py.File, name: str) -> h5py.Group:
@@ -100,9 +103,17 @@ def group(file: h5py.File, name: str) -> h5py.Group:
     return entry
 
 
-def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(directory / "time_series.h5", "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+def read_diagnostics(directory: Path) -> list[dict[str, torch.Tensor]]:
+    rows: list[dict[str, torch.Tensor]] = []
+    for path in snapshot_paths(directory):
+        with h5py.File(path, "r") as snapshot:
+            row = {
+                str(name): read_dataset(snapshot, f"diagnostics/{name}")
+                for name in group(snapshot, "diagnostics")
+            }
+            row["time"] = torch.as_tensor(snapshot.attrs["time"])
+        rows.append(row)
+    return rows
 
 
 def snapshot_paths(directory: Path) -> list[Path]:
@@ -197,43 +208,27 @@ def test_a_run_ending_within_the_landing_tolerance_writes_a_snapshot_at_time_0(
     assert times == [0.0, 1e-12]
 
 
-def test_the_time_series_holds_the_diagnostics_every_n_steps(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    outputs = energy_outputs(mesh, tmp_path, diagnostics_interval=2)
-
-    make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
-
-    assert sorted(
-        path.name for path in tmp_path.glob("*.h5") if "snapshot" not in path.name
-    ) == ["time_series.h5"]
-    with h5py.File(tmp_path / "time_series.h5", "r") as series:
-        steps = read_dataset(series, "step").tolist()
-        times = read_dataset(series, "time").tolist()
-        energy = read_dataset(series, "energy").tolist()
-        dissipation = read_dataset(series, "dissipation").tolist()
-    assert steps == list(range(0, 13, 2))
-    assert times == pytest.approx([0, 0.2, 0.35, 0.5, 0.7, 0.85, 1.0], abs=1e-14)
-    assert energy == pytest.approx([exact_energy(t) for t in times], rel=1e-12)
-    assert dissipation == pytest.approx(
-        [exact_dissipation(t) for t in times], rel=1e-12
-    )
-
-
-def test_a_diagnostic_returning_a_view_of_the_state_keeps_its_value(
+def test_every_snapshot_holds_every_diagnostic_and_no_time_series_is_written(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
 
-    def first_mode(state: State, time: float) -> torch.Tensor:
-        return state["velocity"][..., 1].imag
+    make_simulation(mesh, energy_outputs(tmp_path)).run(
+        {"velocity": exact_spectral(mesh, 0)}, 1
+    )
 
-    outputs = Outputs(tmp_path, INTERVAL, {"first mode": first_mode})
-
-    make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
-
-    series = read_time_series(tmp_path)
-    expected = [exact_spectral(mesh, t)[..., 1].imag for t in series["time"].tolist()]
-    assert (series["first mode"] - torch.stack(expected)).abs().max().item() <= 1e-14
+    assert [path.name for path in sorted(tmp_path.iterdir())] == [
+        path.name for path in snapshot_paths(tmp_path)
+    ]
+    rows = read_diagnostics(tmp_path)
+    times = [row["time"].item() for row in rows]
+    assert times == pytest.approx([0, 0.25, 0.5, 0.75, 1.0], abs=1e-14)
+    assert [row["energy"].item() for row in rows] == pytest.approx(
+        [exact_energy(t) for t in times], rel=1e-12
+    )
+    assert [row["dissipation"].item() for row in rows] == pytest.approx(
+        [exact_dissipation(t) for t in times], rel=1e-12
+    )
 
 
 def test_a_snapshot_of_another_mesh_raises(tmp_path: Path) -> None:
@@ -273,35 +268,28 @@ def test_files_named_like_snapshots_without_an_index_are_ignored(
     assert (tmp_path / "snapshot_backup.h5").read_bytes() == b"not a snapshot"
 
 
-def test_a_fresh_run_never_overwrites_a_time_series(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    (tmp_path / "time_series.h5").write_bytes(b"precious")
-
-    with pytest.raises(FileExistsError):
-        make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(
-            {"velocity": exact_spectral(mesh, 0)}, 1
-        )
-
-    assert (tmp_path / "time_series.h5").read_bytes() == b"precious"
+def assert_same_diagnostics(first: Path, second: Path) -> None:
+    whole, split = read_diagnostics(first), read_diagnostics(second)
+    assert len(split) == len(whole)
+    for whole_row, split_row in zip(whole, split, strict=True):
+        assert split_row.keys() == whole_row.keys()
+        for name, value in whole_row.items():
+            assert torch.equal(split_row[name], value)
 
 
-def test_resume_continues_numbering_and_time_series(tmp_path: Path) -> None:
+def test_resume_continues_numbering_and_diagnostics(tmp_path: Path) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
-    make_simulation(mesh, energy_outputs(mesh, tmp_path / "whole")).run(initial, 1)
-    make_simulation(mesh, energy_outputs(mesh, tmp_path / "split")).run(initial, 0.5)
+    make_simulation(mesh, energy_outputs(tmp_path / "whole")).run(initial, 1)
+    make_simulation(mesh, energy_outputs(tmp_path / "split")).run(initial, 0.5)
 
-    final = make_simulation(mesh, energy_outputs(mesh, tmp_path / "split")).resume(1)
+    final = make_simulation(mesh, energy_outputs(tmp_path / "split")).resume(1)
 
     whole = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "whole")]
     split = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "split")]
     assert [(s.time, s.step) for s in split] == [(s.time, s.step) for s in whole]
     assert torch.equal(final["velocity"], whole[-1].state["velocity"])
-    whole_series = read_time_series(tmp_path / "whole")
-    split_series = read_time_series(tmp_path / "split")
-    assert whole_series.keys() == split_series.keys()
-    for name, column in whole_series.items():
-        assert torch.equal(split_series[name], column)
+    assert_same_diagnostics(tmp_path / "whole", tmp_path / "split")
 
 
 def test_resume_lands_on_the_uninterrupted_output_times_of_an_inexact_interval(
@@ -342,23 +330,11 @@ def test_resume_after_an_end_between_output_times_lands_on_multiples_of_the_inte
     assert times == [0.0, 0.25, 0.5, 0.6, 0.75, 1.0]
 
 
-def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:
-    shells = Shells(mesh)
+SPECTRUM = {"spectrum": Spectrum(KineticEnergySpectral(VELOCITY))}
 
-    def energy(state: State, time: float) -> torch.Tensor:
-        return diagnostics.kinetic_energy(mesh, state["velocity"])
 
-    def spectrum(state: State, time: float) -> torch.Tensor:
-        return spectra.energy_spectrum(shells, state["velocity"])
-
-    named = {"energy": energy}
-    return Outputs(
-        path,
-        INTERVAL,
-        named,
-        sampled={"spectrum": spectrum},
-        state="every",
-    )
+def spectrum_outputs(path: Path) -> Outputs:
+    return Outputs(path, INTERVAL, [ENERGY, SPECTRUM], state="every")
 
 
 def exact_spectrum(time: float) -> list[float]:
@@ -369,13 +345,13 @@ def exact_spectrum(time: float) -> list[float]:
     return spectrum
 
 
-def test_each_snapshot_holds_its_sampled_diagnostics_and_shells(
+def test_a_snapshot_holds_the_shells_when_a_diagnostic_uses_them(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
     shells = Shells(mesh)
 
-    make_simulation(mesh, spectrum_outputs(mesh, tmp_path)).run(
+    make_simulation(mesh, spectrum_outputs(tmp_path)).run(
         {"velocity": exact_spectral(mesh, 0)}, 1
     )
 
@@ -393,15 +369,14 @@ def test_each_snapshot_holds_its_sampled_diagnostics_and_shells(
         assert torch.equal(wavenumbers, shells.wavenumbers)
         assert torch.equal(counts, shells.counts)
         assert counts.sum().item() == POINTS
-    assert "spectrum" not in read_time_series(tmp_path)
 
 
-def test_a_snapshot_without_sampled_diagnostics_holds_the_state_alone(
+def test_a_snapshot_without_diagnostics_holds_the_state_alone(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
 
-    make_simulation(mesh, energy_outputs(mesh, tmp_path)).run(
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(
         {"velocity": exact_spectral(mesh, 0)}, 0
     )
 
@@ -409,63 +384,58 @@ def test_a_snapshot_without_sampled_diagnostics_holds_the_state_alone(
         assert list(snapshot) == ["state"]
 
 
-def test_resume_keeps_the_sampled_diagnostics_of_a_whole_run(tmp_path: Path) -> None:
+def test_resume_keeps_the_diagnostics_and_shells_of_a_whole_run(
+    tmp_path: Path,
+) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
-    make_simulation(mesh, spectrum_outputs(mesh, tmp_path / "whole")).run(initial, 1)
-    make_simulation(mesh, spectrum_outputs(mesh, tmp_path / "split")).run(initial, 0.5)
+    make_simulation(mesh, spectrum_outputs(tmp_path / "whole")).run(initial, 1)
+    make_simulation(mesh, spectrum_outputs(tmp_path / "split")).run(initial, 0.5)
 
-    make_simulation(mesh, spectrum_outputs(mesh, tmp_path / "split")).resume(1)
+    make_simulation(mesh, spectrum_outputs(tmp_path / "split")).resume(1)
 
+    assert_same_diagnostics(tmp_path / "whole", tmp_path / "split")
     for whole, split in zip(
         snapshot_paths(tmp_path / "whole"),
         snapshot_paths(tmp_path / "split"),
         strict=True,
     ):
         with h5py.File(whole, "r") as first, h5py.File(split, "r") as second:
-            for name in ("diagnostics/spectrum", "shells/wavenumbers", "shells/counts"):
+            for name in ("shells/wavenumbers", "shells/counts"):
                 assert torch.equal(
                     read_dataset(first, name), read_dataset(second, name)
                 )
 
 
-@pytest.mark.parametrize("names", [(), ("spectrum", "other")])
-def test_resume_with_other_sampled_diagnostics_raises(
+@pytest.mark.parametrize("names", [(), ("energy", "dissipation", "spectrum")])
+def test_resume_with_other_diagnostics_raises(
     tmp_path: Path, names: tuple[str, ...]
 ) -> None:
     mesh = make_mesh()
-    outputs = spectrum_outputs(mesh, tmp_path)
-    make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 0.5)
-    spectrum = outputs.sampled["spectrum"]
-    other = Outputs(
-        tmp_path,
-        INTERVAL,
-        outputs.diagnostics,
-        sampled={name: spectrum for name in names},
+    make_simulation(mesh, energy_outputs(tmp_path)).run(
+        {"velocity": exact_spectral(mesh, 0)}, 0.5
     )
+    available = ENERGY | SPECTRUM
+    other = Outputs(tmp_path, INTERVAL, [{name: available[name] for name in names}])
 
-    with pytest.raises(ValueError, match="sampled diagnostics"):
+    with pytest.raises(ValueError, match="diagnostics"):
         make_simulation(mesh, other).resume(1)
 
 
-def test_a_non_finite_sampled_diagnostic_raises_with_its_step_and_time(
+def test_a_non_finite_diagnostic_raises_with_its_step_and_time(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
 
-    def blowing_up(state: State, time: float) -> torch.Tensor:
-        return torch.tensor([1.0, math.inf if time > 0.3 else 1.0])
-
-    outputs = Outputs(tmp_path, INTERVAL, sampled={"blowing up": blowing_up})
-
-    with pytest.raises(FloatingPointError, match="'blowing up'.*step 6, time 0.5"):
-        make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
+    with pytest.raises(FloatingPointError, match="'failing'.*step 6, time 0.5"):
+        make_simulation(mesh, placed_outputs(tmp_path, 0.3)).run(
+            {"velocity": exact_spectral(mesh, 0)}, 1
+        )
 
     assert [path.name for path in snapshot_paths(tmp_path)] == [
         "snapshot_000000.h5",
         "snapshot_000001.h5",
     ]
-    assert read_time_series(tmp_path)["step"].tolist() == list(range(4))
 
 
 @dataclass(frozen=True)
@@ -481,70 +451,19 @@ class FailingGatherDecomposition(SerialDecomposition):
         return field_spectral
 
 
-def test_resume_after_a_failed_output_time_continues_the_time_series(
+def test_resume_after_a_failed_output_time_continues_the_whole_run(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
-    make_simulation(mesh, energy_outputs(mesh, tmp_path / "whole")).run(initial, 1)
+    make_simulation(mesh, energy_outputs(tmp_path / "whole")).run(initial, 1)
     failing = Mesh(POINTS, LENGTH, 1, FailingGatherDecomposition(POINTS, 1, 3))
     with pytest.raises(OSError, match="gather failed"):
-        make_simulation(failing, energy_outputs(failing, tmp_path / "split")).run(
-            initial, 1
-        )
+        make_simulation(failing, energy_outputs(tmp_path / "split")).run(initial, 1)
 
-    make_simulation(mesh, energy_outputs(mesh, tmp_path / "split")).resume(1)
+    make_simulation(mesh, energy_outputs(tmp_path / "split")).resume(1)
 
-    whole_series = read_time_series(tmp_path / "whole")
-    split_series = read_time_series(tmp_path / "split")
-    for name, column in whole_series.items():
-        assert torch.equal(split_series[name], column)
-
-
-def test_resume_with_time_series_rows_past_the_latest_snapshot_raises(
-    tmp_path: Path,
-) -> None:
-    mesh = make_mesh()
-    make_simulation(mesh, energy_outputs(mesh, tmp_path)).run(
-        {"velocity": exact_spectral(mesh, 0)}, 0.5
-    )
-    with h5py.File(tmp_path / "time_series.h5", "r+") as series:
-        for name in series:
-            dataset = series[name]
-            assert isinstance(dataset, h5py.Dataset)
-            dataset.resize(dataset.shape[0] + 1, axis=0)
-            dataset[-1] = 7 if name == "step" else 0.0
-    with pytest.raises(ValueError, match="step 7"):
-        make_simulation(mesh, energy_outputs(mesh, tmp_path)).resume(1)
-
-
-def test_resume_after_a_run_failing_to_create_a_snapshot_raises(
-    tmp_path: Path,
-) -> None:
-    mesh = make_mesh()
-    blocking = tmp_path / "snapshot_000002.h5"
-
-    def block_the_third_snapshot(state: State, time: float) -> torch.Tensor:
-        if time > INTERVAL:
-            blocking.touch()
-        return torch.zeros(())
-
-    def zero(state: State, time: float) -> torch.Tensor:
-        return torch.zeros(())
-
-    outputs = Outputs(
-        tmp_path,
-        INTERVAL,
-        {"block": block_the_third_snapshot},
-        state="every",
-    )
-    with pytest.raises(FileExistsError):
-        make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
-    blocking.unlink()
-
-    resumed = Outputs(tmp_path, INTERVAL, {"block": zero}, state="every")
-    with pytest.raises(ValueError, match="step 6"):
-        make_simulation(mesh, resumed).resume(1)
+    assert_same_diagnostics(tmp_path / "whole", tmp_path / "split")
 
 
 def test_a_run_failing_before_its_first_snapshot_leaves_the_directory_fresh(
@@ -553,16 +472,11 @@ def test_a_run_failing_before_its_first_snapshot_leaves_the_directory_fresh(
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
 
-    def not_a_number(state: State, time: float) -> torch.Tensor:
-        return torch.tensor(math.nan)
-
     with pytest.raises(FloatingPointError):
-        make_simulation(mesh, Outputs(tmp_path, INTERVAL, {"nan": not_a_number})).run(
-            initial, 1
-        )
+        make_simulation(mesh, placed_outputs(tmp_path, -1.0)).run(initial, 1)
     assert list(tmp_path.iterdir()) == []
 
-    make_simulation(mesh, energy_outputs(mesh, tmp_path)).run(initial, 1)
+    make_simulation(mesh, energy_outputs(tmp_path)).run(initial, 1)
 
     assert len(snapshot_paths(tmp_path)) == 5
 
@@ -617,29 +531,6 @@ def test_resume_with_a_renamed_equation_raises(tmp_path: Path) -> None:
         simulation.resume(1)
 
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
-
-
-def test_resume_with_other_diagnostics_raises(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    make_simulation(mesh, energy_outputs(mesh, tmp_path)).run(
-        {"velocity": exact_spectral(mesh, 0)}, 0.5
-    )
-    with pytest.raises(ValueError, match="diagnostics"):
-        make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(1)
-
-
-def test_a_non_finite_diagnostic_raises_with_its_step_and_time(
-    tmp_path: Path,
-) -> None:
-    mesh = make_mesh()
-
-    def blowing_up(state: State, time: float) -> torch.Tensor:
-        return torch.tensor(math.nan if time > 0.3 else 1.0)
-
-    outputs = Outputs(tmp_path, INTERVAL, {"blowing up": blowing_up})
-
-    with pytest.raises(FloatingPointError, match="'blowing up'.*step 4, time 0.35"):
-        make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
 
 
 def test_one_info_line_per_output_time(
@@ -788,42 +679,21 @@ def test_only_rank_0_writes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("interval", "diagnostics_interval", "name", "match"),
+    ("interval", "name", "match"),
     [
-        (0.0, 1, "energy", "snapshot interval"),
-        (math.inf, 1, "energy", "snapshot interval"),
-        (math.nan, 1, "energy", "snapshot interval"),
-        (INTERVAL, 0, "energy", "diagnostics interval"),
-        (INTERVAL, 1, "time", "reserved"),
-        (INTERVAL, 1, "step", "reserved"),
-        (INTERVAL, 1, "energy/total", "'/'"),
+        (0.0, "energy", "snapshot interval"),
+        (math.inf, "energy", "snapshot interval"),
+        (math.nan, "energy", "snapshot interval"),
+        (INTERVAL, "time", "reserved"),
+        (INTERVAL, "step", "reserved"),
+        (INTERVAL, "energy/total", "'/'"),
     ],
 )
 def test_invalid_outputs_raise(
-    tmp_path: Path, interval: float, diagnostics_interval: int, name: str, match: str
+    tmp_path: Path, interval: float, name: str, match: str
 ) -> None:
-    def zero(state: State, time: float) -> torch.Tensor:
-        return torch.zeros(())
-
     with pytest.raises(ValueError, match=match):
-        Outputs(tmp_path, interval, {name: zero}, diagnostics_interval)
-
-
-@pytest.mark.parametrize(
-    ("name", "match"),
-    [
-        ("energy", "time series"),
-        ("time", "reserved"),
-        ("step", "reserved"),
-        ("energy/spectrum", "'/'"),
-    ],
-)
-def test_invalid_sampled_names_raise(tmp_path: Path, name: str, match: str) -> None:
-    def zero(state: State, time: float) -> torch.Tensor:
-        return torch.zeros(())
-
-    with pytest.raises(ValueError, match=match):
-        Outputs(tmp_path, INTERVAL, {"energy": zero}, sampled={name: zero})
+        Outputs(tmp_path, interval, [{name: ENERGY["energy"]}])
 
 
 @dataclass(frozen=True)

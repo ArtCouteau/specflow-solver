@@ -1,24 +1,20 @@
-"""Snapshots and the diagnostics time series of a simulation, in one directory.
+"""The snapshots of a simulation, in one directory.
 
 Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
 metadata as attributes: ``time``, ``step``, ``time_step`` (the time step proposed from
 the snapshot's state), ``points``, ``length``, ``dimension``, ``dtype`` and ``commit``
-(empty unless the package is the ``src/specflow`` of a git checkout). Every snapshot,
-or only the snapshot at the end of each run, holds the spectral state, each variable
-under ``state/<equation>/<variable>`` with the name of the equation evolving it, and
-what each stochastic process saved under ``stochastic_processes/<name>/<key>``; a
-resumed run starts from the latest snapshot holding them and numbers its snapshots
-after the last one. A snapshot also holds each sampled diagnostic and each diagnostic
-expression of the catalogue, evaluated at its sample time, under
-``diagnostics/<name>``, with the constants of an expression as attributes, and, when
-there are sampled diagnostics or an expression uses a profile, the shell centres and
-mode counts under ``shells/wavenumbers`` and ``shells/counts``. The time series,
-``time_series.h5``, created at the first output time, holds one resizable dataset each
-for ``time``, ``step`` and every diagnostic, with one row per evaluation up to the
-latest snapshot's step, unless the outputs hold diagnostic expressions and no
-time-series diagnostic: each output time appends its rows before writing its snapshot,
-so that a run failing in between leaves rows past the latest snapshot, which resume
-refuses. Fields go through the decomposition's gather and scatter, while stochastic
+(empty unless the package is the ``src/specflow`` of a git checkout). Every snapshot
+holds each named diagnostic expression of the catalogue, evaluated at its output time,
+under ``diagnostics/<name>``, with its constants and what reading it needs as
+attributes, and, when an expression uses a profile, the shell centres and mode counts
+under ``shells/wavenumbers`` and ``shells/counts``. Every snapshot, or only the
+snapshot at the end of each run, holds the spectral state, each variable under
+``state/<equation>/<variable>`` with the name of the equation evolving it, and what
+each stochastic process saved under ``stochastic_processes/<name>/<key>``; a resumed
+run starts from the latest snapshot holding them and numbers its snapshots after the
+last one. Nothing is written to a time series during a run: the passes of the
+processing package build the time series and the window statistic from the snapshots
+afterwards. Fields go through the decomposition's gather and scatter, while stochastic
 processes, replicated on every rank, are written as they are and loaded whole. Only rank
 0 writes, and nothing is ever deleted or overwritten.
 """
@@ -27,7 +23,7 @@ import logging
 import math
 import re
 import subprocess
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -43,7 +39,6 @@ from specflow.terms import State
 
 logger = logging.getLogger(__name__)
 
-type Diagnostic = Callable[[State, float], torch.Tensor]
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 type StatePlacement = Literal["final", "every"]
 
@@ -77,17 +72,9 @@ class Outputs:
     Args:
         path: The output directory, created if missing.
         snapshot_interval: The time between output times.
-        diagnostics: Functions of (state, time), by name, written to the time series.
-        diagnostics_interval: The number of steps between diagnostic evaluations,
-            which happen on the steps that are multiples of it.
-        sampled: Functions of (state, time), by name, evaluated at each sample
-            time, which is each output time, and written into its snapshot. Their
-            names are disjoint from those of ``diagnostics``, and no name of
-            either holds a ``/``.
         expressions: Mappings from names to diagnostic expressions of the catalogue,
             each computed at each output time and written into its snapshot. Their
-            names are unique across the mappings and disjoint from those of
-            ``diagnostics`` and ``sampled``.
+            names are unique across the mappings, and none holds a ``/``.
         state: Where the state and the stochastic processes go: into the snapshot
             at the end of each run only (``"final"``) or into every snapshot
             (``"every"``).
@@ -97,9 +84,6 @@ class Outputs:
         self,
         path: Path | str,
         snapshot_interval: float,
-        diagnostics: Mapping[str, Diagnostic] | None = None,
-        diagnostics_interval: int = 1,
-        sampled: Mapping[str, Diagnostic] | None = None,
         expressions: Iterable[Mapping[str, catalogue.Diagnostic]] = (),
         state: StatePlacement = "final",
     ) -> None:
@@ -108,15 +92,8 @@ class Outputs:
                 f"snapshot interval must be positive and finite, "
                 f"got {snapshot_interval}"
             )
-        if diagnostics_interval < 1:
-            raise ValueError(
-                f"diagnostics interval must be at least 1, got {diagnostics_interval}"
-            )
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
-        self.diagnostics = dict(diagnostics or {})
-        self.diagnostics_interval = diagnostics_interval
-        self.sampled = dict(sampled or {})
         if state not in STATE_PLACEMENTS:
             raise ValueError(f"state must be one of {STATE_PLACEMENTS}, got {state!r}")
         self.state = state
@@ -130,27 +107,11 @@ class Outputs:
             name: catalogue.constants(expression)
             for name, expression in self.expressions.items()
         }
-        for name in RESERVED_NAMES:
-            if name in self.diagnostics:
+        for name in self.expressions:
+            if name in RESERVED_NAMES:
                 raise ValueError(f"diagnostic name {name!r} is reserved")
-            if name in self.sampled:
-                raise ValueError(f"sampled diagnostic name {name!r} is reserved")
-            if name in self.expressions:
-                raise ValueError(f"diagnostic name {name!r} is reserved")
-        for name in self.expressions.keys() & (
-            self.diagnostics.keys() | self.sampled.keys()
-        ):
-            raise ValueError(
-                f"diagnostic name {name!r} is also a time-series or sampled diagnostic"
-            )
-        for name in (*self.diagnostics, *self.sampled, *self.expressions):
             if "/" in name:
                 raise ValueError(f"diagnostic name {name!r} holds a '/'")
-        shared = sorted(self.sampled.keys() & self.diagnostics.keys())
-        if shared:
-            raise ValueError(
-                f"sampled diagnostic names {shared} are also in the time series"
-            )
 
     def latest_snapshot(self, mesh: Mesh) -> Snapshot:
         """Return the latest snapshot holding the state, loaded onto the mesh.
@@ -168,20 +129,20 @@ class Outputs:
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory and resolving the plan.
 
-        A fresh run refuses a directory that holds snapshots or a time series; a
-        resumed run continues the latest snapshot holding the state, numbering its
-        snapshots after the last one and skipping the evaluation steps that the
-        time series already holds. The plan of the diagnostic expressions is logged.
+        A fresh run refuses a directory that holds snapshots; a resumed run continues
+        the latest snapshot holding the state, numbering its snapshots after the last
+        one. The plan of the diagnostic expressions is logged.
 
         Raises:
             ValueError: A diagnostic expression reads a variable or a contribution
-                that the equations cannot provide.
+                that the equations cannot provide, or the latest snapshot holding
+                the state of a resumed run holds other diagnostics.
         """
         return OutputWriter(self, mesh, equations, resumed)
 
 
 class OutputWriter:
-    """The outputs of one run: snapshot numbering and buffered diagnostics.
+    """The outputs of one run: snapshot numbering and diagnostic evaluation.
 
     ``resumed`` is whether the run continues from the latest snapshot holding the
     state, already written at its start time.
@@ -203,15 +164,7 @@ class OutputWriter:
             logger.info(str(self._plan))
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
-        self._time_series = outputs.path / TIME_SERIES_NAME
-        self._series = bool(outputs.diagnostics) or not outputs.expressions
-        self._times: list[float] = []
-        self._steps: list[int] = []
-        self._buffers: dict[str, list[torch.Tensor]] = {
-            name: [] for name in outputs.diagnostics
-        }
         self.resumed = resumed
-        self._stored_step = -1
         if resumed:
             self._index = self._check_resume()
         else:
@@ -219,21 +172,12 @@ class OutputWriter:
             self._check_fresh()
         self._shells: dict[str, torch.Tensor] = {}
         self._mesh_shells = Shells(mesh)
-        if outputs.sampled or self._plan.uses_shells:
+        if self._plan.uses_shells:
             shells = self._mesh_shells
             self._shells = {
                 "wavenumbers": shells.wavenumbers.cpu(),
                 "counts": shells.counts.cpu(),
             }
-
-    def sample(self, state: State, time: float, step: int) -> None:
-        """Buffer copies of the diagnostics on device on an evaluation step."""
-        if step % self._outputs.diagnostics_interval or step <= self._stored_step:
-            return
-        self._times.append(time)
-        self._steps.append(step)
-        for name, diagnostic in self._outputs.diagnostics.items():
-            self._buffers[name].append(diagnostic(state, time).clone())
 
     def write(
         self,
@@ -244,19 +188,15 @@ class OutputWriter:
         time_step: float,
         final: bool,
     ) -> None:
-        """Append the buffered diagnostics, then write the snapshot of an output time.
+        """Write the snapshot of an output time, with its diagnostics.
 
         ``stochastic_processes`` holds what each stochastic process saved, by name,
         written with the state into every snapshot or only into the ``final`` one of
-        the run. The output time is a sample time, at which the sampled diagnostics
-        are evaluated.
+        the run.
 
         Raises:
-            FloatingPointError: A buffered or a sampled diagnostic is not finite;
-                nothing is written.
+            FloatingPointError: A diagnostic is not finite; nothing is written.
         """
-        columns = self._columns()
-        sampled = self._sampled(state, time, step)
         evaluated = self._evaluated(state, time, step)
         mesh = self._mesh
         holds_state = final or self._outputs.state == "every"
@@ -268,7 +208,6 @@ class OutputWriter:
         saved = stochastic_processes if holds_state else {}
         if self._writes:
             self._outputs.path.mkdir(parents=True, exist_ok=True)
-            self._append_rows(columns)
             path = _snapshot_path(self._outputs.path, self._index)
             with h5py.File(path, "w-") as snapshot:
                 snapshot.attrs.update(
@@ -294,8 +233,6 @@ class OutputWriter:
                             f"stochastic_processes/{name}/{key}",
                             data=tensor.cpu().numpy(),
                         )
-                for name, tensor in sampled.items():
-                    snapshot.create_dataset(f"diagnostics/{name}", data=tensor.numpy())
                 for name, tensor in evaluated.items():
                     dataset = snapshot.create_dataset(
                         f"diagnostics/{name}", data=tensor.numpy()
@@ -305,10 +242,6 @@ class OutputWriter:
                 for name, tensor in self._shells.items():
                     snapshot.create_dataset(f"shells/{name}", data=tensor.numpy())
         self._index += 1
-        self._times.clear()
-        self._steps.clear()
-        for buffer in self._buffers.values():
-            buffer.clear()
 
     def _check_fresh(self) -> None:
         path = self._outputs.path
@@ -316,64 +249,18 @@ class OutputWriter:
             raise FileExistsError(
                 f"{path} already holds snapshots; resume or choose another directory"
             )
-        if self._time_series.exists():
-            raise FileExistsError(
-                f"{path} already holds a time series; resume or choose another "
-                f"directory"
-            )
 
     def _check_resume(self) -> int:
-        with h5py.File(_latest_snapshot_path(self._outputs.path), "r") as snapshot:
-            latest_step = int(_number(snapshot.attrs, "step"))
         with h5py.File(_latest_state_path(self._outputs.path), "r") as snapshot:
             group = snapshot.get("diagnostics")
-            sampled = set(group) if isinstance(group, h5py.Group) else set[str]()
-        stored, steps = set[str](), torch.zeros(0)
-        if self._series:
-            with h5py.File(self._time_series, "r") as series:
-                stored = set(series) - set(RESERVED_NAMES)
-                if "step" in series:
-                    steps = _read(series, "step")
-        if steps.numel() and steps.max().item() > latest_step:
+            stored = set(group) if isinstance(group, h5py.Group) else set[str]()
+        expected = set(self._outputs.expressions)
+        if stored != expected:
             raise ValueError(
-                f"the time series holds rows up to step {int(steps.max().item())}, "
-                f"past the latest snapshot's step {latest_step}"
-            )
-        if steps.numel():
-            self._stored_step = int(steps.max().item())
-        if stored != set(self._outputs.diagnostics):
-            raise ValueError(
-                f"the time series holds the diagnostics {sorted(stored)}, "
-                f"expected {sorted(self._outputs.diagnostics)}"
-            )
-        expected = set(self._outputs.sampled) | set(self._outputs.expressions)
-        if sampled != expected:
-            raise ValueError(
-                f"the latest snapshot holds the sampled diagnostics "
-                f"{sorted(sampled)}, expected {sorted(expected)}"
+                f"the latest snapshot holding the state holds the diagnostics "
+                f"{sorted(stored)}, expected {sorted(expected)}"
             )
         return _snapshot_indices(self._outputs.path)[-1] + 1
-
-    def _columns(self) -> dict[str, torch.Tensor]:
-        if not self._steps:
-            return {}
-        columns = {
-            name: torch.stack(buffer).cpu() for name, buffer in self._buffers.items()
-        }
-        self._check_finite(columns)
-        return columns
-
-    def _sampled(self, state: State, time: float, step: int) -> dict[str, torch.Tensor]:
-        sampled: dict[str, torch.Tensor] = {}
-        for name, diagnostic in self._outputs.sampled.items():
-            value = diagnostic(state, time).cpu()
-            if not torch.isfinite(value).all():
-                raise FloatingPointError(
-                    f"sampled diagnostic {name!r} is not finite at step {step}, "
-                    f"time {time:.6g}"
-                )
-            sampled[name] = value
-        return sampled
 
     def _evaluated(
         self, state: State, time: float, step: int
@@ -390,24 +277,6 @@ class OutputWriter:
                 )
             evaluated[name] = value
         return evaluated
-
-    def _append_rows(self, columns: Mapping[str, torch.Tensor]) -> None:
-        if not (self._series and self._steps):
-            return
-        with h5py.File(self._time_series, "a") as series:
-            _append(series, "time", torch.tensor(self._times, dtype=torch.float64))
-            _append(series, "step", torch.tensor(self._steps, dtype=torch.int64))
-            for name, column in columns.items():
-                _append(series, name, column)
-
-    def _check_finite(self, columns: Mapping[str, torch.Tensor]) -> None:
-        for row in range(len(self._steps)):
-            for name, column in columns.items():
-                if not torch.isfinite(column[row]).all():
-                    raise FloatingPointError(
-                        f"diagnostic {name!r} is not finite at step "
-                        f"{self._steps[row]}, time {self._times[row]:.6g}"
-                    )
 
 
 def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
@@ -490,27 +359,6 @@ def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:
     return mesh.decomposition.scatter(full_spectral)
 
 
-def _append(series: h5py.File, name: str, column: torch.Tensor) -> None:
-    if name not in series:
-        series.create_dataset(
-            name, data=column.numpy(), maxshape=(None, *column.shape[1:]), chunks=True
-        )
-        return
-    dataset = series[name]
-    if not isinstance(dataset, h5py.Dataset):
-        raise ValueError(f"time series entry {name!r} is not a dataset")
-    rows = dataset.shape[0]
-    dataset.resize(rows + column.shape[0], axis=0)
-    dataset[rows:] = column.numpy()
-
-
-def _read(series: h5py.File, name: str) -> torch.Tensor:
-    dataset = series[name]
-    if not isinstance(dataset, h5py.Dataset):
-        raise ValueError(f"time series entry {name!r} is not a dataset")
-    return torch.from_numpy(dataset[()])
-
-
 def _number(attrs: h5py.AttributeManager, name: str) -> float:
     return float(torch.as_tensor(attrs[name]).item())
 
@@ -521,13 +369,6 @@ def _dtype_name(mesh: Mesh) -> str:
 
 def _snapshot_path(directory: Path, index: int) -> Path:
     return directory / f"{SNAPSHOT_PREFIX}{index:06d}.h5"
-
-
-def _latest_snapshot_path(directory: Path) -> Path:
-    paths = snapshot_paths(directory)
-    if not paths:
-        raise FileNotFoundError(f"{directory} holds no snapshot to resume from")
-    return paths[-1]
 
 
 def _latest_state_path(directory: Path) -> Path:
