@@ -1,33 +1,28 @@
-r"""Statistics over a window of a run's outputs, written to a time-statistics file.
+r"""Statistics over a window of a run's snapshots, written to a time-statistics file.
 
-The window $[t_0, t_1]$ takes the snapshots and the time-series rows with
-$t_0 \le t \le t_1$; each is a sample of its source. The time-statistics file,
+The window $[t_0, t_1]$ takes the snapshots with $t_0 \le t \le t_1$, each a sample
+of the diagnostics the offline pass wrote into it. The time-statistics file,
 ``time_statistics.h5`` by convention, holds ``mean/<name>`` and
-``standard_error/<name>`` for every sampled diagnostic of the snapshots and every
-diagnostic of the time series, the shells ``shells/wavenumbers`` and
-``shells/counts`` when the snapshots hold them, and the attributes ``start``,
-``end``, ``snapshot_samples``, ``time_series_samples``, ``block_length``,
-``points``, ``length``, ``dimension``, ``dtype`` and ``commit`` (that of the code
-writing the file). Integer diagnostics, such as counts, are accumulated in float64.
+``standard_error/<name>`` for every chosen name, read from ``diagnostics/<name>``
+of the snapshots as stored, and the attributes ``start``, ``end``, ``samples``,
+``block_length``, ``points``, ``length``, ``dimension``, ``dtype`` and ``commit``
+(that of the code writing the file). Integer diagnostics, such as counts, are
+accumulated in float64.
 
-The mean is unweighted over all samples of a source. The standard error splits
-them into contiguous blocks of ``block_length`` samples, drops a trailing partial
-block, and is $s / \sqrt{B}$, with $s$ the standard deviation of the $B$ block
-means, $B - 1$ in its denominator.
+The mean is unweighted over all samples. The standard error splits them into
+contiguous blocks of ``block_length`` samples, drops a trailing partial block, and
+is $s / \sqrt{B}$, with $s$ the standard deviation of the $B$ block means, $B - 1$ in
+its denominator.
 """
 
 import math
+from collections.abc import Iterable
 from pathlib import Path
 
 import h5py
 import torch
 
-from specflow.outputs import (
-    RESERVED_NAMES,
-    TIME_SERIES_NAME,
-    code_commit,
-    snapshot_paths,
-)
+from specflow.outputs import code_commit, snapshot_paths
 
 TIME_STATISTICS_NAME = "time_statistics.h5"
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
@@ -36,15 +31,17 @@ MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 def window_statistic(
     directory: Path | str,
     path: Path | str,
+    names: Iterable[str],
     start: float,
     end: float,
     block_length: int,
 ) -> None:
-    """Write the time-statistics file of a window of an output directory.
+    """Write the time-statistics file of chosen diagnostics over a window of a run.
 
     Args:
         directory: The output directory of a run.
         path: The time-statistics file, never overwritten.
+        names: The diagnostics to average, by name.
         start: The start of the window.
         end: The end of the window.
         block_length: The number of samples in a block.
@@ -52,12 +49,15 @@ def window_statistic(
     Raises:
         FileExistsError: The time-statistics file exists.
         FileNotFoundError: The directory holds no snapshot.
-        ValueError: The block length is below 1, a snapshot of the window holds
-            other sampled diagnostics or shapes than the first snapshot, or a
-            source with diagnostics holds fewer than two blocks in the window;
-            nothing is written.
+        ValueError: No name is chosen, the block length is below 1, a snapshot of
+            the window lacks a chosen diagnostic or holds it in another shape than
+            the first snapshot of the window, or the window holds fewer than two
+            blocks; nothing is written.
     """
     directory, path = Path(directory), Path(path)
+    names = sorted(set(names))
+    if not names:
+        raise ValueError("no name is chosen for the window statistic")
     if block_length < 1:
         raise ValueError(f"block length must be at least 1, got {block_length}")
     if path.exists():
@@ -67,103 +67,64 @@ def window_statistic(
         raise FileNotFoundError(f"{directory} holds no snapshot")
     with h5py.File(paths[0], "r") as first:
         mesh = {name: first.attrs[name] for name in MESH_ATTRIBUTES}
-        layout = _layout(_datasets(first, "diagnostics"))
-    snapshots, snapshot_count, shells = _snapshot_samples(paths, start, end, layout)
-    series, series_count = _time_series_samples(
-        directory / TIME_SERIES_NAME, start, end
-    )
-    sources = {"snapshot": snapshots, "time series": series}
-    counts = {"snapshot": snapshot_count, "time series": series_count}
-    held = {"snapshot": bool(layout), "time series": bool(series)}
-    for source in sources:
-        if held[source] and counts[source] // block_length < 2:
-            raise ValueError(
-                f"the window [{start}, {end}] holds {counts[source]} {source} "
-                f"samples, fewer than two blocks of {block_length}"
-            )
+    samples = _samples(paths, names, start, end)
+    count = len(next(iter(samples.values())))
+    if count // block_length < 2:
+        raise ValueError(
+            f"the window [{start}, {end}] holds {count} samples, "
+            f"fewer than two blocks of {block_length}"
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     with h5py.File(path, "w-") as statistics:
         statistics.attrs.update(
             {
                 "start": start,
                 "end": end,
-                "snapshot_samples": counts["snapshot"],
-                "time_series_samples": counts["time series"],
+                "samples": count,
                 "block_length": block_length,
                 **mesh,
                 "commit": code_commit(),
             }
         )
-        for samples in sources.values():
-            for name, values in samples.items():
-                mean, standard_error = _mean_and_standard_error(values, block_length)
-                statistics.create_dataset(f"mean/{name}", data=mean.numpy())
-                statistics.create_dataset(
-                    f"standard_error/{name}", data=standard_error.numpy()
-                )
-        for name, values in shells.items():
-            statistics.create_dataset(f"shells/{name}", data=values.numpy())
+        for name, values in samples.items():
+            mean, standard_error = _mean_and_standard_error(
+                torch.stack(values), block_length
+            )
+            statistics.create_dataset(f"mean/{name}", data=mean.numpy())
+            statistics.create_dataset(
+                f"standard_error/{name}", data=standard_error.numpy()
+            )
 
 
-def _snapshot_samples(
-    paths: list[Path],
-    start: float,
-    end: float,
-    layout: dict[str, tuple[int, ...]],
-) -> tuple[dict[str, torch.Tensor], int, dict[str, torch.Tensor]]:
-    samples: dict[str, list[torch.Tensor]] = {}
-    shells: dict[str, torch.Tensor] = {}
-    count = 0
+def _samples(
+    paths: list[Path], names: list[str], start: float, end: float
+) -> dict[str, list[torch.Tensor]]:
+    samples: dict[str, list[torch.Tensor]] = {name: [] for name in names}
     for path in paths:
         with h5py.File(path, "r") as snapshot:
             if not start <= _number(snapshot.attrs, "time") <= end:
                 continue
-            count += 1
-            diagnostics = _datasets(snapshot, "diagnostics")
-            found = _layout(diagnostics)
-            if found != layout:
-                raise ValueError(
-                    f"{path} holds the sampled diagnostics {found}, "
-                    f"expected {layout} as in the first snapshot"
-                )
-            for name, values in diagnostics.items():
-                samples.setdefault(name, []).append(values)
-            if not shells:
-                shells = _datasets(snapshot, "shells")
-    stacked = {name: torch.stack(values) for name, values in samples.items()}
-    return stacked, count, shells
+            missing = [name for name in names if f"diagnostics/{name}" not in snapshot]
+            if missing:
+                raise ValueError(f"{path} holds none of the diagnostics {missing}")
+            for name in names:
+                values = _diagnostic(snapshot, name, path)
+                held = samples[name]
+                if held and values.shape != held[0].shape:
+                    raise ValueError(
+                        f"{path} holds the diagnostic {name!r} in shape "
+                        f"{tuple(values.shape)}, expected {tuple(held[0].shape)} "
+                        f"as in the first snapshot of the window"
+                    )
+                held.append(values)
+    return samples
 
 
-def _time_series_samples(
-    path: Path, start: float, end: float
-) -> tuple[dict[str, torch.Tensor], int]:
-    with h5py.File(path, "r") as series:
-        columns = _datasets(series, "/")
-    times = columns["time"]
-    inside = (times >= start) & (times <= end)
-    samples = {
-        name: column[inside]
-        for name, column in columns.items()
-        if name not in RESERVED_NAMES
-    }
-    return samples, int(inside.sum().item())
-
-
-def _datasets(file: h5py.File, group_name: str) -> dict[str, torch.Tensor]:
-    group = file.get(group_name)
-    if not isinstance(group, h5py.Group):
-        return {}
-    datasets: dict[str, torch.Tensor] = {}
-    for name in group:
-        dataset = group[name]
-        if not isinstance(dataset, h5py.Dataset):
-            raise ValueError(f"{file.filename} entry {name!r} is not a dataset")
-        datasets[str(name)] = torch.as_tensor(dataset[()])
-    return datasets
-
-
-def _layout(datasets: dict[str, torch.Tensor]) -> dict[str, tuple[int, ...]]:
-    return {name: tuple(values.shape) for name, values in datasets.items()}
+def _diagnostic(snapshot: h5py.File, name: str, path: Path) -> torch.Tensor:
+    dataset = snapshot.get(f"diagnostics/{name}")
+    if not isinstance(dataset, h5py.Dataset):
+        raise ValueError(f"{path} entry diagnostics/{name} is not a dataset")
+    return torch.as_tensor(dataset[()])
 
 
 def _mean_and_standard_error(

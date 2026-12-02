@@ -89,7 +89,7 @@ def read_window(path: Path) -> dict[str, torch.Tensor]:
         return {
             f"{kind}/{name}": read_dataset(statistics, f"{kind}/{name}")
             for kind in ("mean", "standard_error")
-            for name in (*TIME_SERIES, "longitudinal_derivative_moments")
+            for name in (*TIME_SERIES, *SAMPLED)
         }
 
 
@@ -103,6 +103,9 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
     for index in range(snapshot + 1):
         name = f"snapshot_{index:06d}.h5"
         shutil.copy(source / name, target / name)
+        with h5py.File(target / name, "a") as copied:
+            for diagnostic in TIME_SERIES:
+                del copied[f"diagnostics/{diagnostic}"]
     with h5py.File(target / f"snapshot_{snapshot:06d}.h5", "r") as latest:
         step = int(torch.as_tensor(latest.attrs["step"]).item())
     with (
@@ -122,7 +125,7 @@ def test_the_time_series_holds_the_energy_budget_columns(cpu_output: Path) -> No
     assert names == {"time", "step", *TIME_SERIES}
 
 
-def test_each_snapshot_holds_the_sampled_diagnostics_and_the_forcing_state(
+def test_each_snapshot_holds_its_diagnostics_and_the_forcing_state(
     cpu_output: Path,
 ) -> None:
     paths = sorted(cpu_output.glob("snapshot_*.h5"))
@@ -133,7 +136,7 @@ def test_each_snapshot_holds_the_sampled_diagnostics_and_the_forcing_state(
             sampled = read_group(snapshot, "diagnostics")
             forcing = read_group(snapshot, "stochastic_processes/forcing")
             shells = read_dataset(snapshot, "shells/wavenumbers").shape
-        assert sorted(sampled) == list(SAMPLED)
+        assert sorted(sampled) == sorted((*SAMPLED, *TIME_SERIES))
         assert sorted(forcing) == ["generator", "values"]
         assert sampled["forcing_budget_spectrum"].shape == shells
         assert sampled["forcing_budget_spectrum"][3:].abs().max().item() == 0.0
@@ -143,18 +146,12 @@ def test_the_case_writes_the_window_statistic_of_its_output(
     cpu_output: Path,
 ) -> None:
     with h5py.File(cpu_output / TIME_STATISTICS_NAME, "r") as statistics:
-        snapshot_samples = int(
-            torch.as_tensor(statistics.attrs["snapshot_samples"]).item()
-        )
-        series_samples = int(
-            torch.as_tensor(statistics.attrs["time_series_samples"]).item()
-        )
+        samples = int(torch.as_tensor(statistics.attrs["samples"]).item())
         block_length = int(torch.as_tensor(statistics.attrs["block_length"]).item())
 
     window = read_window(cpu_output)
 
-    assert snapshot_samples // block_length >= 10
-    assert series_samples // block_length >= 5
+    assert samples // block_length >= 10
     for name in TIME_SERIES:
         assert window[f"standard_error/{name}"].item() > 0
 
