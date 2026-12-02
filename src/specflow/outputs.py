@@ -13,7 +13,8 @@ there are sampled diagnostics, the shell centres and mode counts under
 ``shells/wavenumbers`` and ``shells/counts``. The time series, ``time_series.h5``,
 created at the first output time, holds one resizable dataset each for ``time``,
 ``step`` and every diagnostic, with one row per evaluation up to the latest snapshot's
-step: each output time appends its rows before writing its snapshot, so that a run
+step, unless the outputs hold diagnostic expressions and no time-series diagnostic:
+each output time appends its rows before writing its snapshot, so that a run
 failing in between leaves rows past the latest snapshot, which resume refuses. Fields
 go through the decomposition's gather and scatter, while stochastic processes,
 replicated on every rank, are written as they are and loaded whole. Only rank 0
@@ -186,6 +187,7 @@ class OutputWriter:
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
         self._time_series = outputs.path / TIME_SERIES_NAME
+        self._series = bool(outputs.diagnostics) or not outputs.expressions
         self._times: list[float] = []
         self._steps: list[int] = []
         self._buffers: dict[str, list[torch.Tensor]] = {
@@ -299,9 +301,12 @@ class OutputWriter:
             latest_step = int(_number(snapshot.attrs, "step"))
             group = snapshot.get("diagnostics")
             sampled = set(group) if isinstance(group, h5py.Group) else set[str]()
-        with h5py.File(self._time_series, "r") as series:
-            stored = set(series) - set(RESERVED_NAMES)
-            steps = _read(series, "step") if "step" in series else torch.zeros(0)
+        stored, steps = set[str](), torch.zeros(0)
+        if self._series:
+            with h5py.File(self._time_series, "r") as series:
+                stored = set(series) - set(RESERVED_NAMES)
+                if "step" in series:
+                    steps = _read(series, "step")
         if steps.numel() and steps.max().item() > latest_step:
             raise ValueError(
                 f"the time series holds rows up to step {int(steps.max().item())}, "
@@ -358,7 +363,7 @@ class OutputWriter:
         return evaluated
 
     def _append_rows(self, columns: Mapping[str, torch.Tensor]) -> None:
-        if not self._steps:
+        if not (self._series and self._steps):
             return
         with h5py.File(self._time_series, "a") as series:
             _append(series, "time", torch.tensor(self._times, dtype=torch.float64))
