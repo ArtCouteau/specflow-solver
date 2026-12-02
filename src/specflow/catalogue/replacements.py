@@ -20,6 +20,8 @@ from specflow.catalogue.fields import (
     KineticEnergySpectral,
     PseudoDissipationPhysical,
     PseudoDissipationSpectral,
+    ScalarDissipationPhysical,
+    ScalarDissipationSpectral,
 )
 from specflow.catalogue.operators import Average
 
@@ -90,6 +92,17 @@ def dissipation_as_pseudo_dissipation(expression: Diagnostic) -> Diagnostic | No
             return None
 
 
+def parseval_scalar_dissipation(expression: Diagnostic) -> Diagnostic | None:
+    """Return the average scalar dissipation as a Parseval sum."""
+    match expression:
+        case Average(
+            field=ScalarDissipationPhysical(scalar=scalar, diffusivity=diffusivity)
+        ):
+            return Average(ScalarDissipationSpectral(scalar, diffusivity))
+        case _:
+            return None
+
+
 REPLACEMENTS: tuple[Replacement, ...] = (
     parseval_kinetic_energy,
     parseval_fluctuation_kinetic_energy,
@@ -97,4 +110,5 @@ REPLACEMENTS: tuple[Replacement, ...] = (
     parseval_enstrophy,
     parseval_injection_rate,
     dissipation_as_pseudo_dissipation,
+    parseval_scalar_dissipation,
 )

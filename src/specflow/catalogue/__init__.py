@@ -24,6 +24,9 @@ from specflow.catalogue.fields import (
     LongitudinalDerivativesPhysical,
     PseudoDissipationPhysical,
     PseudoDissipationSpectral,
+    ScalarDissipationPhysical,
+    ScalarDissipationSpectral,
+    ScalarVarianceSpectral,
     TransverseDerivativesPhysical,
     VorticityPhysical,
 )
@@ -40,6 +43,17 @@ from specflow.catalogue.operators import (
 )
 from specflow.catalogue.replacements import REPLACEMENTS, Replacement
 from specflow.catalogue.resolution import Plan, constants, resolve
+from specflow.catalogue.scales import (
+    IntegralLength,
+    KolmogorovLength,
+    KolmogorovTime,
+    LargeEddyTime,
+    Resolution,
+    RmsVelocity,
+    TaylorMicroscale,
+    TaylorReynoldsNumber,
+    hit_scales,
+)
 
 __all__ = [
     "REPLACEMENTS",
@@ -60,8 +74,12 @@ __all__ = [
     "GradientPhysical",
     "Histogram",
     "InjectionRatePhysical",
+    "IntegralLength",
     "KineticEnergyPhysical",
     "KineticEnergySpectral",
+    "KolmogorovLength",
+    "KolmogorovTime",
+    "LargeEddyTime",
     "LongitudinalDerivativesPhysical",
     "Moments",
     "Physical",
@@ -70,10 +88,17 @@ __all__ = [
     "PseudoDissipationPhysical",
     "PseudoDissipationSpectral",
     "Replacement",
+    "Resolution",
+    "RmsVelocity",
     "Scalar",
+    "ScalarDissipationPhysical",
+    "ScalarDissipationSpectral",
+    "ScalarVarianceSpectral",
     "Slice",
     "Spectral",
     "Spectrum",
+    "TaylorMicroscale",
+    "TaylorReynoldsNumber",
     "Time",
     "ToPhysical",
     "ToSpectral",
@@ -81,5 +106,6 @@ __all__ = [
     "Variable",
     "VorticityPhysical",
     "constants",
+    "hit_scales",
     "resolve",
 ]
