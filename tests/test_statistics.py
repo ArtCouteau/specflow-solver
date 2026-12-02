@@ -438,3 +438,31 @@ def test_a_chosen_name_absent_from_one_snapshot_of_the_window_raises(
         )
 
     assert not statistic.exists()
+
+
+def test_the_window_statistic_skips_the_snapshots_a_resumed_run_superseded(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    outputs = catalogue_outputs(tmp_path)
+    equation = Equation(
+        "momentum",
+        "velocity",
+        [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
+    )
+    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
+    simulation.run({"velocity": exact_spectral(mesh, 0)}, 1.0)
+    simulation.resume(1.5)
+    with h5py.File(tmp_path / "snapshot_000006.h5", "a") as snapshot:
+        del snapshot["state"]
+    simulation.resume(1.5)
+    statistics_path = tmp_path / "statistics.h5"
+
+    window_statistic(tmp_path, statistics_path, 0.0, 1.5, 1, names=["energy"])
+
+    times = [INTERVAL * index for index in range(7)]
+    with h5py.File(statistics_path, "r") as statistics:
+        assert statistics.attrs["snapshot_samples"] == len(times)
+        mean = read_dataset(statistics, "mean/energy")
+    exact = sum(exact_energy(time) for time in times) / len(times)
+    torch.testing.assert_close(mean, torch.tensor(exact, dtype=torch.float64))

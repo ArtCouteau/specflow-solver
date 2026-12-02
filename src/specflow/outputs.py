@@ -14,10 +14,11 @@ each stochastic process saved under ``stochastic_processes/<name>/<key>``; a res
 run starts from the latest snapshot holding them and numbers its snapshots after the
 last one. Nothing is written to a time series during a run: the passes of the
 processing package build the time series and the window statistic from the snapshots
-afterwards, and ``Outputs.evaluate`` adds new diagnostic expressions to the snapshots
-holding the state. Fields go through the decomposition's gather and scatter, while
-stochastic processes, replicated on every rank, are written as they are and loaded
-whole. Only rank 0 writes, and nothing stored is ever deleted or overwritten.
+afterwards, ignoring the snapshots a resumed run superseded, and ``Outputs.evaluate``
+adds new diagnostic expressions to the snapshots holding the state. Fields go
+through the decomposition's gather and scatter, while stochastic processes,
+replicated on every rank, are written as they are and loaded whole. Only rank 0
+writes, and nothing stored is ever deleted or overwritten.
 """
 
 import logging
@@ -473,6 +474,25 @@ def _latest_state_path(directory: Path) -> Path:
 def snapshot_paths(directory: Path) -> list[Path]:
     """Return the snapshots of a directory, in the order of their indices."""
     return [_snapshot_path(directory, index) for index in _snapshot_indices(directory)]
+
+
+def current_snapshot_paths(directory: Path) -> list[Path]:
+    """Return the snapshots of a directory that no resumed run superseded, in order.
+
+    A snapshot is superseded when a later-numbered one is not later in time: a
+    resumed run went back to an earlier snapshot holding the state and wrote over
+    its time range again. The snapshots kept are in time order.
+    """
+    paths = snapshot_paths(directory)
+    kept: list[Path] = []
+    earliest_later = math.inf
+    for path in reversed(paths):
+        with h5py.File(path, "r") as snapshot:
+            time = _number(snapshot.attrs, "time")
+        if time < earliest_later:
+            kept.append(path)
+        earliest_later = min(earliest_later, time)
+    return kept[::-1]
 
 
 def _snapshot_indices(directory: Path) -> list[int]:

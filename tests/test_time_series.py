@@ -52,14 +52,21 @@ def exact_energy(time: float) -> float:
     return 0.25 * AMPLITUDE**2 * math.exp(-2 * VISCOSITY * time)
 
 
-def run(path: Path) -> None:
+def make_simulation(path: Path) -> Simulation:
     mesh = make_mesh()
     outputs = Outputs(path, INTERVAL, expressions=[EXPRESSIONS])
     term = Diffusion(mesh, "velocity", VISCOSITY, components=(1,))
     equation = Equation("momentum", "velocity", [term])
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-    initial = mesh.decomposition.to_spectral(velocity_physical(mesh, 0))
-    simulation.run({"velocity": initial}, END)
+    return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
+
+
+def initial_spectral() -> torch.Tensor:
+    mesh = make_mesh()
+    return mesh.decomposition.to_spectral(velocity_physical(mesh, 0))
+
+
+def run(path: Path) -> None:
+    make_simulation(path).run({"velocity": initial_spectral()}, END)
 
 
 def read_series(directory: Path) -> dict[str, torch.Tensor]:
@@ -100,18 +107,23 @@ def test_the_time_series_of_a_field_stacks_it_like_a_scalar(tmp_path: Path) -> N
     torch.testing.assert_close(series["velocity_physical"], exact, rtol=0, atol=1e-10)
 
 
-def test_the_time_series_is_in_time_order(tmp_path: Path) -> None:
-    run(tmp_path)
-    for index in (0, 2):
-        path = tmp_path / f"snapshot_{index:06d}.h5"
-        path.rename(tmp_path / f"snapshot_{index + 10:06d}.h5")
+def test_the_time_series_skips_the_snapshots_a_resumed_run_superseded(
+    tmp_path: Path,
+) -> None:
+    simulation = make_simulation(tmp_path)
+    simulation.run({"velocity": initial_spectral()}, END)
+    simulation.resume(END + 2 * INTERVAL)
+    with h5py.File(tmp_path / "snapshot_000006.h5", "a") as snapshot:
+        del snapshot["state"]
+    simulation.resume(END + 2 * INTERVAL)
 
     time_series(tmp_path, ["energy"])
 
     series = read_series(tmp_path)
-    assert series["time"].tolist() == pytest.approx(TIMES, abs=1e-12)
-    assert series["step"].tolist() == STEPS
-    assert series["energy"].diff().lt(0).all()
+    times = [*TIMES, END + INTERVAL, END + 2 * INTERVAL]
+    assert series["time"].tolist() == pytest.approx(times, abs=1e-12)
+    exact = torch.tensor([exact_energy(time) for time in times], dtype=torch.float64)
+    torch.testing.assert_close(series["energy"], exact, rtol=1e-10, atol=0)
 
 
 def test_a_stacked_diagnostic_keeps_the_attributes_of_its_dataset(

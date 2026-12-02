@@ -1,9 +1,10 @@
 r"""Statistics over a window of a run's outputs, written to a time-statistics file.
 
-The window $[t_0, t_1]$ takes the snapshots with $t_0 \le t \le t_1$, each a sample.
-The time-statistics file, ``time_statistics.h5`` by convention, holds ``mean/<name>``
-and ``standard_error/<name>`` for every diagnostic of the snapshots, or for the
-chosen names only, the shells ``shells/wavenumbers`` and ``shells/counts`` when the
+The window $[t_0, t_1]$ takes the snapshots with $t_0 \le t \le t_1$, each a sample,
+leaving out the snapshots a resumed run superseded. The time-statistics file,
+``time_statistics.h5`` by convention, holds ``mean/<name>`` and
+``standard_error/<name>`` for every diagnostic of the snapshots, or for the chosen
+names only, the shells ``shells/wavenumbers`` and ``shells/counts`` when the
 snapshots hold them, and the attributes ``start``, ``end``, ``snapshot_samples``,
 ``block_length``, ``points``, ``length``, ``dimension``, ``dtype`` and ``commit``
 (that of the code writing the file). Integer diagnostics, such as counts, are
@@ -22,7 +23,7 @@ from pathlib import Path
 import h5py
 import torch
 
-from specflow.outputs import code_commit, snapshot_paths
+from specflow.outputs import code_commit, current_snapshot_paths
 
 TIME_STATISTICS_NAME = "time_statistics.h5"
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
@@ -61,7 +62,7 @@ def window_statistic(
         raise ValueError(f"block length must be at least 1, got {block_length}")
     if path.exists():
         raise FileExistsError(f"{path} already exists; choose another path")
-    paths = snapshot_paths(directory)
+    paths = current_snapshot_paths(directory)
     if not paths:
         raise FileNotFoundError(f"{directory} holds no snapshot")
     chosen = None if names is None else tuple(names)
