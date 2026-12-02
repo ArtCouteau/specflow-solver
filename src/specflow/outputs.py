@@ -29,6 +29,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import h5py
 import torch
@@ -43,11 +44,13 @@ logger = logging.getLogger(__name__)
 
 type Diagnostic = Callable[[State, float], torch.Tensor]
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
+type StatePlacement = Literal["final", "every"]
 
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
 TIME_SERIES_NAME = "time_series.h5"
 RESERVED_NAMES = ("time", "step")
+STATE_PLACEMENTS = ("final", "every")
 
 
 @dataclass(frozen=True)
@@ -84,8 +87,9 @@ class Outputs:
             each computed at each output time and written into its snapshot. Their
             names are unique across the mappings and disjoint from those of
             ``diagnostics`` and ``sampled``.
-        state_in_every_snapshot: Whether every snapshot holds the state and the
-            stochastic processes, or only the snapshot at the end of each run.
+        state: Where the state and the stochastic processes go: into the snapshot
+            at the end of each run only (``"final"``) or into every snapshot
+            (``"every"``).
     """
 
     def __init__(
@@ -96,7 +100,7 @@ class Outputs:
         diagnostics_interval: int = 1,
         sampled: Mapping[str, Diagnostic] | None = None,
         expressions: Iterable[Mapping[str, catalogue.Diagnostic]] = (),
-        state_in_every_snapshot: bool = False,
+        state: StatePlacement = "final",
     ) -> None:
         if not (math.isfinite(snapshot_interval) and snapshot_interval > 0):
             raise ValueError(
@@ -112,7 +116,9 @@ class Outputs:
         self.diagnostics = dict(diagnostics or {})
         self.diagnostics_interval = diagnostics_interval
         self.sampled = dict(sampled or {})
-        self.state_in_every_snapshot = state_in_every_snapshot
+        if state not in STATE_PLACEMENTS:
+            raise ValueError(f"state must be one of {STATE_PLACEMENTS}, got {state!r}")
+        self.state = state
         self.expressions: dict[str, catalogue.Diagnostic] = {}
         for mapping in expressions:
             for name, expression in mapping.items():
@@ -251,7 +257,7 @@ class OutputWriter:
         sampled = self._sampled(state, time, step)
         evaluated = self._evaluated(state, time, step)
         mesh = self._mesh
-        holds_state = final or self._outputs.state_in_every_snapshot
+        holds_state = final or self._outputs.state == "every"
         gathered = {
             key: mesh.decomposition.gather(tensor)
             for key, tensor in state.items()

@@ -62,9 +62,9 @@ def snapshots(mesh: Mesh, directory: Path) -> list[Snapshot]:
 def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     mesh = make_mesh()
 
-    make_simulation(
-        mesh, Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
-    ).run(taylor_green_with_mean_flow(mesh), 1)
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every")).run(
+        taylor_green_with_mean_flow(mesh), 1
+    )
 
     written = snapshots(mesh, tmp_path)
     assert written[0].time_step == INITIAL
@@ -76,9 +76,7 @@ def test_each_info_line_holds_the_cfl_number(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     mesh = make_mesh()
-    simulation = make_simulation(
-        mesh, Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
-    )
+    simulation = make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every"))
 
     with caplog.at_level(logging.INFO, logger="specflow"):
         simulation.run(taylor_green_with_mean_flow(mesh), 1)
@@ -106,9 +104,9 @@ def test_shortened_steps_never_become_the_controllers_time_step(
     mesh = make_mesh()
     speed = mean_flow_speed(mesh)
 
-    make_simulation(
-        mesh, Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
-    ).run(uniform_flow(mesh, MEAN_FLOW), 1)
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every")).run(
+        uniform_flow(mesh, MEAN_FLOW), 1
+    )
 
     written = snapshots(mesh, tmp_path)
     assert [snapshot.time for snapshot in written] == [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -123,9 +121,9 @@ def test_a_fluid_at_rest_grows_the_time_step_by_the_maximum_growth(
 ) -> None:
     mesh = make_mesh()
 
-    make_simulation(
-        mesh, Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
-    ).run(uniform_flow(mesh, (0.0, 0.0)), 0.5)
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every")).run(
+        uniform_flow(mesh, (0.0, 0.0)), 0.5
+    )
 
     for snapshot in snapshots(mesh, tmp_path):
         expected = INITIAL * 1.2**snapshot.step
@@ -136,13 +134,13 @@ def test_a_resumed_run_reproduces_the_uninterrupted_run(tmp_path: Path) -> None:
     mesh = make_mesh()
     initial = taylor_green_with_mean_flow(mesh)
     interval = 0.05
-    whole_outputs = Outputs(tmp_path / "whole", interval, state_in_every_snapshot=True)
+    whole_outputs = Outputs(tmp_path / "whole", interval, state="every")
     make_simulation(mesh, whole_outputs).run(initial, 0.25)
-    make_simulation(
-        mesh, Outputs(tmp_path / "split", interval, state_in_every_snapshot=True)
-    ).run(initial, 0.05)
+    make_simulation(mesh, Outputs(tmp_path / "split", interval, state="every")).run(
+        initial, 0.05
+    )
 
-    outputs = Outputs(tmp_path / "split", interval, state_in_every_snapshot=True)
+    outputs = Outputs(tmp_path / "split", interval, state="every")
     latest = outputs.latest_snapshot(mesh)
     final = make_simulation(mesh, outputs).resume(0.25)
 
@@ -161,15 +159,13 @@ def test_a_reused_controller_restarts_from_its_initial_time_step(
 ) -> None:
     mesh = make_mesh()
     initial = taylor_green_with_mean_flow(mesh)
-    first = make_simulation(
-        mesh, Outputs(tmp_path / "first", INTERVAL, state_in_every_snapshot=True)
-    )
+    first = make_simulation(mesh, Outputs(tmp_path / "first", INTERVAL, state="every"))
     first.run(initial, 0.5)
     second = Simulation(
         mesh,
         first.equations,
         first.integrator,
-        Outputs(tmp_path / "second", INTERVAL, state_in_every_snapshot=True),
+        Outputs(tmp_path / "second", INTERVAL, state="every"),
     )
 
     second.run(initial, 0.5)

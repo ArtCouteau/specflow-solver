@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import override
+from typing import cast, override
 
 import h5py
 import pytest
@@ -28,7 +28,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, load_snapshot
+from specflow.outputs import Outputs, StatePlacement, load_snapshot
 from specflow.processing import diagnostics, spectra
 from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
@@ -76,9 +76,7 @@ def energy_outputs(mesh: Mesh, path: Path, diagnostics_interval: int = 1) -> Out
         return diagnostics.dissipation(mesh, state["velocity"], VISCOSITY)
 
     named = {"energy": energy, "dissipation": dissipation}
-    return Outputs(
-        path, INTERVAL, named, diagnostics_interval, state_in_every_snapshot=True
-    )
+    return Outputs(path, INTERVAL, named, diagnostics_interval, state="every")
 
 
 def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
@@ -115,7 +113,7 @@ def test_snapshots_sit_at_exact_output_times_with_their_metadata(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    outputs = Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
+    outputs = Outputs(tmp_path, INTERVAL, state="every")
 
     make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0.0)}, 1)
 
@@ -179,7 +177,7 @@ def test_a_run_ending_between_output_times_writes_a_snapshot_at_its_end(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    outputs = Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
+    outputs = Outputs(tmp_path, INTERVAL, state="every")
 
     make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 0.6)
 
@@ -191,7 +189,7 @@ def test_a_run_ending_within_the_landing_tolerance_writes_a_snapshot_at_time_0(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    outputs = Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
+    outputs = Outputs(tmp_path, INTERVAL, state="every")
 
     make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1e-12)
 
@@ -312,15 +310,15 @@ def test_resume_lands_on_the_uninterrupted_output_times_of_an_inexact_interval(
     mesh = make_mesh()
     interval = 1.3
     initial = {"velocity": exact_spectral(mesh, 0)}
-    make_simulation(
-        mesh, Outputs(tmp_path / "whole", interval, state_in_every_snapshot=True)
-    ).run(initial, 8)
-    make_simulation(
-        mesh, Outputs(tmp_path / "split", interval, state_in_every_snapshot=True)
-    ).run(initial, interval)
+    make_simulation(mesh, Outputs(tmp_path / "whole", interval, state="every")).run(
+        initial, 8
+    )
+    make_simulation(mesh, Outputs(tmp_path / "split", interval, state="every")).run(
+        initial, interval
+    )
 
     final = make_simulation(
-        mesh, Outputs(tmp_path / "split", interval, state_in_every_snapshot=True)
+        mesh, Outputs(tmp_path / "split", interval, state="every")
     ).resume(8)
 
     whole = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "whole")]
@@ -336,13 +334,9 @@ def test_resume_after_an_end_between_output_times_lands_on_multiples_of_the_inte
 ) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
-    make_simulation(
-        mesh, Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
-    ).run(initial, 0.6)
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every")).run(initial, 0.6)
 
-    make_simulation(
-        mesh, Outputs(tmp_path, INTERVAL, state_in_every_snapshot=True)
-    ).resume(1)
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every")).resume(1)
 
     times = [load_snapshot(path, mesh).time for path in snapshot_paths(tmp_path)]
     assert times == [0.0, 0.25, 0.5, 0.6, 0.75, 1.0]
@@ -363,7 +357,7 @@ def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:
         INTERVAL,
         named,
         sampled={"spectrum": spectrum},
-        state_in_every_snapshot=True,
+        state="every",
     )
 
 
@@ -542,13 +536,13 @@ def test_resume_after_a_run_failing_to_create_a_snapshot_raises(
         tmp_path,
         INTERVAL,
         {"block": block_the_third_snapshot},
-        state_in_every_snapshot=True,
+        state="every",
     )
     with pytest.raises(FileExistsError):
         make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
     blocking.unlink()
 
-    resumed = Outputs(tmp_path, INTERVAL, {"block": zero}, state_in_every_snapshot=True)
+    resumed = Outputs(tmp_path, INTERVAL, {"block": zero}, state="every")
     with pytest.raises(ValueError, match="step 6"):
         make_simulation(mesh, resumed).resume(1)
 
@@ -848,7 +842,7 @@ class FailingAfter(Scalar):
 
 
 def placed_outputs(
-    path: Path, failure: float = math.inf, state_in_every_snapshot: bool = False
+    path: Path, failure: float = math.inf, state: StatePlacement = "final"
 ) -> Outputs:
     expressions = {
         "energy": Average(KineticEnergyPhysical(Variable("velocity"))),
@@ -858,7 +852,7 @@ def placed_outputs(
         path,
         INTERVAL,
         expressions=[expressions],
-        state_in_every_snapshot=state_in_every_snapshot,
+        state=state,
     )
 
 
@@ -885,9 +879,14 @@ def test_by_default_only_the_final_snapshot_holds_the_state(tmp_path: Path) -> N
     assert stored_groups(tmp_path) == [{"diagnostics"}] * 4 + [{"diagnostics", "state"}]
 
 
+def test_a_state_placement_other_than_final_or_every_raises(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="'sometimes'"):
+        Outputs(tmp_path, INTERVAL, state=cast(StatePlacement, "sometimes"))
+
+
 def test_the_state_can_be_in_every_snapshot(tmp_path: Path) -> None:
     mesh = make_mesh()
-    outputs = placed_outputs(tmp_path, state_in_every_snapshot=True)
+    outputs = placed_outputs(tmp_path, state="every")
 
     make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
 
