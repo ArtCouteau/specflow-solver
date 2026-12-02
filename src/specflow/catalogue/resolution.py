@@ -16,6 +16,7 @@ from specflow.catalogue.base import Context, Diagnostic, Profile
 from specflow.catalogue.leaves import Constant, Contribution, Variable
 from specflow.catalogue.replacements import REPLACEMENTS
 from specflow.equation import Equation
+from specflow.mesh import Mesh
 from specflow.terms import LinearTerm, NonlinearTerm
 
 
@@ -85,12 +86,15 @@ class Plan:
         return "\n".join(lines)
 
 
-def resolve(requests: Mapping[str, Diagnostic], equations: Sequence[Equation]) -> Plan:
+def resolve(
+    requests: Mapping[str, Diagnostic], equations: Sequence[Equation], mesh: Mesh
+) -> Plan:
     """Return the plan of requested diagnostics, by name, over the equations.
 
     Raises:
         ValueError: A diagnostic reads a variable that no equation evolves, or the
-            contribution of a term that no equation holds.
+            contribution of a term that no equation holds, or has a parameter that
+            does not fit the mesh.
     """
     resolved: dict[Diagnostic, Diagnostic] = {}
     inputs: dict[Diagnostic, tuple[Diagnostic, ...]] = {}
@@ -101,6 +105,9 @@ def resolve(requests: Mapping[str, Diagnostic], equations: Sequence[Equation]) -
         if expression in resolved:
             return resolved[expression]
         _check_leaf(expression, name, equations)
+        misfits = expression.misfits(mesh)
+        if misfits:
+            raise ValueError(f"diagnostic {name!r}: {'; '.join(misfits)}")
         node = _replace(expression)
         resolved[expression] = node
         if node is not expression:
