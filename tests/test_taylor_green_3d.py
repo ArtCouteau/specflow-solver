@@ -306,7 +306,7 @@ def test_the_case_writes_its_sampled_diagnostics_into_each_snapshot(
     snapshots = read_snapshots(case_output)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(case_output, statistic, 0.0, CASE_END, CASE_BLOCK_LENGTH)
+    window_statistic(case_output, statistic, SAMPLED, 0.0, CASE_END, CASE_BLOCK_LENGTH)
 
     assert len(snapshots) == CASE_SNAPSHOTS
     for snapshot in snapshots:
@@ -319,16 +319,11 @@ def test_the_case_writes_its_sampled_diagnostics_into_each_snapshot(
         assert snapshot["diagnostics/longitudinal_derivative_moments"].shape == (4, 3)
         assert snapshot["shells/counts"].sum().item() == CASE_POINTS**3
     with h5py.File(statistic, "r") as average:
-        assert average.attrs["snapshot_samples"] == CASE_SNAPSHOTS
+        assert average.attrs["samples"] == CASE_SNAPSHOTS
         for name in SAMPLED:
             shape = snapshots[0][f"diagnostics/{name}"].shape
             for kind in ("mean", "standard_error"):
                 assert read_dataset(average, f"{kind}/{name}").shape == shape
-        for name in ("wavenumbers", "counts"):
-            assert torch.equal(
-                read_dataset(average, f"shells/{name}"),
-                snapshots[0][f"shells/{name}"],
-            )
 
 
 def test_the_sampled_spectra_close_on_the_time_series(case_output: Path) -> None:

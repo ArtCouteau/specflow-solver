@@ -8,14 +8,15 @@ the steady maximum of $\sum_i |u_i|$ were calibrated once, at $N = 128$, where
 $Re_\lambda \approx 60$. The time series of the output directory, ``forced_hit_<N>``
 by default, holds the kinetic energy and that of the fluctuation, the dissipation, the
 enstrophy and the injection rate, about once per snapshot interval in the steady
-state, so that one block length suits both sources of the window statistic. Each
-snapshot, every half large-eddy time, also holds the energy spectrum, the budget
-spectra of advection, diffusion and forcing, and the raw moments and histogram
-counts of the longitudinal derivatives. The window starts after 10 large-eddy
-times and lasts 20; at the end, the case writes its window statistic into the
-output directory and logs it, the derivative skewness standardized from the
-window means of the raw moments, taken over the components; resuming a finished
-run logs the window statistic it already wrote.
+state. Each snapshot, every half large-eddy time, also holds the energy spectrum, the
+budget spectra of advection, diffusion and forcing, and the raw moments and histogram
+counts of the longitudinal derivatives. After the run, an offline pass writes the
+diagnostics of the time series into each snapshot not yet holding them. The window
+starts after 10 large-eddy times and lasts 20; at the end, the case writes the window
+statistic of every snapshot diagnostic into the output directory and logs it, the
+derivative skewness standardized from the window means of the raw moments, taken over
+the components; resuming a run whose window statistic exists only logs the window
+statistic it already wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -35,7 +36,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Diagnostic, Outputs
+from specflow.outputs import Diagnostic, Outputs, snapshots
 from specflow.processing import diagnostics, distributions, scales, spectra
 from specflow.processing.spectra import Shells
 from specflow.processing.statistics import TIME_STATISTICS_NAME, window_statistic
@@ -203,6 +204,42 @@ def sampled_diagnostics(mesh: Mesh, equation: Equation) -> dict[str, Diagnostic]
     }
 
 
+def write_energy_budget(
+    directory: Path,
+    mesh: Mesh,
+    forcing: OrnsteinUhlenbeckForcing,
+    viscosity: float,
+) -> None:
+    """Write the diagnostics of the time series into the snapshots lacking them.
+
+    The forcing resumes the stochastic process of each snapshot for its injection
+    rate.
+    """
+    process = forcing.stochastic_processes[0]
+    for snapshot in snapshots(directory, mesh):
+        with h5py.File(snapshot.path, "r") as file:
+            if "diagnostics/kinetic_energy" in file:
+                continue
+        velocity_spectral = snapshot.state["velocity"]
+        process.resume(snapshot.stochastic_processes[process.name])
+        forcing_spectral = forcing.contribution(snapshot.state, snapshot.time)
+        snapshot.write(
+            "kinetic_energy", diagnostics.kinetic_energy(mesh, velocity_spectral)
+        )
+        snapshot.write(
+            "fluctuation_kinetic_energy",
+            diagnostics.fluctuation_kinetic_energy(mesh, velocity_spectral),
+        )
+        snapshot.write(
+            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, viscosity)
+        )
+        snapshot.write("enstrophy", diagnostics.enstrophy(mesh, velocity_spectral))
+        snapshot.write(
+            "injection_rate",
+            diagnostics.injection_rate(mesh, velocity_spectral, forcing_spectral),
+        )
+
+
 def read_window(path: Path) -> dict[str, torch.Tensor]:
     """Return every mean and standard error of a time-statistics file, by path."""
     window: dict[str, torch.Tensor] = {}
@@ -242,7 +279,10 @@ def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
 
 
 def main() -> None:
-    """Run the case, or resume it, then write and log its window statistic."""
+    """Run the case, or resume it, then write and log its window statistic.
+
+    Resuming a run whose window statistic exists only repeats its log.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
@@ -264,24 +304,29 @@ def main() -> None:
         forcing,
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
+    series = time_series_diagnostics(mesh, forcing, viscosity)
+    sampled = sampled_diagnostics(mesh, equation)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
-        time_series_diagnostics(mesh, forcing, viscosity),
+        series,
         diagnostics_interval=diagnostics_interval(mesh),
-        sampled=sampled_diagnostics(mesh, equation),
+        sampled=sampled,
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
+    statistics = output / TIME_STATISTICS_NAME
+    if arguments.resume and statistics.exists():
+        log_window(mesh, statistics, viscosity)
+        return
     if arguments.resume:
         simulation.resume(END)
     else:
         state = {"velocity": initial_velocity_spectral(mesh)}
         simulation.run(state, END)
-
-    statistics = output / TIME_STATISTICS_NAME
-    if not statistics.exists():
-        window_statistic(output, statistics, WINDOW_START, END, BLOCK_LENGTH)
+    write_energy_budget(output, mesh, forcing, viscosity)
+    names = [*series, *sampled]
+    window_statistic(output, statistics, names, WINDOW_START, END, BLOCK_LENGTH)
     log_window(mesh, statistics, viscosity)
 
 
