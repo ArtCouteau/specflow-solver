@@ -14,9 +14,10 @@ each stochastic process saved under ``stochastic_processes/<name>/<key>``; a res
 run starts from the latest snapshot holding them and numbers its snapshots after the
 last one. Nothing is written to a time series during a run: the passes of the
 processing package build the time series and the window statistic from the snapshots
-afterwards. Fields go through the decomposition's gather and scatter, while stochastic
-processes, replicated on every rank, are written as they are and loaded whole. Only rank
-0 writes, and nothing is ever deleted or overwritten.
+afterwards, and ``Outputs.evaluate`` adds new diagnostic expressions to the snapshots
+holding the state. Fields go through the decomposition's gather and scatter, while
+stochastic processes, replicated on every rank, are written as they are and loaded
+whole. Only rank 0 writes, and nothing stored is ever deleted or overwritten.
 """
 
 import logging
@@ -26,7 +27,7 @@ import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import h5py
 import torch
@@ -36,6 +37,9 @@ from specflow.equation import Equation
 from specflow.mesh import Mesh
 from specflow.processing.spectra import Shells
 from specflow.terms import State
+
+if TYPE_CHECKING:
+    from specflow.simulation import Simulation
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +111,7 @@ class Outputs:
             name: catalogue.constants(expression)
             for name, expression in self.expressions.items()
         }
-        for name in self.expressions:
-            if name in RESERVED_NAMES:
-                raise ValueError(f"diagnostic name {name!r} is reserved")
-            if "/" in name:
-                raise ValueError(f"diagnostic name {name!r} holds a '/'")
+        _check_names(self.expressions)
 
     def latest_snapshot(self, mesh: Mesh) -> Snapshot:
         """Return the latest snapshot holding the state, loaded onto the mesh.
@@ -120,6 +120,70 @@ class Outputs:
             FileNotFoundError: No snapshot of the directory holds the state.
         """
         return load_snapshot(_latest_state_path(self.path), mesh)
+
+    @torch.inference_mode()
+    def evaluate(
+        self, simulation: "Simulation", expressions: Mapping[str, catalogue.Diagnostic]
+    ) -> None:
+        """Add new diagnostics to each snapshot of the directory holding the state.
+
+        Each such snapshot's state and stochastic processes are loaded into the
+        simulation rebuilt by the case, whose stochastic processes are left at the
+        last one, and each diagnostic is written under ``diagnostics/<name>`` with
+        its attributes, as an online run writes it, with the shells when a
+        diagnostic uses them and the snapshot lacks them. Snapshots without the
+        state are skipped with a log line.
+
+        Raises:
+            ValueError: A name is reserved or holds a ``/``, a snapshot already
+                holds a requested name, a diagnostic reads what the equations
+                cannot provide, a snapshot was written on another mesh, or it
+                lacks a stochastic process of the simulation. Only the last two
+                are raised after a snapshot was written.
+            FloatingPointError: A diagnostic is not finite; the snapshots before
+                keep their new diagnostics.
+        """
+        _check_names(expressions)
+        constants = {
+            name: catalogue.constants(expression)
+            for name, expression in expressions.items()
+        }
+        mesh = simulation.mesh
+        plan = catalogue.resolve(expressions, simulation.equations, mesh)
+        paths = snapshot_paths(self.path)
+        for path in paths:
+            with h5py.File(path, "r") as snapshot:
+                group = snapshot.get("diagnostics")
+                stored = set(group) if isinstance(group, h5py.Group) else set[str]()
+            for name in sorted(stored & expressions.keys()):
+                raise ValueError(
+                    f"snapshot {path} already holds the diagnostic {name!r}"
+                )
+        shells = Shells(mesh)
+        for path in paths:
+            with h5py.File(path, "r") as snapshot:
+                holds_state = "state" in snapshot
+            if not holds_state:
+                logger.info(f"skipping {path.name}, which holds no state")
+                continue
+            loaded = load_snapshot(path, mesh)
+            for process in simulation.stochastic_processes:
+                saved = loaded.stochastic_processes.get(process.name)
+                if saved is None:
+                    raise ValueError(
+                        f"snapshot {path} lacks the stochastic process {process.name!r}"
+                    )
+                process.resume(saved)
+            context = catalogue.Context(
+                mesh, shells, loaded.state, loaded.time, simulation.equations
+            )
+            evaluated = _evaluate(plan, context, loaded.step)
+            if mesh.decomposition.rank != 0:
+                continue
+            with h5py.File(path, "a") as snapshot:
+                _write_diagnostics(snapshot, evaluated, expressions, constants)
+                if plan.uses_shells and "shells" not in snapshot:
+                    _write_shells(snapshot, shells)
 
     def open(
         self,
@@ -170,14 +234,7 @@ class OutputWriter:
         else:
             self._index = 0
             self._check_fresh()
-        self._shells: dict[str, torch.Tensor] = {}
-        self._mesh_shells = Shells(mesh)
-        if self._plan.uses_shells:
-            shells = self._mesh_shells
-            self._shells = {
-                "wavenumbers": shells.wavenumbers.cpu(),
-                "counts": shells.counts.cpu(),
-            }
+        self._shells = Shells(mesh)
 
     def write(
         self,
@@ -233,14 +290,14 @@ class OutputWriter:
                             f"stochastic_processes/{name}/{key}",
                             data=tensor.cpu().numpy(),
                         )
-                for name, tensor in evaluated.items():
-                    dataset = snapshot.create_dataset(
-                        f"diagnostics/{name}", data=tensor.numpy()
-                    )
-                    dataset.attrs.update(self._outputs.constants[name])
-                    dataset.attrs.update(self._outputs.expressions[name].attributes)
-                for name, tensor in self._shells.items():
-                    snapshot.create_dataset(f"shells/{name}", data=tensor.numpy())
+                _write_diagnostics(
+                    snapshot,
+                    evaluated,
+                    self._outputs.expressions,
+                    self._outputs.constants,
+                )
+                if self._plan.uses_shells:
+                    _write_shells(snapshot, self._shells)
         self._index += 1
 
     def _check_fresh(self) -> None:
@@ -266,17 +323,49 @@ class OutputWriter:
         self, state: State, time: float, step: int
     ) -> dict[str, torch.Tensor]:
         context = catalogue.Context(
-            self._mesh, self._mesh_shells, state, time, self._equation_list
+            self._mesh, self._shells, state, time, self._equation_list
         )
-        evaluated: dict[str, torch.Tensor] = {}
-        for name, value in self._plan.evaluate(context).items():
-            value = value.cpu()
-            if not torch.isfinite(value).all():
-                raise FloatingPointError(
-                    f"diagnostic {name!r} is not finite at step {step}, time {time:.6g}"
-                )
-            evaluated[name] = value
-        return evaluated
+        return _evaluate(self._plan, context, step)
+
+
+def _check_names(names: Iterable[str]) -> None:
+    for name in names:
+        if name in RESERVED_NAMES:
+            raise ValueError(f"diagnostic name {name!r} is reserved")
+        if "/" in name:
+            raise ValueError(f"diagnostic name {name!r} holds a '/'")
+
+
+def _evaluate(
+    plan: catalogue.Plan, context: catalogue.Context, step: int
+) -> dict[str, torch.Tensor]:
+    evaluated: dict[str, torch.Tensor] = {}
+    for name, value in plan.evaluate(context).items():
+        value = value.cpu()
+        if not torch.isfinite(value).all():
+            raise FloatingPointError(
+                f"diagnostic {name!r} is not finite at step {step}, "
+                f"time {context.time:.6g}"
+            )
+        evaluated[name] = value
+    return evaluated
+
+
+def _write_diagnostics(
+    snapshot: h5py.File,
+    evaluated: Mapping[str, torch.Tensor],
+    expressions: Mapping[str, catalogue.Diagnostic],
+    constants: Mapping[str, Mapping[str, float]],
+) -> None:
+    for name, tensor in evaluated.items():
+        dataset = snapshot.create_dataset(f"diagnostics/{name}", data=tensor.numpy())
+        dataset.attrs.update(constants[name])
+        dataset.attrs.update(expressions[name].attributes)
+
+
+def _write_shells(snapshot: h5py.File, shells: Shells) -> None:
+    snapshot.create_dataset("shells/wavenumbers", data=shells.wavenumbers.cpu().numpy())
+    snapshot.create_dataset("shells/counts", data=shells.counts.cpu().numpy())
 
 
 def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:

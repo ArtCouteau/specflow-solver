@@ -54,6 +54,11 @@ class Simulation:
         self._components = self._check_consistency()
         self._processes = self._collect_processes()
 
+    @property
+    def stochastic_processes(self) -> tuple[StochasticProcess, ...]:
+        """The stochastic processes the terms read, each once."""
+        return self._processes
+
     def run(self, state: State, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, integrated from ``state`` at time 0.
 
