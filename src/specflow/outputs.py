@@ -6,31 +6,38 @@ equation evolving it, and the metadata as attributes: ``time``, ``step``, ``time
 (the time step proposed from the snapshot's state), ``points``, ``length``,
 ``dimension``, ``dtype`` and ``commit`` (empty unless the package is the
 ``src/specflow`` of a git checkout). A snapshot also holds what each stochastic process
-saved under ``stochastic_processes/<name>/<key>``, each sampled diagnostic, evaluated at
-its sample time, under ``diagnostics/<name>``, and, when there are any, the shell
-centres and mode counts under ``shells/wavenumbers`` and ``shells/counts``. The time
-series, ``time_series.h5``, created at the first output time, holds one resizable
-dataset each for ``time``, ``step`` and every diagnostic, with one row per evaluation up
-to the latest snapshot's step: each output time appends its rows before writing its
-snapshot, so that a run failing in between leaves rows past the latest snapshot, which
-resume refuses. Fields go through the decomposition's gather and scatter, while
-stochastic processes, replicated on every rank, are written as they are and loaded
-whole. Only rank 0 writes, and nothing is ever deleted or overwritten.
+saved under ``stochastic_processes/<name>/<key>``, each sampled diagnostic and each
+diagnostic expression of the catalogue, evaluated at its sample time, under
+``diagnostics/<name>``, with the constants of an expression as attributes, and, when
+there are sampled diagnostics, the shell centres and mode counts under
+``shells/wavenumbers`` and ``shells/counts``. The time series, ``time_series.h5``,
+created at the first output time, holds one resizable dataset each for ``time``,
+``step`` and every diagnostic, with one row per evaluation up to the latest snapshot's
+step: each output time appends its rows before writing its snapshot, so that a run
+failing in between leaves rows past the latest snapshot, which resume refuses. Fields
+go through the decomposition's gather and scatter, while stochastic processes,
+replicated on every rank, are written as they are and loaded whole. Only rank 0
+writes, and nothing is ever deleted or overwritten.
 """
 
+import logging
 import math
 import re
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import h5py
 import torch
 
+from specflow import catalogue
+from specflow.equation import Equation
 from specflow.mesh import Mesh
 from specflow.processing.spectra import Shells
 from specflow.terms import State
+
+logger = logging.getLogger(__name__)
 
 type Diagnostic = Callable[[State, float], torch.Tensor]
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
@@ -71,6 +78,10 @@ class Outputs:
             time, which is each output time, and written into its snapshot. Their
             names are disjoint from those of ``diagnostics``, and no name of
             either holds a ``/``.
+        expressions: Mappings from names to diagnostic expressions of the catalogue,
+            each computed at each output time and written into its snapshot. Their
+            names are unique across the mappings and disjoint from those of
+            ``diagnostics`` and ``sampled``.
     """
 
     def __init__(
@@ -80,6 +91,7 @@ class Outputs:
         diagnostics: Mapping[str, Diagnostic] | None = None,
         diagnostics_interval: int = 1,
         sampled: Mapping[str, Diagnostic] | None = None,
+        expressions: Iterable[Mapping[str, catalogue.Diagnostic]] = (),
     ) -> None:
         if not (math.isfinite(snapshot_interval) and snapshot_interval > 0):
             raise ValueError(
@@ -95,12 +107,30 @@ class Outputs:
         self.diagnostics = dict(diagnostics or {})
         self.diagnostics_interval = diagnostics_interval
         self.sampled = dict(sampled or {})
+        self.expressions: dict[str, catalogue.Diagnostic] = {}
+        for mapping in expressions:
+            for name, expression in mapping.items():
+                if name in self.expressions:
+                    raise ValueError(f"diagnostic name {name!r} used twice")
+                self.expressions[name] = expression
+        self.constants = {
+            name: catalogue.constants(expression)
+            for name, expression in self.expressions.items()
+        }
         for name in RESERVED_NAMES:
             if name in self.diagnostics:
                 raise ValueError(f"diagnostic name {name!r} is reserved")
             if name in self.sampled:
                 raise ValueError(f"sampled diagnostic name {name!r} is reserved")
-        for name in (*self.diagnostics, *self.sampled):
+            if name in self.expressions:
+                raise ValueError(f"diagnostic name {name!r} is reserved")
+        for name in self.expressions.keys() & (
+            self.diagnostics.keys() | self.sampled.keys()
+        ):
+            raise ValueError(
+                f"diagnostic name {name!r} is also a time-series or sampled diagnostic"
+            )
+        for name in (*self.diagnostics, *self.sampled, *self.expressions):
             if "/" in name:
                 raise ValueError(f"diagnostic name {name!r} holds a '/'")
         shared = sorted(self.sampled.keys() & self.diagnostics.keys())
@@ -116,14 +146,18 @@ class Outputs:
     def open(
         self,
         mesh: Mesh,
-        equations: Mapping[str, str],
+        equations: Sequence[Equation],
         resumed: bool = False,
     ) -> "OutputWriter":
-        """Return the writer of a run, checking the directory.
+        """Return the writer of a run, checking the directory and resolving the plan.
 
-        ``equations`` maps each variable to the name of the equation evolving it. A
-        fresh run refuses a directory that holds snapshots or a time series; a
-        resumed run continues the latest snapshot.
+        A fresh run refuses a directory that holds snapshots or a time series; a
+        resumed run continues the latest snapshot. The plan of the diagnostic
+        expressions is logged.
+
+        Raises:
+            ValueError: A diagnostic expression reads a variable or a contribution
+                that the equations cannot provide.
         """
         return OutputWriter(self, mesh, equations, resumed)
 
@@ -139,12 +173,16 @@ class OutputWriter:
         self,
         outputs: Outputs,
         mesh: Mesh,
-        equations: Mapping[str, str],
+        equations: Sequence[Equation],
         resumed: bool,
     ) -> None:
         self._outputs = outputs
         self._mesh = mesh
-        self._equations = dict(equations)
+        self._equation_list = tuple(equations)
+        self._equations = {equation.variable: equation.name for equation in equations}
+        self._plan = catalogue.resolve(outputs.expressions, equations)
+        if outputs.expressions:
+            logger.info(str(self._plan))
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
         self._time_series = outputs.path / TIME_SERIES_NAME
@@ -160,8 +198,9 @@ class OutputWriter:
             self._index = 0
             self._check_fresh()
         self._shells: dict[str, torch.Tensor] = {}
+        self._mesh_shells = Shells(mesh)
         if outputs.sampled:
-            shells = Shells(mesh)
+            shells = self._mesh_shells
             self._shells = {
                 "wavenumbers": shells.wavenumbers.cpu(),
                 "counts": shells.counts.cpu(),
@@ -196,6 +235,7 @@ class OutputWriter:
         """
         columns = self._columns()
         sampled = self._sampled(state, time, step)
+        evaluated = self._evaluated(state, time, step)
         mesh = self._mesh
         gathered = {key: mesh.decomposition.gather(t) for key, t in state.items()}
         if self._writes:
@@ -228,6 +268,11 @@ class OutputWriter:
                         )
                 for name, tensor in sampled.items():
                     snapshot.create_dataset(f"diagnostics/{name}", data=tensor.numpy())
+                for name, tensor in evaluated.items():
+                    dataset = snapshot.create_dataset(
+                        f"diagnostics/{name}", data=tensor.numpy()
+                    )
+                    dataset.attrs.update(self._outputs.constants[name])
                 for name, tensor in self._shells.items():
                     snapshot.create_dataset(f"shells/{name}", data=tensor.numpy())
         self._index += 1
@@ -267,10 +312,11 @@ class OutputWriter:
                 f"the time series holds the diagnostics {sorted(stored)}, "
                 f"expected {sorted(self._outputs.diagnostics)}"
             )
-        if sampled != set(self._outputs.sampled):
+        expected = set(self._outputs.sampled) | set(self._outputs.expressions)
+        if sampled != expected:
             raise ValueError(
                 f"the latest snapshot holds the sampled diagnostics "
-                f"{sorted(sampled)}, expected {sorted(self._outputs.sampled)}"
+                f"{sorted(sampled)}, expected {sorted(expected)}"
             )
         return _snapshot_indices(self._outputs.path)[-1] + 1
 
@@ -294,6 +340,22 @@ class OutputWriter:
                 )
             sampled[name] = value
         return sampled
+
+    def _evaluated(
+        self, state: State, time: float, step: int
+    ) -> dict[str, torch.Tensor]:
+        context = catalogue.Context(
+            self._mesh, self._mesh_shells, state, time, self._equation_list
+        )
+        evaluated: dict[str, torch.Tensor] = {}
+        for name, value in self._plan.evaluate(context).items():
+            value = value.cpu()
+            if not torch.isfinite(value).all():
+                raise FloatingPointError(
+                    f"diagnostic {name!r} is not finite at step {step}, time {time:.6g}"
+                )
+            evaluated[name] = value
+        return evaluated
 
     def _append_rows(self, columns: Mapping[str, torch.Tensor]) -> None:
         if not self._steps:

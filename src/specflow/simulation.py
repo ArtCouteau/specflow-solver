@@ -102,9 +102,6 @@ class Simulation:
         )
         return self._integrate(start, end)
 
-    def _equation_names(self) -> dict[str, str]:
-        return {equation.variable: equation.name for equation in self.equations}
-
     def _check_consistency(self) -> dict[str, tuple[int, ...] | None]:
         names: set[str] = set()
         variables: list[str] = []
@@ -200,7 +197,7 @@ class Simulation:
         writer: OutputWriter | None = None
         stops: Iterable[float] = [end]
         if outputs is not None:
-            writer = outputs.open(self.mesh, self._equation_names(), resumed)
+            writer = outputs.open(self.mesh, self.equations, resumed)
             interval = outputs.snapshot_interval
             stops = _output_times(start.time, end, interval, resumed)
         for process in self._processes:

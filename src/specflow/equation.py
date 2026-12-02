@@ -70,16 +70,17 @@ class Equation:
 
     def contributions(self, state: State, time: float) -> dict[str, torch.Tensor]:
         """Return each term's projected contribution in spectral space, by term name."""
-        contributions: dict[str, torch.Tensor] = {}
-        for term in self.terms:
-            if isinstance(term, NonlinearTerm):
-                contribution = term.contribution(state, time)
-            else:
-                contribution = term.multiplier * state[self.variable]
-            if self.projection is not None:
-                contribution = self.projection(contribution)
-            contributions[term.name] = contribution
-        return contributions
+        return {term.name: self.contribution(term, state, time) for term in self.terms}
+
+    def contribution(self, term: Term, state: State, time: float) -> torch.Tensor:
+        """Return one term's projected contribution in spectral space."""
+        if isinstance(term, NonlinearTerm):
+            contribution = term.contribution(state, time)
+        else:
+            contribution = term.multiplier * state[self.variable]
+        if self.projection is not None:
+            contribution = self.projection(contribution)
+        return contribution
 
 
 def merge_reads(
