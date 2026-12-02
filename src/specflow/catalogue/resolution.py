@@ -108,7 +108,7 @@ def resolve(
         misfits = expression.misfits(mesh)
         if misfits:
             raise ValueError(f"diagnostic {name!r}: {'; '.join(misfits)}")
-        node = _replace(expression)
+        node = _replace(expression, equations)
         resolved[expression] = node
         if node is not expression:
             replaced.setdefault(node, expression)
@@ -146,9 +146,9 @@ def constants(expression: Diagnostic) -> dict[str, float]:
     return found
 
 
-def _replace(expression: Diagnostic) -> Diagnostic:
+def _replace(expression: Diagnostic, equations: Sequence[Equation]) -> Diagnostic:
     for replacement in REPLACEMENTS:
-        cheaper = replacement(expression)
+        cheaper = replacement(expression, equations)
         if cheaper is not None:
             return cheaper
     return expression

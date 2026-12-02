@@ -73,13 +73,15 @@ def run_at_time_0(
     velocity_spectral: torch.Tensor,
     expressions: Mapping[str, Diagnostic],
     forcing: Term | None = None,
+    projected: bool = True,
 ) -> dict[str, torch.Tensor]:
     terms: list[Term] = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,))
     ]
     if forcing is not None:
         terms.append(forcing)
-    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
+    projection = mesh.project if projected else None
+    equation = Equation("momentum", "velocity", terms, projection=projection)
     outputs = Outputs(path, INTERVAL, expressions=[expressions])
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"velocity": velocity_spectral}, 0.0)
@@ -200,6 +202,29 @@ def test_the_averages_of_fields_at_the_mesh_points_match_their_parseval_sums(
     for name in fields:
         mean = written[name].mean().item()
         assert written[f"average_{name}"].item() == pytest.approx(mean, rel=1e-12)
+
+
+def test_the_average_dissipation_of_an_unprojected_velocity_is_not_pseudo(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh(1)
+    amplitude = 0.7
+    x = mesh.coordinates[0]
+    velocity_physical = (amplitude * torch.sin(x)).unsqueeze(0)
+    velocity_spectral = mesh.decomposition.to_spectral(velocity_physical)
+    dissipation = DissipationPhysical(VELOCITY, NU)
+
+    written = run_at_time_0(
+        tmp_path,
+        mesh,
+        velocity_spectral,
+        {"dissipation": dissipation, "average_dissipation": Average(dissipation)},
+        projected=False,
+    )
+
+    exact = VISCOSITY * amplitude**2
+    assert written["dissipation"].mean().item() == pytest.approx(exact, rel=1e-12)
+    assert written["average_dissipation"].item() == pytest.approx(exact, rel=1e-12)
 
 
 def test_the_averages_of_the_energy_budget_cost_no_transform(

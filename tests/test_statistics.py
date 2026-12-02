@@ -62,8 +62,7 @@ def exact_energy(time: float) -> float:
 
 def exact_dissipation(time: float) -> float:
     return sum(
-        0.5
-        * VISCOSITY
+        VISCOSITY
         * (integer * amplitude) ** 2
         * math.exp(-2 * VISCOSITY * integer**2 * time)
         for integer, amplitude in AMPLITUDES.items()
