@@ -275,6 +275,20 @@ def test_a_fresh_run_never_overwrites_a_time_series(tmp_path: Path) -> None:
     assert (tmp_path / "time_series.h5").read_bytes() == b"precious"
 
 
+def test_a_run_without_diagnostics_writes_and_resumes_from_snapshots_only(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(initial, 0.5)
+
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(1)
+
+    assert not (tmp_path / "time_series.h5").exists()
+    times = [load_snapshot(path, mesh).time for path in snapshot_paths(tmp_path)]
+    assert times == pytest.approx([0, 0.25, 0.5, 0.75, 1.0], abs=1e-14)
+
+
 def test_resume_continues_numbering_and_time_series(tmp_path: Path) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
@@ -443,7 +457,7 @@ def test_a_non_finite_sampled_diagnostic_raises_with_its_step_and_time(
         "snapshot_000000.h5",
         "snapshot_000001.h5",
     ]
-    assert read_time_series(tmp_path)["step"].tolist() == list(range(4))
+    assert not (tmp_path / "time_series.h5").exists()
 
 
 @dataclass(frozen=True)
