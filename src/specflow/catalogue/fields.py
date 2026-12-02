@@ -289,7 +289,7 @@ class EnstrophyPhysical(Field[Physical]):
 
     @override
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
-        return _half_square(context.mesh, inputs[0])
+        return _half_square_physical(context.mesh, inputs[0])
 
 
 @dataclass(frozen=True)
@@ -311,7 +311,9 @@ class EnstrophySpectral(Field[Spectral]):
     @override
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         mesh = context.mesh
-        return _half_square(mesh, _vorticity_spectral(mesh, inputs[0]).abs())
+        return _half_square_magnitude_spectral(
+            mesh, _vorticity_spectral(mesh, inputs[0])
+        )
 
 
 @dataclass(frozen=True)
@@ -498,8 +500,17 @@ def _vorticity_spectral(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Te
     raise ValueError(f"the vorticity needs a 2D or 3D mesh, got {mesh.dimension}D")
 
 
-def _half_square(mesh: Mesh, vorticity: torch.Tensor) -> torch.Tensor:
-    squares = vorticity.square()
+def _half_square_physical(mesh: Mesh, vorticity_physical: torch.Tensor) -> torch.Tensor:
+    squares_physical = vorticity_physical.square()
     if mesh.dimension == 3:
-        squares = squares.sum(dim=-4)
-    return squares.mul_(0.5)
+        squares_physical = squares_physical.sum(dim=-4)
+    return squares_physical.mul_(0.5)
+
+
+def _half_square_magnitude_spectral(
+    mesh: Mesh, vorticity_spectral: torch.Tensor
+) -> torch.Tensor:
+    squares_spectral = vorticity_spectral.abs().square_()
+    if mesh.dimension == 3:
+        squares_spectral = squares_spectral.sum(dim=-4)
+    return squares_spectral.mul_(0.5)

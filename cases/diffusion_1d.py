@@ -71,8 +71,8 @@ class RelativeError(Scalar):
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         scalar_spectral, diffusivity, time = inputs
         mesh = context.mesh
-        expected = exact_spectral(mesh, diffusivity.item(), time.item())
-        return averages.relative_error(mesh, scalar_spectral, expected)
+        expected_spectral = exact_spectral(mesh, diffusivity.item(), time.item())
+        return averages.relative_error(mesh, scalar_spectral, expected_spectral)
 
 
 def final_error(output: Path) -> float:

@@ -75,9 +75,9 @@ class RelativeError(Scalar):
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         velocity_spectral, viscosity, time = inputs
         mesh = context.mesh
-        expected = exact_spectral(mesh, viscosity.item(), time.item())
+        expected_spectral = exact_spectral(mesh, viscosity.item(), time.item())
         return averages.relative_error(
-            mesh, velocity_spectral, expected, component_axes=1
+            mesh, velocity_spectral, expected_spectral, component_axes=1
         )
 
 
