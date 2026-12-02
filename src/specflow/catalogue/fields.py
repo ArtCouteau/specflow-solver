@@ -408,6 +408,88 @@ class TransverseDerivativesPhysical(Field[Physical]):
         return diagnostics.transverse_derivatives(context.mesh, inputs[0])
 
 
+@dataclass(frozen=True)
+class ScalarDissipationPhysical(Field[Physical]):
+    r"""The scalar dissipation $\chi = 2 D \, \partial_j \theta \, \partial_j \theta$.
+
+    It is at the mesh points, for a scalar $\theta$ of diffusivity $D$; its average is
+    the rate at which diffusion lowers the scalar variance.
+    """
+
+    scalar: Field[Spectral]
+    diffusivity: Constant
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (GradientPhysical(self.scalar), self.diffusivity)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        gradient_physical, diffusivity = inputs
+        component_axis = -context.mesh.dimension - 1
+        squares_physical = gradient_physical.square().sum(dim=component_axis)
+        return squares_physical.mul_(diffusivity).mul_(2)
+
+
+@dataclass(frozen=True)
+class ScalarDissipationSpectral(Field[Spectral]):
+    r"""The scalar dissipation per mode, $2 D |\widehat{\partial_j \theta}|^2$."""
+
+    scalar: Field[Spectral]
+    diffusivity: Constant
+
+    @property
+    @override
+    def space(self) -> type[Spectral]:
+        return Spectral
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.scalar, self.diffusivity)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        scalar_spectral, diffusivity = inputs
+        mesh = context.mesh
+        component_axis = -mesh.dimension - 1
+        gradient_spectral = mesh.gradient(scalar_spectral)
+        squares_spectral = gradient_spectral.abs().square_().sum(dim=component_axis)
+        return squares_spectral.mul_(diffusivity).mul_(2)
+
+
+@dataclass(frozen=True)
+class ScalarVarianceSpectral(Field[Spectral]):
+    r"""The scalar variance per mode, $|\hat\theta|^2$, zero on the mean mode.
+
+    Its average is the variance $\langle \theta'^2 \rangle$, and its spectrum the
+    scalar's spectrum.
+    """
+
+    scalar: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Spectral]:
+        return Spectral
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.scalar,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        fluctuating = context.mesh.wavenumbers_squared != 0
+        return inputs[0].abs().square_().mul_(fluctuating)
+
+
 def _vorticity_spectral(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
     if mesh.dimension == 2:
         return mesh.curl_2d(velocity_spectral)
