@@ -254,6 +254,21 @@ def test_a_fresh_run_refuses_a_directory_holding_snapshots(tmp_path: Path) -> No
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
+@pytest.mark.parametrize("name", ["time_series.h5", "time_statistics.h5"])
+def test_a_fresh_run_refuses_a_directory_holding_a_processed_file(
+    tmp_path: Path, name: str
+) -> None:
+    mesh = make_mesh()
+    (tmp_path / name).write_bytes(b"earlier pass")
+
+    with pytest.raises(FileExistsError, match=name):
+        make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(
+            {"velocity": exact_spectral(mesh, 0)}, 0.5
+        )
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [name]
+
+
 def test_files_named_like_snapshots_without_an_index_are_ignored(
     tmp_path: Path,
 ) -> None:
@@ -407,8 +422,10 @@ def test_resume_keeps_the_diagnostics_and_shells_of_a_whole_run(
                 )
 
 
-@pytest.mark.parametrize("names", [(), ("energy", "dissipation", "spectrum")])
-def test_resume_with_other_diagnostics_raises(
+@pytest.mark.parametrize(
+    "names", [("spectrum",), ("energy", "dissipation", "spectrum")]
+)
+def test_resume_with_diagnostics_missing_from_the_snapshot_raises(
     tmp_path: Path, names: tuple[str, ...]
 ) -> None:
     mesh = make_mesh()

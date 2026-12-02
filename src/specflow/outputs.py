@@ -50,6 +50,7 @@ type StatePlacement = Literal["final", "every"]
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
 TIME_SERIES_NAME = "time_series.h5"
+TIME_STATISTICS_NAME = "time_statistics.h5"
 RESERVED_NAMES = ("time", "step")
 STATE_PLACEMENTS = ("final", "every")
 
@@ -194,14 +195,18 @@ class Outputs:
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory and resolving the plan.
 
-        A fresh run refuses a directory that holds snapshots; a resumed run continues
-        the latest snapshot holding the state, numbering its snapshots after the last
-        one. The plan of the diagnostic expressions is logged.
+        A fresh run refuses a directory that holds snapshots, a time series or a
+        window statistic; a resumed run continues the latest snapshot holding the
+        state, numbering its snapshots after the last one. The plan of the
+        diagnostic expressions is logged.
 
         Raises:
             ValueError: A diagnostic expression reads a variable or a contribution
                 that the equations cannot provide, or the latest snapshot holding
-                the state of a resumed run holds other diagnostics.
+                the state of a resumed run lacks one of the diagnostic
+                expressions; it may hold more, added by ``evaluate``.
+            FileExistsError: The directory of a fresh run holds snapshots, a time
+                series or a window statistic.
         """
         return OutputWriter(self, mesh, equations, resumed)
 
@@ -307,16 +312,21 @@ class OutputWriter:
             raise FileExistsError(
                 f"{path} already holds snapshots; resume or choose another directory"
             )
+        for name in (TIME_SERIES_NAME, TIME_STATISTICS_NAME):
+            if (path / name).exists():
+                raise FileExistsError(
+                    f"{path} already holds {name}; choose another directory"
+                )
 
     def _check_resume(self) -> int:
         with h5py.File(_latest_state_path(self._outputs.path), "r") as snapshot:
             group = snapshot.get("diagnostics")
             stored = set(group) if isinstance(group, h5py.Group) else set[str]()
-        expected = set(self._outputs.expressions)
-        if stored != expected:
+        missing = set(self._outputs.expressions) - stored
+        if missing:
             raise ValueError(
-                f"the latest snapshot holding the state holds the diagnostics "
-                f"{sorted(stored)}, expected {sorted(expected)}"
+                f"the latest snapshot holding the state lacks the diagnostics "
+                f"{sorted(missing)}"
             )
         return _snapshot_indices(self._outputs.path)[-1] + 1
 

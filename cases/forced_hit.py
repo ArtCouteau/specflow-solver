@@ -54,10 +54,10 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs
+from specflow.outputs import TIME_SERIES_NAME, TIME_STATISTICS_NAME, Outputs
 from specflow.processing import distributions, scales
 from specflow.processing.spectra import Shells
-from specflow.processing.statistics import TIME_STATISTICS_NAME, window_statistic
+from specflow.processing.statistics import window_statistic
 from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, DivergenceAdvection, OrnsteinUhlenbeckForcing

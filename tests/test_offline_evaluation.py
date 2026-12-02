@@ -82,6 +82,10 @@ def energy_spectrum(forcing: Contribution) -> dict[str, Diagnostic]:
     return {"energy_spectrum": Spectrum(KineticEnergySpectral(VELOCITY))}
 
 
+def average_energy(forcing: Contribution) -> dict[str, Diagnostic]:
+    return {"average_energy": Average(KineticEnergySpectral(VELOCITY))}
+
+
 def run(
     path: Path,
     state: StatePlacement,
@@ -167,6 +171,17 @@ def test_snapshots_without_the_state_are_skipped_with_a_log_line(
     assert stored.keys() == expected.keys()
     for key, (value, _) in expected.items():
         torch.testing.assert_close(stored[key][0], value, rtol=1e-13, atol=0)
+
+
+def test_a_run_resumes_after_diagnostics_were_added_offline(tmp_path: Path) -> None:
+    run(tmp_path, "final", average_energy)
+    evaluate_offline(tmp_path, "final")
+
+    make_simulation(tmp_path, "final", average_energy).resume(END + 2 * INTERVAL)
+
+    paths = snapshot_paths(tmp_path)
+    assert len(paths) == round(END / INTERVAL) + 3
+    assert list(read_group(paths[-1], "diagnostics")) == ["average_energy"]
 
 
 def test_a_requested_name_already_stored_raises_before_any_file_is_modified(

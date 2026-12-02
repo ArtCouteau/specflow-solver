@@ -25,7 +25,6 @@ import torch
 
 from specflow.outputs import code_commit, current_snapshot_paths
 
-TIME_STATISTICS_NAME = "time_statistics.h5"
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 
 
