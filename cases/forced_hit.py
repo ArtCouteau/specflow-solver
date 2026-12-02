@@ -270,6 +270,7 @@ def main() -> None:
         time_series_diagnostics(mesh, forcing, viscosity),
         diagnostics_interval=diagnostics_interval(mesh),
         sampled=sampled_diagnostics(mesh, equation),
+        state="every",
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)

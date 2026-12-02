@@ -4,9 +4,10 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import override
+from typing import cast, override
 
 import h5py
 import pytest
@@ -14,11 +15,20 @@ import torch
 
 import specflow
 from specflow import flows
+from specflow.catalogue import (
+    Average,
+    Context,
+    Diagnostic,
+    KineticEnergyPhysical,
+    Scalar,
+    Time,
+    Variable,
+)
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, load_snapshot
+from specflow.outputs import Outputs, StatePlacement, load_snapshot
 from specflow.processing import diagnostics, spectra
 from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
@@ -66,7 +76,7 @@ def energy_outputs(mesh: Mesh, path: Path, diagnostics_interval: int = 1) -> Out
         return diagnostics.dissipation(mesh, state["velocity"], VISCOSITY)
 
     named = {"energy": energy, "dissipation": dissipation}
-    return Outputs(path, INTERVAL, named, diagnostics_interval)
+    return Outputs(path, INTERVAL, named, diagnostics_interval, state="every")
 
 
 def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
@@ -103,7 +113,7 @@ def test_snapshots_sit_at_exact_output_times_with_their_metadata(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    outputs = Outputs(tmp_path, INTERVAL)
+    outputs = Outputs(tmp_path, INTERVAL, state="every")
 
     make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0.0)}, 1)
 
@@ -167,7 +177,7 @@ def test_a_run_ending_between_output_times_writes_a_snapshot_at_its_end(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    outputs = Outputs(tmp_path, INTERVAL)
+    outputs = Outputs(tmp_path, INTERVAL, state="every")
 
     make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 0.6)
 
@@ -179,7 +189,7 @@ def test_a_run_ending_within_the_landing_tolerance_writes_a_snapshot_at_time_0(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    outputs = Outputs(tmp_path, INTERVAL)
+    outputs = Outputs(tmp_path, INTERVAL, state="every")
 
     make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1e-12)
 
@@ -300,10 +310,16 @@ def test_resume_lands_on_the_uninterrupted_output_times_of_an_inexact_interval(
     mesh = make_mesh()
     interval = 1.3
     initial = {"velocity": exact_spectral(mesh, 0)}
-    make_simulation(mesh, Outputs(tmp_path / "whole", interval)).run(initial, 8)
-    make_simulation(mesh, Outputs(tmp_path / "split", interval)).run(initial, interval)
+    make_simulation(mesh, Outputs(tmp_path / "whole", interval, state="every")).run(
+        initial, 8
+    )
+    make_simulation(mesh, Outputs(tmp_path / "split", interval, state="every")).run(
+        initial, interval
+    )
 
-    final = make_simulation(mesh, Outputs(tmp_path / "split", interval)).resume(8)
+    final = make_simulation(
+        mesh, Outputs(tmp_path / "split", interval, state="every")
+    ).resume(8)
 
     whole = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "whole")]
     split = [load_snapshot(p, mesh) for p in snapshot_paths(tmp_path / "split")]
@@ -318,9 +334,9 @@ def test_resume_after_an_end_between_output_times_lands_on_multiples_of_the_inte
 ) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
-    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(initial, 0.6)
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every")).run(initial, 0.6)
 
-    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).resume(1)
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL, state="every")).resume(1)
 
     times = [load_snapshot(path, mesh).time for path in snapshot_paths(tmp_path)]
     assert times == [0.0, 0.25, 0.5, 0.6, 0.75, 1.0]
@@ -336,7 +352,13 @@ def spectrum_outputs(mesh: Mesh, path: Path) -> Outputs:
         return spectra.energy_spectrum(shells, state["velocity"])
 
     named = {"energy": energy}
-    return Outputs(path, INTERVAL, named, sampled={"spectrum": spectrum})
+    return Outputs(
+        path,
+        INTERVAL,
+        named,
+        sampled={"spectrum": spectrum},
+        state="every",
+    )
 
 
 def exact_spectrum(time: float) -> list[float]:
@@ -510,12 +532,17 @@ def test_resume_after_a_run_failing_to_create_a_snapshot_raises(
     def zero(state: State, time: float) -> torch.Tensor:
         return torch.zeros(())
 
-    outputs = Outputs(tmp_path, INTERVAL, {"block": block_the_third_snapshot})
+    outputs = Outputs(
+        tmp_path,
+        INTERVAL,
+        {"block": block_the_third_snapshot},
+        state="every",
+    )
     with pytest.raises(FileExistsError):
         make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
     blocking.unlink()
 
-    resumed = Outputs(tmp_path, INTERVAL, {"block": zero})
+    resumed = Outputs(tmp_path, INTERVAL, {"block": zero}, state="every")
     with pytest.raises(ValueError, match="step 6"):
         make_simulation(mesh, resumed).resume(1)
 
@@ -797,3 +824,117 @@ def test_invalid_sampled_names_raise(tmp_path: Path, name: str, match: str) -> N
 
     with pytest.raises(ValueError, match=match):
         Outputs(tmp_path, INTERVAL, {"energy": zero}, sampled={name: zero})
+
+
+@dataclass(frozen=True)
+class FailingAfter(Scalar):
+    failure: float
+    time: Time = Time()
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.time,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return torch.where(inputs[0] > self.failure, math.nan, 0.0)
+
+
+def placed_outputs(
+    path: Path, failure: float = math.inf, state: StatePlacement = "final"
+) -> Outputs:
+    expressions = {
+        "energy": Average(KineticEnergyPhysical(Variable("velocity"))),
+        "failing": FailingAfter(failure),
+    }
+    return Outputs(
+        path,
+        INTERVAL,
+        expressions=[expressions],
+        state=state,
+    )
+
+
+def stored_groups(directory: Path) -> list[set[str]]:
+    groups: list[set[str]] = []
+    for path in snapshot_paths(directory):
+        with h5py.File(path, "r") as snapshot:
+            groups.append({str(name) for name in snapshot})
+    return groups
+
+
+def stored_time(path: Path) -> float:
+    with h5py.File(path, "r") as snapshot:
+        return float(torch.as_tensor(snapshot.attrs["time"]).item())
+
+
+def test_by_default_only_the_final_snapshot_holds_the_state(tmp_path: Path) -> None:
+    mesh = make_mesh()
+
+    make_simulation(mesh, placed_outputs(tmp_path)).run(
+        {"velocity": exact_spectral(mesh, 0)}, 1
+    )
+
+    assert stored_groups(tmp_path) == [{"diagnostics"}] * 4 + [{"diagnostics", "state"}]
+
+
+def test_a_state_placement_other_than_final_or_every_raises(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="'sometimes'"):
+        Outputs(tmp_path, INTERVAL, state=cast(StatePlacement, "sometimes"))
+
+
+def test_the_state_can_be_in_every_snapshot(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    outputs = placed_outputs(tmp_path, state="every")
+
+    make_simulation(mesh, outputs).run({"velocity": exact_spectral(mesh, 0)}, 1)
+
+    assert stored_groups(tmp_path) == [{"diagnostics", "state"}] * 5
+
+
+def test_resume_starts_from_the_latest_snapshot_holding_the_state(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    make_simulation(mesh, placed_outputs(tmp_path / "whole")).run(initial, 1.5)
+    make_simulation(mesh, placed_outputs(tmp_path / "split")).run(initial, 0.5)
+    with pytest.raises(FloatingPointError):
+        make_simulation(mesh, placed_outputs(tmp_path / "split", 0.9)).resume(1.5)
+    killed = (tmp_path / "split" / "snapshot_000003.h5").read_bytes()
+
+    final = make_simulation(mesh, placed_outputs(tmp_path / "split")).resume(1.5)
+
+    assert (tmp_path / "split" / "snapshot_000003.h5").read_bytes() == killed
+    paths = snapshot_paths(tmp_path / "split")
+    assert [stored_time(path) for path in paths] == [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        0.75,
+        1.0,
+        1.25,
+        1.5,
+    ]
+    assert paths[-1].name == "snapshot_000007.h5"
+    whole = load_snapshot(snapshot_paths(tmp_path / "whole")[-1], mesh)
+    assert torch.equal(final["velocity"], whole.state["velocity"])
+    assert load_snapshot(paths[-1], mesh).step == whole.step
+
+
+def test_resume_from_a_directory_without_a_snapshot_holding_the_state_raises(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    with pytest.raises(FloatingPointError):
+        make_simulation(mesh, placed_outputs(tmp_path, 0.6)).run(
+            {"velocity": exact_spectral(mesh, 0)}, 1
+        )
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    with pytest.raises(FileNotFoundError, match="no snapshot holding the state"):
+        make_simulation(mesh, placed_outputs(tmp_path)).resume(1)
+
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before

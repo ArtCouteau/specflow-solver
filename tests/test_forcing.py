@@ -1,6 +1,7 @@
 import math
 from pathlib import Path
 
+import h5py
 import pytest
 import torch
 
@@ -9,7 +10,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, Snapshot, load_snapshot
+from specflow.outputs import Outputs, Snapshot, StatePlacement, load_snapshot
 from specflow.processing import diagnostics
 from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum
 from specflow.simulation import Simulation
@@ -267,34 +268,44 @@ def test_resuming_the_process_continues_the_contribution_of_another_forcing() ->
 
 def snapshots(directory: Path, mesh: Mesh) -> list[Snapshot]:
     paths = sorted(directory.glob("snapshot_*.h5"))
-    return [load_snapshot(path, mesh) for path in paths]
+    return [load_snapshot(path, mesh) for path in paths if holds_state(path)]
 
 
-def make_simulation(mesh: Mesh, path: Path) -> Simulation:
+def holds_state(path: Path) -> bool:
+    with h5py.File(path, "r") as snapshot:
+        return "state" in snapshot
+
+
+def make_simulation(
+    mesh: Mesh, path: Path, state: StatePlacement = "every"
+) -> Simulation:
     equation = forced_navier_stokes(mesh, make_forcing(mesh))
     controller = CFLTimeStep(mesh, "velocity", 0.5, 0.01)
-    return Simulation(mesh, [equation], IFRK4(controller), Outputs(path, 0.1))
+    outputs = Outputs(path, 0.1, state=state)
+    return Simulation(mesh, [equation], IFRK4(controller), outputs)
 
 
+@pytest.mark.parametrize("state", ["every", "final"])
 def test_a_resumed_forced_run_reproduces_the_uninterrupted_one(
-    tmp_path: Path,
+    tmp_path: Path, state: StatePlacement
 ) -> None:
     mesh = make_mesh(3, points=8)
     initial = {"velocity": random_velocity_spectral(mesh)}
-    make_simulation(mesh, tmp_path / "whole").run(initial, 0.3)
-    make_simulation(mesh, tmp_path / "split").run(initial, 0.1)
+    make_simulation(mesh, tmp_path / "whole", state).run(initial, 0.3)
+    make_simulation(mesh, tmp_path / "split", state).run(initial, 0.1)
 
-    final = make_simulation(mesh, tmp_path / "split").resume(0.3)
+    final = make_simulation(mesh, tmp_path / "split", state).resume(0.3)
 
     whole = snapshots(tmp_path / "whole", mesh)
     split = snapshots(tmp_path / "split", mesh)
-    assert len(whole) == 4
-    assert whole[-1].step > len(whole)
-    assert [(s.time, s.step, s.time_step) for s in split] == [
+    assert len(whole) == (4 if state == "every" else 1)
+    assert len(split) == (4 if state == "every" else 2)
+    assert whole[-1].step > 4
+    assert [(s.time, s.step, s.time_step) for s in split[-len(whole) :]] == [
         (s.time, s.step, s.time_step) for s in whole
     ]
     assert torch.equal(final["velocity"], whole[-1].state["velocity"])
-    for one, other in zip(split, whole, strict=True):
+    for one, other in zip(split[-len(whole) :], whole, strict=True):
         stored = other.stochastic_processes["forcing"]
         assert stored.keys() == {"values", "generator"}
         for key, tensor in stored.items():
