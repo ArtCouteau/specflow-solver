@@ -9,20 +9,32 @@ from specflow.catalogue.base import (
     Scalar,
     Spectral,
 )
-from specflow.catalogue.fields import KineticEnergyPhysical, KineticEnergySpectral
+from specflow.catalogue.fields import (
+    BudgetSpectral,
+    KineticEnergyPhysical,
+    KineticEnergySpectral,
+)
 from specflow.catalogue.leaves import Constant, Contribution, Time, Variable
-from specflow.catalogue.operators import Average, ToPhysical, ToSpectral
+from specflow.catalogue.operators import (
+    Average,
+    Flux,
+    Spectrum,
+    ToPhysical,
+    ToSpectral,
+)
 from specflow.catalogue.replacements import REPLACEMENTS, Replacement
 from specflow.catalogue.resolution import Plan, constants, resolve
 
 __all__ = [
     "REPLACEMENTS",
     "Average",
+    "BudgetSpectral",
     "Constant",
     "Context",
     "Contribution",
     "Diagnostic",
     "Field",
+    "Flux",
     "KineticEnergyPhysical",
     "KineticEnergySpectral",
     "Physical",
@@ -31,6 +43,7 @@ __all__ = [
     "Replacement",
     "Scalar",
     "Spectral",
+    "Spectrum",
     "Time",
     "ToPhysical",
     "ToSpectral",

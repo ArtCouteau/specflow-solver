@@ -52,3 +52,31 @@ class KineticEnergySpectral(Field[Spectral]):
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         component_axis = -context.mesh.dimension - 1
         return inputs[0].abs().square_().sum(dim=component_axis).mul_(0.5)
+
+
+@dataclass(frozen=True)
+class BudgetSpectral(Field[Spectral]):
+    r"""The budget per mode $\mathrm{Re}(\hat u_i^* \hat c_i)$ of a contribution $c$.
+
+    Its average is the contribution's share of the rate of change of the kinetic
+    energy, and its spectrum the contribution's budget spectrum.
+    """
+
+    velocity: Field[Spectral]
+    contribution: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Spectral]:
+        return Spectral
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity, self.contribution)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        component_axis = -context.mesh.dimension - 1
+        product_spectral = torch.mul(inputs[0].conj(), inputs[1])
+        return product_spectral.real.sum(dim=component_axis)

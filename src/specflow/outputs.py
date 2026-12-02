@@ -11,15 +11,15 @@ resumed run starts from the latest snapshot holding them and numbers its snapsho
 after the last one. A snapshot also holds each sampled diagnostic and each diagnostic
 expression of the catalogue, evaluated at its sample time, under
 ``diagnostics/<name>``, with the constants of an expression as attributes, and, when
-there are sampled diagnostics, the shell centres and mode counts under
-``shells/wavenumbers`` and ``shells/counts``. The time series, ``time_series.h5``,
-created at the first output time, holds one resizable dataset each for ``time``,
-``step`` and every diagnostic, with one row per evaluation up to the latest snapshot's
-step: each output time appends its rows before writing its snapshot, so that a run
-failing in between leaves rows past the latest snapshot, which resume refuses. Fields
-go through the decomposition's gather and scatter, while stochastic processes,
-replicated on every rank, are written as they are and loaded whole. Only rank 0
-writes, and nothing is ever deleted or overwritten.
+there are sampled diagnostics or an expression uses a profile, the shell centres and
+mode counts under ``shells/wavenumbers`` and ``shells/counts``. The time series,
+``time_series.h5``, created at the first output time, holds one resizable dataset each
+for ``time``, ``step`` and every diagnostic, with one row per evaluation up to the
+latest snapshot's step: each output time appends its rows before writing its snapshot,
+so that a run failing in between leaves rows past the latest snapshot, which resume
+refuses. Fields go through the decomposition's gather and scatter, while stochastic
+processes, replicated on every rank, are written as they are and loaded whole. Only rank
+0 writes, and nothing is ever deleted or overwritten.
 """
 
 import logging
@@ -211,7 +211,7 @@ class OutputWriter:
             self._check_fresh()
         self._shells: dict[str, torch.Tensor] = {}
         self._mesh_shells = Shells(mesh)
-        if outputs.sampled:
+        if outputs.sampled or self._plan.uses_shells:
             shells = self._mesh_shells
             self._shells = {
                 "wavenumbers": shells.wavenumbers.cpu(),
