@@ -15,7 +15,7 @@ from specflow.integrators.controllers import TimeStepController
 
 
 class RK4(Integrator):
-    """The classical RK4, applying the linear operator explicitly."""
+    """The classical RK4, applying the linear multiplier explicitly."""
 
     def __init__(self, controller: TimeStepController) -> None:
         super().__init__(controller)
@@ -24,7 +24,7 @@ class RK4(Integrator):
         self._stage: dict[str, torch.Tensor] = {}
         self._slope: dict[str, torch.Tensor] = {}
         self._total: dict[str, torch.Tensor] = {}
-        self._operators: dict[str, torch.Tensor] = {}
+        self._multipliers: dict[str, torch.Tensor] = {}
         self._half_factors: dict[str, torch.Tensor] = {}
         self._full_factors: dict[str, torch.Tensor] = {}
 
@@ -44,8 +44,9 @@ class RK4(Integrator):
         self._stage = {v: torch.empty_like(state[v]) for v in variables}
         self._slope = {v: torch.empty_like(state[v]) for v in variables}
         self._total = {v: torch.empty_like(state[v]) for v in variables}
-        self._operators = {
-            e.variable: e.linear_operator.to(state[e.variable]) for e in self._equations
+        self._multipliers = {
+            e.variable: e.linear_multiplier.to(state[e.variable])
+            for e in self._equations
         }
         ones = {v: state[v].new_ones(()) for v in variables}
         self._half_factors = ones
@@ -94,14 +95,14 @@ class RK4(Integrator):
         field_spectral: torch.Tensor,
         out_slope_spectral: torch.Tensor,
     ) -> None:
-        out_slope_spectral.addcmul_(self._operators[variable], field_spectral)
+        out_slope_spectral.addcmul_(self._multipliers[variable], field_spectral)
 
     def _update_factors(self, time_step: float) -> None:
         pass
 
 
 class IFRK4(RK4):
-    """The Lawson integrating-factor RK4, applying the linear operator exactly."""
+    """The Lawson integrating-factor RK4, applying the linear multiplier exactly."""
 
     def __init__(self, controller: TimeStepController) -> None:
         super().__init__(controller)
@@ -134,10 +135,11 @@ class IFRK4(RK4):
         if time_step == self._factor_time_step:
             return
         self._half_factors = {
-            v: operator.mul(time_step / 2).exp_()
-            for v, operator in self._operators.items()
+            v: multiplier.mul(time_step / 2).exp_()
+            for v, multiplier in self._multipliers.items()
         }
         self._full_factors = {
-            v: operator.mul(time_step).exp_() for v, operator in self._operators.items()
+            v: multiplier.mul(time_step).exp_()
+            for v, multiplier in self._multipliers.items()
         }
         self._factor_time_step = time_step

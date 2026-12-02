@@ -83,7 +83,9 @@ def test_contributions_sum_to_the_tendency() -> None:
 
     equation.nonlinear_tendency(state, 0.5, nonlinear_spectral)
 
-    tendency_spectral = equation.linear_operator * scalar_spectral + nonlinear_spectral
+    tendency_spectral = (
+        equation.linear_multiplier * scalar_spectral + nonlinear_spectral
+    )
     contributions = equation.contributions(state, 0.5)
     assert_close(sum(contributions.values(), torch.zeros(())), tendency_spectral)
     assert_close(nonlinear_spectral, source.contribution(state, 0.5))

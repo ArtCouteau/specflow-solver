@@ -171,7 +171,7 @@ def test_projected_contributions_sum_to_the_tendency() -> None:
 
     equation.nonlinear_tendency(state, 0.0, nonlinear_spectral)
 
-    tendency_spectral = equation.linear_operator * u_spectral + nonlinear_spectral
+    tendency_spectral = equation.linear_multiplier * u_spectral + nonlinear_spectral
     contributions = equation.contributions(state, 0.0)
     assert list(contributions) == ["diffusion", "advection"]
     assert_close(sum(contributions.values(), torch.zeros(())), tendency_spectral)

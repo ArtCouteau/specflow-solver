@@ -1,7 +1,7 @@
 """The two kinds of terms of an equation.
 
 A linear term is diagonal in spectral space: its contribution is its multiplier
-times the equation's variable, and the multiplier enters the linear operator.
+times the equation's variable, and the multiplier enters the linear multiplier.
 A nonlinear term computes its contribution from the state, the time and the values
 of the stochastic processes it declares, which are frozen over the stages of a step.
 Both declare ``reads``, the state keys they read with the component shape expected
