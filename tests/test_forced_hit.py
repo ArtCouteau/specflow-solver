@@ -35,6 +35,7 @@ SAMPLED = (
     "longitudinal_derivative_counts",
     "longitudinal_derivative_moments",
 )
+SHELLS = ("shell_counts", "shell_wavenumbers")
 SKEWNESS_RANGE = (-0.6, -0.4)
 
 
@@ -104,25 +105,27 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
         name = f"snapshot_{index:06d}.h5"
         shutil.copy(source / name, target / name)
         with h5py.File(target / name, "a") as copied:
-            for diagnostic in TIME_SERIES:
-                del copied[f"diagnostics/{diagnostic}"]
-    with h5py.File(target / f"snapshot_{snapshot:06d}.h5", "r") as latest:
-        step = int(torch.as_tensor(latest.attrs["step"]).item())
-    with (
-        h5py.File(source / TIME_SERIES_NAME, "r") as whole,
-        h5py.File(target / TIME_SERIES_NAME, "w") as part,
-    ):
-        rows = int((read_dataset(whole, "step") <= step).sum().item())
-        for name in whole:
-            column = read_dataset(whole, str(name))[:rows].numpy()
-            part.create_dataset(str(name), data=column, maxshape=(None,), chunks=True)
+            del copied["diagnostics"]
 
 
-def test_the_time_series_holds_the_energy_budget_columns(cpu_output: Path) -> None:
+def test_the_time_series_stacks_the_energy_budget_of_every_snapshot(
+    cpu_output: Path,
+) -> None:
+    steps: list[int] = []
+    energies: list[torch.Tensor] = []
+    for path in sorted(cpu_output.glob("snapshot_*.h5")):
+        with h5py.File(path, "r") as snapshot:
+            steps.append(int(torch.as_tensor(snapshot.attrs["step"]).item()))
+            energies.append(read_dataset(snapshot, "diagnostics/kinetic_energy"))
+
     with h5py.File(cpu_output / TIME_SERIES_NAME, "r") as series:
-        names = set(series)
+        names = {str(name) for name in series}
+        series_steps = read_dataset(series, "step")
+        series_energies = read_dataset(series, "kinetic_energy")
 
     assert names == {"time", "step", *TIME_SERIES}
+    assert torch.equal(series_steps, torch.tensor(steps))
+    assert torch.equal(series_energies, torch.stack(energies))
 
 
 def test_each_snapshot_holds_its_diagnostics_and_the_forcing_state(
@@ -135,10 +138,14 @@ def test_each_snapshot_holds_its_diagnostics_and_the_forcing_state(
         with h5py.File(path, "r") as snapshot:
             sampled = read_group(snapshot, "diagnostics")
             forcing = read_group(snapshot, "stochastic_processes/forcing")
-            shells = read_dataset(snapshot, "shells/wavenumbers").shape
-        assert sorted(sampled) == sorted((*SAMPLED, *TIME_SERIES))
+            groups = {str(name) for name in snapshot}
+        assert groups == {"diagnostics", "state", "stochastic_processes"}
+        assert sorted(sampled) == sorted((*SAMPLED, *SHELLS, *TIME_SERIES))
         assert sorted(forcing) == ["generator", "values"]
-        assert sampled["forcing_budget_spectrum"].shape == shells
+        shells = sampled["shell_wavenumbers"].shape
+        assert sampled["shell_counts"].sum().item() == CPU_POINTS**3
+        for name in ("energy_spectrum", "forcing_budget_spectrum"):
+            assert sampled[name].shape == shells
         assert sampled["forcing_budget_spectrum"][3:].abs().max().item() == 0.0
 
 
@@ -188,17 +195,16 @@ def test_resume_continues_an_interrupted_run_to_the_same_output(
             assert torch.equal(resumed[key], tensor), (name, key)
 
 
-def test_resume_of_a_finished_run_logs_its_window_and_writes_nothing(
+def test_resume_of_a_processed_run_is_refused_and_writes_nothing(
     cpu_output: Path, tmp_path: Path
 ) -> None:
     finished = tmp_path / "finished"
     shutil.copytree(cpu_output, finished)
     before = {path.name: path.read_bytes() for path in finished.iterdir()}
 
-    logged = run_case(CPU_POINTS, finished, "--resume").stderr
+    with pytest.raises(subprocess.CalledProcessError):
+        run_case(CPU_POINTS, finished, "--resume")
 
-    assert "injection rate" in logged
-    assert "skewness" in logged
     assert {path.name: path.read_bytes() for path in finished.iterdir()} == before
 
 
