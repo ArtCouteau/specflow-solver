@@ -10,13 +10,15 @@ saved under ``stochastic_processes/<name>/<key>``, each sampled diagnostic, eval
 its sample time, under ``diagnostics/<name>``, as does each diagnostic the offline
 pass writes after the run into a snapshot that ``snapshots`` yields, and, when there
 are any, the shell centres and mode counts under ``shells/wavenumbers`` and
-``shells/counts``. The time series, ``time_series.h5``, created at the first output
-time, holds one resizable dataset each for ``time``, ``step`` and every diagnostic, with
-one row per evaluation up to the latest snapshot's step: each output time appends its
-rows before writing its snapshot, so that a run failing in between leaves rows past the
-latest snapshot, which resume refuses. Fields go through the decomposition's gather and
-scatter, while stochastic processes, replicated on every rank, are written as they are
-and loaded whole. Only rank 0 writes, and nothing is ever deleted or overwritten.
+``shells/counts``. A run with diagnostics creates the time series, ``time_series.h5``,
+at its first output time; it holds one resizable dataset each for ``time``, ``step``
+and every diagnostic, with one row per evaluation up to the latest snapshot's step:
+each output time appends its rows before writing its snapshot, so that a run failing
+in between leaves rows past the latest snapshot, which resume refuses. A run without
+diagnostics writes no time series, leaving its name to the one built after the run.
+Fields go through the decomposition's gather and scatter, while stochastic processes,
+replicated on every rank, are written as they are and loaded whole. Only rank 0
+writes, and nothing is ever deleted or overwritten.
 """
 
 import math
@@ -170,7 +172,7 @@ class OutputWriter:
 
     def sample(self, state: State, time: float, step: int) -> None:
         """Buffer copies of the diagnostics on device on an evaluation step."""
-        if step % self._outputs.diagnostics_interval:
+        if not self._outputs.diagnostics or step % self._outputs.diagnostics_interval:
             return
         self._times.append(time)
         self._steps.append(step)
@@ -255,6 +257,16 @@ class OutputWriter:
             latest_step = int(_number(snapshot.attrs, "step"))
             group = snapshot.get("diagnostics")
             sampled = set(group) if isinstance(group, h5py.Group) else set[str]()
+        if sampled != set(self._outputs.sampled):
+            raise ValueError(
+                f"the latest snapshot holds the sampled diagnostics "
+                f"{sorted(sampled)}, expected {sorted(self._outputs.sampled)}"
+            )
+        if self._outputs.diagnostics or self._time_series.exists():
+            self._check_time_series(latest_step)
+        return _snapshot_indices(self._outputs.path)[-1] + 1
+
+    def _check_time_series(self, latest_step: int) -> None:
         with h5py.File(self._time_series, "r") as series:
             stored = set(series) - set(RESERVED_NAMES)
             steps = _read(series, "step") if "step" in series else torch.zeros(0)
@@ -268,12 +280,6 @@ class OutputWriter:
                 f"the time series holds the diagnostics {sorted(stored)}, "
                 f"expected {sorted(self._outputs.diagnostics)}"
             )
-        if sampled != set(self._outputs.sampled):
-            raise ValueError(
-                f"the latest snapshot holds the sampled diagnostics "
-                f"{sorted(sampled)}, expected {sorted(self._outputs.sampled)}"
-            )
-        return _snapshot_indices(self._outputs.path)[-1] + 1
 
     def _columns(self) -> dict[str, torch.Tensor]:
         if not self._steps:
