@@ -7,7 +7,10 @@ from typing import override
 import torch
 
 from specflow.catalogue.base import Context, Diagnostic, Field, Physical, Spectral
+from specflow.catalogue.leaves import Constant
 from specflow.catalogue.operators import ToPhysical
+from specflow.mesh import Mesh
+from specflow.processing import diagnostics
 
 
 @dataclass(frozen=True)
@@ -80,3 +83,341 @@ class BudgetSpectral(Field[Spectral]):
         component_axis = -context.mesh.dimension - 1
         product_spectral = torch.mul(inputs[0].conj(), inputs[1])
         return product_spectral.real.sum(dim=component_axis)
+
+
+@dataclass(frozen=True)
+class FluctuationKineticEnergyPhysical(Field[Physical]):
+    r"""The kinetic energy of the fluctuation, $\tfrac12 u'_i u'_i$, at mesh points."""
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (ToPhysical(self.velocity),)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        d = mesh.dimension
+        velocity_physical = inputs[0]
+        mean = mesh.decomposition.sum(velocity_physical).div_(mesh.points**d)
+        fluctuation_physical = velocity_physical - mean.reshape(*mean.shape, *d * (1,))
+        return fluctuation_physical.square_().sum(dim=-d - 1).mul_(0.5)
+
+
+@dataclass(frozen=True)
+class FluctuationKineticEnergySpectral(Field[Spectral]):
+    r"""The kinetic energy of the fluctuation per mode, $\tfrac12 |\hat u_i|^2$.
+
+    It vanishes on the mean mode.
+    """
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Spectral]:
+        return Spectral
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        squares_spectral = inputs[0].abs().square_().sum(dim=-mesh.dimension - 1)
+        return squares_spectral.mul_(mesh.wavenumbers_squared != 0).mul_(0.5)
+
+
+@dataclass(frozen=True)
+class GradientPhysical(Field[Physical]):
+    r"""The gradient $\partial_j f_i$ of a field at the mesh points.
+
+    $j$ is the last component axis.
+    """
+
+    field: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.field,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        return mesh.decomposition.to_physical(mesh.gradient(inputs[0]))
+
+
+@dataclass(frozen=True)
+class DissipationPhysical(Field[Physical]):
+    r"""The dissipation $2 \nu S_{ij} S_{ij}$ at the mesh points.
+
+    $S_{ij} = \tfrac12 (\partial_j u_i + \partial_i u_j)$ is the strain rate.
+    """
+
+    velocity: Field[Spectral]
+    viscosity: Constant
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (GradientPhysical(self.velocity), self.viscosity)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        gradient_physical, viscosity = inputs
+        d = context.mesh.dimension
+        component_dims = (-d - 2, -d - 1)
+        twice_strain_physical = gradient_physical + gradient_physical.transpose(
+            *component_dims
+        )
+        squares_physical = twice_strain_physical.square_().sum(dim=component_dims)
+        return squares_physical.mul_(viscosity).mul_(0.5)
+
+
+@dataclass(frozen=True)
+class PseudoDissipationPhysical(Field[Physical]):
+    r"""The pseudo-dissipation at the mesh points.
+
+    It is $\nu \, \partial_j u_i \, \partial_j u_i$.
+    """
+
+    velocity: Field[Spectral]
+    viscosity: Constant
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (GradientPhysical(self.velocity), self.viscosity)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        gradient_physical, viscosity = inputs
+        d = context.mesh.dimension
+        squares_physical = gradient_physical.square().sum(dim=(-d - 2, -d - 1))
+        return squares_physical.mul_(viscosity)
+
+
+@dataclass(frozen=True)
+class PseudoDissipationSpectral(Field[Spectral]):
+    r"""The pseudo-dissipation per mode, $\nu |\widehat{\partial_j u_i}|^2$."""
+
+    velocity: Field[Spectral]
+    viscosity: Constant
+
+    @property
+    @override
+    def space(self) -> type[Spectral]:
+        return Spectral
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity, self.viscosity)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        velocity_spectral, viscosity = inputs
+        mesh = context.mesh
+        d = mesh.dimension
+        gradient_spectral = mesh.gradient(velocity_spectral)
+        squares_spectral = gradient_spectral.abs().square_().sum(dim=(-d - 2, -d - 1))
+        return squares_spectral.mul_(viscosity)
+
+
+@dataclass(frozen=True)
+class VorticityPhysical(Field[Physical]):
+    r"""The vorticity $\omega$ at the mesh points, a scalar in 2D, a vector in 3D."""
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        return mesh.decomposition.to_physical(_vorticity_spectral(mesh, inputs[0]))
+
+
+@dataclass(frozen=True)
+class EnstrophyPhysical(Field[Physical]):
+    r"""The enstrophy $\tfrac12 \omega^2$ at the mesh points, in 2D or 3D."""
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (VorticityPhysical(self.velocity),)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return _half_square(context.mesh, inputs[0])
+
+
+@dataclass(frozen=True)
+class EnstrophySpectral(Field[Spectral]):
+    r"""The enstrophy per mode, $\tfrac12 |\hat\omega|^2$, in 2D or 3D."""
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Spectral]:
+        return Spectral
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        return _half_square(mesh, _vorticity_spectral(mesh, inputs[0]).abs())
+
+
+@dataclass(frozen=True)
+class InjectionRatePhysical(Field[Physical]):
+    r"""The injection rate $u_i f_i$ of a contribution $f_i$ at the mesh points."""
+
+    velocity: Field[Spectral]
+    contribution: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (ToPhysical(self.velocity), ToPhysical(self.contribution))
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        component_axis = -context.mesh.dimension - 1
+        return torch.mul(inputs[0], inputs[1]).sum(dim=component_axis)
+
+
+@dataclass(frozen=True)
+class DivergencePhysical(Field[Physical]):
+    r"""The divergence $\partial_i u_i$ at the mesh points."""
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        return mesh.decomposition.to_physical(mesh.divergence(inputs[0]))
+
+
+@dataclass(frozen=True)
+class LongitudinalDerivativesPhysical(Field[Physical]):
+    r"""The longitudinal derivatives $\partial_i u_i$, unsummed, at the mesh points.
+
+    The component axis holds one derivative per component.
+    """
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return diagnostics.longitudinal_derivatives(context.mesh, inputs[0])
+
+
+@dataclass(frozen=True)
+class TransverseDerivativesPhysical(Field[Physical]):
+    r"""The transverse derivatives $\partial_j u_i$, $i \ne j$, at the mesh points.
+
+    The pairs lie on one component axis of size $d (d - 1)$, in row-major order of
+    $(i, j)$.
+    """
+
+    velocity: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Physical]:
+        return Physical
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return diagnostics.transverse_derivatives(context.mesh, inputs[0])
+
+
+def _vorticity_spectral(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
+    if mesh.dimension == 2:
+        return mesh.curl_2d(velocity_spectral)
+    if mesh.dimension == 3:
+        return mesh.curl_3d(velocity_spectral)
+    raise ValueError(f"the vorticity needs a 2D or 3D mesh, got {mesh.dimension}D")
+
+
+def _half_square(mesh: Mesh, vorticity: torch.Tensor) -> torch.Tensor:
+    squares = vorticity.square()
+    if mesh.dimension == 3:
+        squares = squares.sum(dim=-4)
+    return squares.mul_(0.5)
