@@ -1,6 +1,6 @@
 """The operators of the catalogue: functions of a field."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import override
 
@@ -14,6 +14,8 @@ from specflow.catalogue.base import (
     Scalar,
     Spectral,
 )
+from specflow.mesh import Mesh
+from specflow.processing.distributions import histogram, raw_moments
 
 
 @dataclass(frozen=True)
@@ -79,3 +81,117 @@ class Average(Scalar):
         if self.field.space is Spectral:
             return mesh.decomposition.sum(inputs[0] * mesh.parseval_weights)
         return mesh.decomposition.sum(inputs[0]).div_(mesh.points**mesh.dimension)
+
+
+@dataclass(frozen=True)
+class Moments(Scalar):
+    r"""The raw moments $\langle f^p \rangle$ of a field, for $p = 1, \dots, P$.
+
+    $P$ is ``order``. The order axis leads, $p = 1$ first, followed by the component
+    axes of the field.
+
+    Raises:
+        ValueError: The order is below one.
+    """
+
+    field: Field[Physical]
+    order: int = 4
+
+    def __post_init__(self) -> None:
+        if self.order < 1:
+            raise ValueError(f"moments need an order of at least 1, got {self.order}")
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.field,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return raw_moments(context.mesh, inputs[0], self.order)
+
+
+@dataclass(frozen=True)
+class Histogram(Scalar):
+    """The integer counts of a field over uniform bins between two bounds.
+
+    The bins form a last axis, after an underflow count and before an overflow
+    count; their edges are an attribute.
+
+    Raises:
+        ValueError: The bounds are out of order, or there is no bin.
+    """
+
+    field: Field[Physical]
+    lower: float
+    upper: float
+    bins: int
+
+    def __post_init__(self) -> None:
+        if not self.lower < self.upper:
+            raise ValueError(
+                f"histogram bounds out of order: lower {self.lower}, upper {self.upper}"
+            )
+        if self.bins < 1:
+            raise ValueError(f"a histogram needs at least 1 bin, got {self.bins}")
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.field,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        edges = self._edges(mesh.dtype, mesh.device)
+        return histogram(mesh, inputs[0], edges)
+
+    @property
+    @override
+    def attributes(self) -> Mapping[str, float | tuple[float, ...]]:
+        return {"edges": tuple(self._edges(torch.float64, None).tolist())}
+
+    def _edges(self, dtype: torch.dtype, device: torch.device | None) -> torch.Tensor:
+        return torch.linspace(
+            self.lower, self.upper, self.bins + 1, dtype=dtype, device=device
+        )
+
+
+@dataclass(frozen=True)
+class Slice(Diagnostic):
+    """A field at one index of one spatial axis, gathered on rank 0.
+
+    Its axis and index are attributes. Being one spatial axis short, it is neither
+    a field nor a scalar, and no operator takes it.
+    """
+
+    field: Field[Physical]
+    axis: int
+    index: int
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.field,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        mesh = context.mesh
+        gathered = mesh.decomposition.gather(inputs[0])
+        return gathered.select(self.axis - mesh.dimension, self.index).clone()
+
+    @property
+    @override
+    def attributes(self) -> Mapping[str, float | tuple[float, ...]]:
+        return {"axis": self.axis, "index": self.index}
+
+    @override
+    def misfits(self, mesh: Mesh) -> tuple[str, ...]:
+        found: list[str] = []
+        if not 0 <= self.axis < mesh.dimension:
+            found.append(f"slice axis {self.axis} is outside a {mesh.dimension}D mesh")
+        if not 0 <= self.index < mesh.points:
+            found.append(
+                f"slice index {self.index} is outside a mesh of {mesh.points} points"
+            )
+        return tuple(found)

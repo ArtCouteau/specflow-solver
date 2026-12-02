@@ -9,7 +9,7 @@ over the shells, and a scalar.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import torch
@@ -69,6 +69,15 @@ class Diagnostic(ABC):
     @abstractmethod
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         """Return the value, from the values of the inputs and the context."""
+
+    @property
+    def attributes(self) -> Mapping[str, float | tuple[float, ...]]:
+        """What reading the value needs besides its constants, by attribute name."""
+        return {}
+
+    def misfits(self, mesh: Mesh) -> tuple[str, ...]:
+        """Describe each parameter that does not fit the mesh, checked before step 0."""
+        return ()
 
 
 class Field[S: Physical | Spectral](Diagnostic):

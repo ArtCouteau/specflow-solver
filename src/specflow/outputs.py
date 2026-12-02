@@ -180,7 +180,7 @@ class OutputWriter:
         self._mesh = mesh
         self._equation_list = tuple(equations)
         self._equations = {equation.variable: equation.name for equation in equations}
-        self._plan = catalogue.resolve(outputs.expressions, equations)
+        self._plan = catalogue.resolve(outputs.expressions, equations, mesh)
         if outputs.expressions:
             logger.info(str(self._plan))
         self._writes = mesh.decomposition.rank == 0
@@ -273,6 +273,7 @@ class OutputWriter:
                         f"diagnostics/{name}", data=tensor.numpy()
                     )
                     dataset.attrs.update(self._outputs.constants[name])
+                    dataset.attrs.update(self._outputs.expressions[name].attributes)
                 for name, tensor in self._shells.items():
                     snapshot.create_dataset(f"shells/{name}", data=tensor.numpy())
         self._index += 1

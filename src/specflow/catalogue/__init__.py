@@ -11,7 +11,14 @@ from specflow.catalogue.base import (
 )
 from specflow.catalogue.fields import KineticEnergyPhysical, KineticEnergySpectral
 from specflow.catalogue.leaves import Constant, Contribution, Time, Variable
-from specflow.catalogue.operators import Average, ToPhysical, ToSpectral
+from specflow.catalogue.operators import (
+    Average,
+    Histogram,
+    Moments,
+    Slice,
+    ToPhysical,
+    ToSpectral,
+)
 from specflow.catalogue.replacements import REPLACEMENTS, Replacement
 from specflow.catalogue.resolution import Plan, constants, resolve
 
@@ -23,13 +30,16 @@ __all__ = [
     "Contribution",
     "Diagnostic",
     "Field",
+    "Histogram",
     "KineticEnergyPhysical",
     "KineticEnergySpectral",
+    "Moments",
     "Physical",
     "Plan",
     "Profile",
     "Replacement",
     "Scalar",
+    "Slice",
     "Spectral",
     "Time",
     "ToPhysical",
