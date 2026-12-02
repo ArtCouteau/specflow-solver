@@ -46,11 +46,21 @@ class Shells:
         )
 
 
+def spectrum(shells: Shells, quantity_spectral: torch.Tensor) -> torch.Tensor:
+    r"""Return the spectrum of a quantity per mode $Q(n)$, whose mean is $\sum_n Q(n)$.
+
+    The quantity is given on the half-spectrum, its Hermitian partners counted by the
+    Parseval weights.
+    """
+    weighted_spectral = quantity_spectral * shells.mesh.parseval_weights
+    return _shell_sum(shells, weighted_spectral)
+
+
 def energy_spectrum(shells: Shells, velocity_spectral: torch.Tensor) -> torch.Tensor:
     r"""Return the energy spectrum $E(\kappa_m)$, of $\tfrac12 |\hat u_i|^2$."""
     mesh = shells.mesh
     density_spectral = velocity_spectral.abs().square_().sum(dim=-mesh.dimension - 1)
-    return _shell_sum(shells, density_spectral.mul_(mesh.parseval_weights).mul_(0.5))
+    return spectrum(shells, density_spectral.mul_(0.5))
 
 
 def budget_spectrum(
@@ -65,7 +75,7 @@ def budget_spectrum(
     mesh = shells.mesh
     product_spectral = torch.mul(velocity_spectral.conj(), contribution_spectral)
     density_spectral = product_spectral.real.sum(dim=-mesh.dimension - 1)
-    return _shell_sum(shells, density_spectral.mul_(mesh.parseval_weights))
+    return spectrum(shells, density_spectral)
 
 
 def flux(shells: Shells, budget: torch.Tensor) -> torch.Tensor:

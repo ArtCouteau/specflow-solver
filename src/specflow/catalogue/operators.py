@@ -11,9 +11,11 @@ from specflow.catalogue.base import (
     Diagnostic,
     Field,
     Physical,
+    Profile,
     Scalar,
     Spectral,
 )
+from specflow.processing import spectra
 
 
 @dataclass(frozen=True)
@@ -79,3 +81,43 @@ class Average(Scalar):
         if self.field.space is Spectral:
             return mesh.decomposition.sum(inputs[0] * mesh.parseval_weights)
         return mesh.decomposition.sum(inputs[0]).div_(mesh.points**mesh.dimension)
+
+
+@dataclass(frozen=True)
+class Spectrum(Profile):
+    r"""The spectrum of a quantity per mode, a density in $\kappa$ over the shells.
+
+    Its sum over the shells times $\Delta\kappa$ is the average of the quantity, and
+    it keeps the component axes.
+    """
+
+    field: Field[Spectral]
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.field,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return spectra.spectrum(context.shells, inputs[0])
+
+
+@dataclass(frozen=True)
+class Flux(Profile):
+    r"""The flux $-\sum_{m' \le m} B(\kappa_{m'}) \, \Delta\kappa$ of a profile $B$.
+
+    The value of shell $m$ belongs to its upper edge $(m + \tfrac12) \, \Delta\kappa$,
+    and is positive outward.
+    """
+
+    profile: Profile
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.profile,)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        return spectra.flux(context.shells, inputs[0])

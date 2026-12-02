@@ -9,13 +9,13 @@ from collections.abc import Callable
 
 from specflow.catalogue.base import Diagnostic
 from specflow.catalogue.fields import (
+    BudgetSpectral,
     DissipationPhysical,
     EnstrophyPhysical,
     EnstrophySpectral,
     FluctuationKineticEnergyPhysical,
     FluctuationKineticEnergySpectral,
     InjectionRatePhysical,
-    InjectionRateSpectral,
     KineticEnergyPhysical,
     KineticEnergySpectral,
     PseudoDissipationPhysical,
@@ -70,7 +70,7 @@ def parseval_injection_rate(expression: Diagnostic) -> Diagnostic | None:
         case Average(
             field=InjectionRatePhysical(velocity=velocity, contribution=contribution)
         ):
-            return Average(InjectionRateSpectral(velocity, contribution))
+            return Average(BudgetSpectral(velocity, contribution))
         case _:
             return None
 

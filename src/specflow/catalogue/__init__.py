@@ -10,6 +10,7 @@ from specflow.catalogue.base import (
     Spectral,
 )
 from specflow.catalogue.fields import (
+    BudgetSpectral,
     DissipationPhysical,
     DivergencePhysical,
     EnstrophyPhysical,
@@ -18,7 +19,6 @@ from specflow.catalogue.fields import (
     FluctuationKineticEnergySpectral,
     GradientPhysical,
     InjectionRatePhysical,
-    InjectionRateSpectral,
     KineticEnergyPhysical,
     KineticEnergySpectral,
     LongitudinalDerivativesPhysical,
@@ -28,13 +28,20 @@ from specflow.catalogue.fields import (
     VorticityPhysical,
 )
 from specflow.catalogue.leaves import Constant, Contribution, Time, Variable
-from specflow.catalogue.operators import Average, ToPhysical, ToSpectral
+from specflow.catalogue.operators import (
+    Average,
+    Flux,
+    Spectrum,
+    ToPhysical,
+    ToSpectral,
+)
 from specflow.catalogue.replacements import REPLACEMENTS, Replacement
 from specflow.catalogue.resolution import Plan, constants, resolve
 
 __all__ = [
     "REPLACEMENTS",
     "Average",
+    "BudgetSpectral",
     "Constant",
     "Context",
     "Contribution",
@@ -46,9 +53,9 @@ __all__ = [
     "Field",
     "FluctuationKineticEnergyPhysical",
     "FluctuationKineticEnergySpectral",
+    "Flux",
     "GradientPhysical",
     "InjectionRatePhysical",
-    "InjectionRateSpectral",
     "KineticEnergyPhysical",
     "KineticEnergySpectral",
     "LongitudinalDerivativesPhysical",
@@ -60,6 +67,7 @@ __all__ = [
     "Replacement",
     "Scalar",
     "Spectral",
+    "Spectrum",
     "Time",
     "ToPhysical",
     "ToSpectral",

@@ -58,6 +58,34 @@ class KineticEnergySpectral(Field[Spectral]):
 
 
 @dataclass(frozen=True)
+class BudgetSpectral(Field[Spectral]):
+    r"""The budget per mode $\mathrm{Re}(\hat u_i^* \hat c_i)$ of a contribution $c$.
+
+    Its average is the contribution's share of the rate of change of the kinetic
+    energy, and its spectrum the contribution's budget spectrum.
+    """
+
+    velocity: Field[Spectral]
+    contribution: Field[Spectral]
+
+    @property
+    @override
+    def space(self) -> type[Spectral]:
+        return Spectral
+
+    @property
+    @override
+    def inputs(self) -> tuple[Diagnostic, ...]:
+        return (self.velocity, self.contribution)
+
+    @override
+    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
+        component_axis = -context.mesh.dimension - 1
+        product_spectral = torch.mul(inputs[0].conj(), inputs[1])
+        return product_spectral.real.sum(dim=component_axis)
+
+
+@dataclass(frozen=True)
 class FluctuationKineticEnergyPhysical(Field[Physical]):
     r"""The kinetic energy of the fluctuation, $\tfrac12 u'_i u'_i$, at mesh points."""
 
@@ -307,30 +335,6 @@ class InjectionRatePhysical(Field[Physical]):
     def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
         component_axis = -context.mesh.dimension - 1
         return torch.mul(inputs[0], inputs[1]).sum(dim=component_axis)
-
-
-@dataclass(frozen=True)
-class InjectionRateSpectral(Field[Spectral]):
-    r"""The injection rate per mode of a contribution, $\Re(\hat u_i^* \hat f_i)$."""
-
-    velocity: Field[Spectral]
-    contribution: Field[Spectral]
-
-    @property
-    @override
-    def space(self) -> type[Spectral]:
-        return Spectral
-
-    @property
-    @override
-    def inputs(self) -> tuple[Diagnostic, ...]:
-        return (self.velocity, self.contribution)
-
-    @override
-    def compute(self, inputs: Sequence[torch.Tensor], context: Context) -> torch.Tensor:
-        component_axis = -context.mesh.dimension - 1
-        product = torch.mul(inputs[0].conj(), inputs[1]).real
-        return product.sum(dim=component_axis)
 
 
 @dataclass(frozen=True)
