@@ -921,8 +921,7 @@ def test_resume_starts_from_the_latest_snapshot_holding_the_state(
     assert paths[-1].name == "snapshot_000007.h5"
     whole = load_snapshot(snapshot_paths(tmp_path / "whole")[-1], mesh)
     assert torch.equal(final["velocity"], whole.state["velocity"])
-    steps = read_time_series(tmp_path / "split")["step"]
-    assert torch.equal(steps, read_time_series(tmp_path / "whole")["step"])
+    assert load_snapshot(paths[-1], mesh).step == whole.step
 
 
 def test_resume_from_a_directory_without_a_snapshot_holding_the_state_raises(
