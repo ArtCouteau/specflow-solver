@@ -1,5 +1,10 @@
 import math
+import subprocess
+import sys
+from pathlib import Path
 
+import h5py
+import pytest
 import torch
 
 from specflow import flows
@@ -7,12 +12,33 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep
 from specflow.mesh import Mesh
+from specflow.outputs import TIME_SERIES_NAME
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
 POINTS = 16
 DIFFUSIVITY = 0.5
 AMPLITUDES = {1: 1.0, 2: -0.5, 3: 0.25}
+CASE = Path(__file__).resolve().parents[1] / "cases" / "diffusion_1d.py"
+CASE_TIMES = [0.0, 0.5, 1.0, 1.5, 2.0]
+CASE_STEPS = [0, 10, 20, 30, 40]
+
+
+@pytest.fixture(scope="module")
+def case_output(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("diffusion_1d") / "output"
+    subprocess.run(
+        [sys.executable, str(CASE), "--output", str(path)],
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
+def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
+    dataset = file[name]
+    assert isinstance(dataset, h5py.Dataset)
+    return torch.as_tensor(dataset[()])
 
 
 def make_mesh() -> Mesh:
@@ -49,3 +75,23 @@ def test_rk4_converges_at_fourth_order() -> None:
     fine = run(RK4, 0.01, 0.8)
 
     assert abs(math.log2(coarse / fine) - 4) <= 0.1
+
+
+def test_the_case_writes_its_error_into_each_snapshot(case_output: Path) -> None:
+    paths = sorted(case_output.glob("snapshot_*.h5"))
+
+    assert len(paths) == len(CASE_TIMES)
+    for path in paths:
+        with h5py.File(path, "r") as snapshot:
+            group = snapshot["diagnostics"]
+            assert isinstance(group, h5py.Group)
+            assert sorted(group) == ["error"]
+            assert read_dataset(snapshot, "diagnostics/error").item() <= 1e-12
+
+
+def test_the_case_builds_its_time_series_from_the_snapshots(case_output: Path) -> None:
+    with h5py.File(case_output / TIME_SERIES_NAME, "r") as series:
+        assert sorted(series) == ["error", "step", "time"]
+        assert read_dataset(series, "time").tolist() == CASE_TIMES
+        assert read_dataset(series, "step").tolist() == CASE_STEPS
+        assert read_dataset(series, "error").abs().max().item() <= 1e-12
