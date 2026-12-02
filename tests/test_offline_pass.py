@@ -1,5 +1,6 @@
 import math
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import override
@@ -14,13 +15,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import (
-    Outputs,
-    Snapshot,
-    SnapshotDiagnostics,
-    load_snapshot,
-    process_snapshots,
-)
+from specflow.outputs import Outputs, load_snapshot, snapshots
 from specflow.processing import diagnostics, spectra
 from specflow.processing.spectra import Shells
 from specflow.simulation import Simulation
@@ -75,36 +70,28 @@ def snapshot_paths(directory: Path) -> list[Path]:
     return sorted(directory.glob("snapshot_*.h5"))
 
 
-def energies(mesh: Mesh) -> SnapshotDiagnostics:
+def write_energies(
+    directory: Path, mesh: Mesh, indices: Iterable[int] | None = None
+) -> None:
     shells = Shells(mesh)
-
-    def compute(snapshot: Snapshot) -> dict[str, torch.Tensor]:
+    for snapshot in snapshots(directory, mesh, indices):
         velocity_spectral = snapshot.state["velocity"]
-        return {
-            "kinetic_energy": diagnostics.kinetic_energy(mesh, velocity_spectral),
-            "energy_spectrum": spectra.energy_spectrum(shells, velocity_spectral),
-            "sample_time": torch.tensor(snapshot.time),
-            "sample_step": torch.tensor(snapshot.step),
-        }
+        snapshot.write(
+            "kinetic_energy", diagnostics.kinetic_energy(mesh, velocity_spectral)
+        )
+        snapshot.write(
+            "energy_spectrum", spectra.energy_spectrum(shells, velocity_spectral)
+        )
+        snapshot.write("sample_time", torch.tensor(snapshot.time))
+        snapshot.write("sample_step", torch.tensor(snapshot.step))
 
-    return compute
 
-
-def dissipation(mesh: Mesh) -> SnapshotDiagnostics:
-    def compute(snapshot: Snapshot) -> dict[str, torch.Tensor]:
+def write_dissipation(directory: Path, mesh: Mesh) -> None:
+    for snapshot in snapshots(directory, mesh):
         velocity_spectral = snapshot.state["velocity"]
-        return {
-            "dissipation": diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
-        }
-
-    return compute
-
-
-def returning(name: str) -> SnapshotDiagnostics:
-    def compute(snapshot: Snapshot) -> dict[str, torch.Tensor]:
-        return {name: torch.zeros(())}
-
-    return compute
+        snapshot.write(
+            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
+        )
 
 
 def read_diagnostics(path: Path) -> dict[str, torch.Tensor]:
@@ -160,7 +147,7 @@ def test_each_snapshot_gains_the_diagnostics_of_its_state(tmp_path: Path) -> Non
     mesh = make_mesh()
     paths = run(mesh, tmp_path)
 
-    process_snapshots(tmp_path, mesh, energies(mesh))
+    write_energies(tmp_path, mesh)
 
     assert len(paths) == 5
     shells = Shells(mesh)
@@ -188,7 +175,7 @@ def test_each_diagnostic_carries_the_commit_of_the_code(tmp_path: Path) -> None:
     mesh = make_mesh()
     paths = run(mesh, tmp_path, 0.5)
 
-    process_snapshots(tmp_path, mesh, dissipation(mesh))
+    write_dissipation(tmp_path, mesh)
 
     for path in paths:
         assert read_commits(path) == {"dissipation": head_commit()}
@@ -238,15 +225,15 @@ def test_a_forcing_budget_spectrum_comes_from_the_stochastic_processes(
     before = [contents(path) for path in paths]
     offline_forcing = make_forcing(mesh)
 
-    def offline(snapshot: Snapshot) -> dict[str, torch.Tensor]:
+    for snapshot in snapshots(tmp_path / "offline", mesh):
         saved = snapshot.stochastic_processes["forcing"]
         offline_forcing.stochastic_processes[0].resume(saved)
-        spectrum = forcing_budget_spectrum(
-            shells, offline_forcing, snapshot.state, snapshot.time
+        snapshot.write(
+            "forcing_budget_spectrum",
+            forcing_budget_spectrum(
+                shells, offline_forcing, snapshot.state, snapshot.time
+            ),
         )
-        return {"forcing_budget_spectrum": spectrum}
-
-    process_snapshots(tmp_path / "offline", mesh, offline)
 
     assert len(paths) == len(references) == 4
     for path, reference, held in zip(paths, references, before, strict=True):
@@ -260,10 +247,10 @@ def test_a_forcing_budget_spectrum_comes_from_the_stochastic_processes(
 def test_a_second_pass_adds_new_names(tmp_path: Path) -> None:
     mesh = make_mesh()
     paths = run(mesh, tmp_path)
-    process_snapshots(tmp_path, mesh, energies(mesh))
+    write_energies(tmp_path, mesh)
     first = [read_diagnostics(path) for path in paths]
 
-    process_snapshots(tmp_path, mesh, dissipation(mesh))
+    write_dissipation(tmp_path, mesh)
 
     for path, held in zip(paths, first, strict=True):
         stored = read_diagnostics(path)
@@ -274,43 +261,48 @@ def test_a_second_pass_adds_new_names(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("name", "match"),
-    [
-        ("held", "already holds"),
-        ("time", "reserved"),
-        ("step", "reserved"),
-        ("energy/total", "'/'"),
-    ],
+    [("time", "reserved"), ("step", "reserved"), ("energy/total", "'/'")],
 )
-def test_a_refused_name_writes_nothing(tmp_path: Path, name: str, match: str) -> None:
-    mesh = make_mesh()
-    paths = run(mesh, tmp_path)
-    process_snapshots(tmp_path, mesh, returning("held"), indices=[len(paths) - 1])
-
-    def with_name(snapshot: Snapshot) -> dict[str, torch.Tensor]:
-        return {"dissipation": torch.zeros(()), name: torch.zeros(())}
-
-    with pytest.raises(ValueError, match=match):
-        process_snapshots(tmp_path, mesh, with_name)
-
-    assert [read_diagnostics(path).keys() for path in paths] == 4 * [set()] + [{"held"}]
-
-
-def test_a_snapshot_returning_other_names_than_the_first_raises(
-    tmp_path: Path,
+def test_a_refused_name_keeps_the_earlier_writes(
+    tmp_path: Path, name: str, match: str
 ) -> None:
     mesh = make_mesh()
     paths = run(mesh, tmp_path)
 
-    def changing(snapshot: Snapshot) -> dict[str, torch.Tensor]:
-        name = "early" if snapshot.time < 0.6 else "late"
-        return {name: torch.zeros(())}
+    with pytest.raises(ValueError, match=match):
+        for snapshot in snapshots(tmp_path, mesh):
+            snapshot.write("dissipation", torch.zeros(()))
+            snapshot.write(name, torch.zeros(()))
 
-    with pytest.raises(ValueError, match="snapshot_000003.*'late'.*'early'"):
-        process_snapshots(tmp_path, mesh, changing)
+    stored = [read_diagnostics(path).keys() for path in paths]
+    assert stored == [{"dissipation"}] + 4 * [set()]
 
-    assert [read_diagnostics(path).keys() for path in paths] == 3 * [{"early"}] + 2 * [
-        set()
-    ]
+
+def test_a_name_a_snapshot_holds_is_refused_at_that_snapshot(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    paths = run(mesh, tmp_path)
+    for snapshot in snapshots(tmp_path, mesh, [3]):
+        snapshot.write("held", torch.ones(()))
+
+    with pytest.raises(ValueError, match="snapshot_000003.*already holds.*'held'"):
+        for snapshot in snapshots(tmp_path, mesh):
+            snapshot.write("held", torch.zeros(()))
+
+    stored = [read_diagnostics(path) for path in paths]
+    assert [values.keys() for values in stored] == 4 * [{"held"}] + [set()]
+    assert [values["held"].item() for values in stored[:4]] == [0, 0, 0, 1]
+
+
+def test_a_name_written_twice_to_a_snapshot_is_refused(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    paths = run(mesh, tmp_path, 0.5)
+
+    with pytest.raises(ValueError, match="already holds"):
+        for snapshot in snapshots(tmp_path, mesh):
+            snapshot.write("dissipation", torch.ones(()))
+            snapshot.write("dissipation", torch.zeros(()))
+
+    assert read_diagnostics(paths[0]) == {"dissipation": torch.ones(())}
 
 
 def test_a_chosen_subset_of_snapshots_leaves_the_others_untouched(
@@ -323,7 +315,7 @@ def test_a_chosen_subset_of_snapshots_leaves_the_others_untouched(
     paths = snapshot_paths(tmp_path)
     before = [path.read_bytes() for path in paths]
 
-    process_snapshots(tmp_path, mesh, energies(mesh), indices=range(3, 5))
+    write_energies(tmp_path, mesh, range(3, 5))
 
     assert [path.read_bytes() for path in paths[:3]] == before[:3]
     for index in (3, 4):
@@ -336,7 +328,7 @@ def test_a_missing_snapshot_raises(tmp_path: Path) -> None:
     run(mesh, tmp_path)
 
     with pytest.raises(FileNotFoundError, match="snapshot_000007"):
-        process_snapshots(tmp_path, mesh, energies(mesh), indices=[2, 7])
+        write_energies(tmp_path, mesh, [2, 7])
 
     assert read_diagnostics(tmp_path / "snapshot_000002.h5") == {}
 
@@ -355,15 +347,22 @@ def test_only_rank_0_writes_while_every_rank_computes(tmp_path: Path) -> None:
     mesh = Mesh(POINTS, LENGTH, 1, OtherRankDecomposition(POINTS, 1))
     times: list[float] = []
 
-    def recording(snapshot: Snapshot) -> dict[str, torch.Tensor]:
+    for snapshot in snapshots(tmp_path, mesh):
         times.append(snapshot.time)
-        return {
-            "kinetic_energy": diagnostics.kinetic_energy(
-                mesh, snapshot.state["velocity"]
-            )
-        }
-
-    process_snapshots(tmp_path, mesh, recording)
+        snapshot.write(
+            "kinetic_energy",
+            diagnostics.kinetic_energy(mesh, snapshot.state["velocity"]),
+        )
 
     assert times == [index * INTERVAL for index in range(5)]
     assert [path.read_bytes() for path in paths] == before
+
+
+def test_a_rank_other_than_0_refuses_as_rank_0_does(tmp_path: Path) -> None:
+    run(make_mesh(), tmp_path, 0.5)
+    mesh = Mesh(POINTS, LENGTH, 1, OtherRankDecomposition(POINTS, 1))
+
+    with pytest.raises(ValueError, match="already holds"):
+        for snapshot in snapshots(tmp_path, mesh):
+            snapshot.write("dissipation", torch.zeros(()))
+            snapshot.write("dissipation", torch.zeros(()))
