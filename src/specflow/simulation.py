@@ -35,9 +35,10 @@ class Simulation:
     of the snapshot interval and the end of each run; the integrator lands on them
     exactly, so that a resumed run lands on the times of the uninterrupted one. A
     snapshot stores the time step the integrator proposed from its state.
-    Each stochastic process the terms read is advanced once after every step, and
-    every snapshot stores it. A fresh run with outputs always writes a snapshot at
-    time 0. A run computes no diagnostic: the offline pass does, from the snapshots.
+    Each stochastic process the terms read is advanced once after every step, before
+    the online pass evaluates the requests of the outputs at the step's end, and every
+    snapshot stores it. A fresh run with outputs always writes a snapshot at time 0,
+    and evaluates its requests at step 0.
     """
 
     def __init__(
@@ -64,8 +65,8 @@ class Simulation:
         tensors.
 
         Raises:
-            ValueError: ``end`` is before 0, or the state does not match the
-                equations and the mesh.
+            ValueError: ``end`` is before 0, the state does not match the
+                equations and the mesh, or a request of the outputs is invalid.
         """
         _check_end(0.0, end)
         self._check_state(state)
@@ -81,8 +82,9 @@ class Simulation:
         Raises:
             ValueError: The simulation has no outputs, ``end`` is before the
                 snapshot's time, a variable is stored under another equation's name,
-                a stochastic process is missing from the snapshot, or the snapshot
-                holds a stochastic process that no term reads.
+                a stochastic process is missing from the snapshot, the snapshot
+                holds a stochastic process that no term reads, a request of the
+                outputs is invalid, or the time series holds other requests.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -101,9 +103,6 @@ class Simulation:
             snapshot.stochastic_processes,
         )
         return self._integrate(start, end)
-
-    def _equation_names(self) -> dict[str, str]:
-        return {equation.variable: equation.name for equation in self.equations}
 
     def _check_consistency(self) -> dict[str, tuple[int, ...] | None]:
         names: set[str] = set()
@@ -200,7 +199,7 @@ class Simulation:
         writer: OutputWriter | None = None
         stops: Iterable[float] = [end]
         if outputs is not None:
-            writer = outputs.open(self.mesh, self._equation_names(), resumed)
+            writer = outputs.open(self.mesh, self.equations, resumed)
             interval = outputs.snapshot_interval
             stops = _output_times(start.time, end, interval, resumed)
         for process in self._processes:
@@ -212,6 +211,8 @@ class Simulation:
         time, step = start.time, start.step
         integrator.setup(self.equations, state, start.time_step, time=time, step=step)
         wall_start, step_start = clock.perf_counter(), step
+        if writer is not None and not resumed:
+            writer.sample(state, time, step)
         for stop in stops:
             while time < stop:
                 taken = integrator.step(time, stop)
@@ -220,6 +221,8 @@ class Simulation:
                     process.advance(taken)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
+                if writer is not None:
+                    writer.sample(state, time, step)
             if writer is not None:
                 proposed = integrator.time_step
                 writer.write(state, self._saved(), time, step, proposed)
