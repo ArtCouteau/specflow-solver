@@ -1,6 +1,7 @@
 import math
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import h5py
@@ -24,15 +25,27 @@ CASE_TIMES = [0.0, 0.5, 1.0, 1.5, 2.0]
 CASE_STEPS = [0, 10, 20, 30, 40]
 
 
+@dataclass(frozen=True)
+class CaseRun:
+    output: Path
+    log: str
+
+
 @pytest.fixture(scope="module")
-def case_output(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def case_run(tmp_path_factory: pytest.TempPathFactory) -> CaseRun:
     path = tmp_path_factory.mktemp("diffusion_1d") / "output"
-    subprocess.run(
+    completed = subprocess.run(
         [sys.executable, str(CASE), "--output", str(path)],
         check=True,
         capture_output=True,
+        text=True,
     )
-    return path
+    return CaseRun(path, completed.stderr)
+
+
+@pytest.fixture(scope="module")
+def case_output(case_run: CaseRun) -> Path:
+    return case_run.output
 
 
 def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
@@ -80,18 +93,28 @@ def test_rk4_converges_at_fourth_order() -> None:
 def test_the_case_writes_its_error_into_each_snapshot(case_output: Path) -> None:
     paths = sorted(case_output.glob("snapshot_*.h5"))
 
-    assert len(paths) == len(CASE_TIMES)
-    for path in paths:
+    assert len(paths) == len(CASE_STEPS)
+    for path, step in zip(paths, CASE_STEPS, strict=True):
         with h5py.File(path, "r") as snapshot:
+            assert snapshot.attrs["step"] == step
             group = snapshot["diagnostics"]
             assert isinstance(group, h5py.Group)
             assert sorted(group) == ["error"]
             assert read_dataset(snapshot, "diagnostics/error").item() <= 1e-12
 
 
-def test_the_case_builds_its_time_series_from_the_snapshots(case_output: Path) -> None:
-    with h5py.File(case_output / TIME_SERIES_NAME, "r") as series:
-        assert sorted(series) == ["error", "step", "time"]
-        assert read_dataset(series, "time").tolist() == CASE_TIMES
-        assert read_dataset(series, "step").tolist() == CASE_STEPS
-        assert read_dataset(series, "error").abs().max().item() <= 1e-12
+def test_the_case_logs_its_error_at_each_output_time(case_run: CaseRun) -> None:
+    logged = [line for line in case_run.log.splitlines() if "relative error" in line]
+
+    expected: list[str] = []
+    for path in sorted(case_run.output.glob("snapshot_*.h5")):
+        with h5py.File(path, "r") as snapshot:
+            time = torch.as_tensor(snapshot.attrs["time"]).item()
+            error = read_dataset(snapshot, "diagnostics/error").item()
+        expected.append(f"relative error at t = {time:g}: {error:.3e}")
+    assert [line.split(": ", 1)[1] for line in logged] == expected
+    assert len(expected) == len(CASE_TIMES)
+
+
+def test_the_case_writes_no_time_series(case_output: Path) -> None:
+    assert not (case_output / TIME_SERIES_NAME).exists()
