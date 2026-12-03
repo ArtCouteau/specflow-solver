@@ -8,7 +8,15 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
 from specflow.processing import diagnostics
-from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum, flux
+from specflow.processing.spectra import (
+    Shells,
+    budget_spectrum,
+    energy_spectrum,
+    flux,
+    shell_counts,
+    shell_integral,
+    shell_wavenumbers,
+)
 from specflow.terms import Diffusion, DivergenceAdvection
 
 POINTS = 12
@@ -164,6 +172,13 @@ def test_the_shell_centres_are_multiples_of_the_shell_width(length: float) -> No
     torch.testing.assert_close(shells.wavenumbers, expected, rtol=TOLERANCE, atol=0)
 
 
+def test_the_shell_wavenumbers_and_counts_are_those_of_the_shells() -> None:
+    shells = Shells(make_mesh(3))
+
+    assert torch.equal(shell_wavenumbers(shells), shells.wavenumbers)
+    assert torch.equal(shell_counts(shells), shells.counts)
+
+
 @pytest.mark.parametrize("length", LENGTHS)
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(
@@ -279,7 +294,7 @@ def test_the_flux_is_minus_the_cumulative_budget_spectrum(length: float) -> None
     shells = Shells(mesh)
     budget = torch.randn(2, len(shells.wavenumbers), dtype=mesh.dtype)
 
-    pi = flux(shells, budget)
+    pi = flux(shells, spectrum=budget)
 
     expected = torch.zeros_like(budget)
     for shell in range(budget.shape[-1]):
@@ -317,3 +332,47 @@ def test_the_budget_spectrum_keeps_the_leading_axes_on_the_device() -> None:
     for index in range(2):
         single = budget_spectrum(shells, ensemble[index], advection_spectral[index])
         torch.testing.assert_close(budget[index], single, rtol=TOLERANCE, atol=0)
+
+
+@pytest.mark.parametrize("dimension", DIMENSIONS)
+def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension, 3.0)
+    shells = Shells(mesh)
+    velocity = velocity_spectral(mesh, 2, seed=0)
+    forcing = velocity_spectral(mesh, 2, seed=1)
+    budget = budget_spectrum(shells, velocity, field_spectral=forcing)
+
+    rate = shell_integral(shells, spectrum=budget)
+
+    to_physical = mesh.decomposition.to_physical
+    product_physical = to_physical(velocity) * to_physical(forcing)
+    spatial = tuple(range(-dimension, 0))
+    expected = product_physical.sum(-dimension - 1).mean(dim=spatial)
+    assert rate.shape == (2,)
+    assert rate.dtype == mesh.dtype
+    assert rate.device == mesh.device
+    assert_budget_close(rate, expected, expected)
+
+
+@pytest.mark.parametrize("phase", [0.0, 1.0, math.pi / 2, math.pi])
+def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known(
+    phase: float,
+) -> None:
+    mesh = make_mesh(3)
+    shells = Shells(mesh)
+    z = mesh.coordinates[2]
+    zero = torch.zeros_like(z)
+    velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
+    forcing_physical = torch.stack([0.4 * torch.cos(2 * z + phase), zero, zero])
+    budget = budget_spectrum(
+        shells,
+        mesh.decomposition.to_spectral(velocity_physical),
+        mesh.decomposition.to_spectral(forcing_physical),
+    )
+
+    rate = shell_integral(shells, budget)
+
+    expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
+    assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)

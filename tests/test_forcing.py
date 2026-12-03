@@ -11,7 +11,12 @@ from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.processing import diagnostics
-from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum
+from specflow.processing.spectra import (
+    Shells,
+    budget_spectrum,
+    energy_spectrum,
+    shell_integral,
+)
 from specflow.simulation import Simulation
 from specflow.stochastic import StochasticProcess
 from specflow.terms import Diffusion, DivergenceAdvection, OrnsteinUhlenbeckForcing
@@ -225,6 +230,7 @@ def test_the_process_holds_two_real_values_per_component_of_each_forced_mode(
 @pytest.mark.parametrize("substeps", [1, 2, 5])
 def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> None:
     mesh = make_mesh(3, points=8)
+    shells = Shells(mesh)
     lag = 0.4
     draws = 400
     samples = torch.empty(draws, dtype=mesh.dtype)
@@ -235,7 +241,8 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
         for _ in range(substeps):
             process(forcing).advance(lag / substeps)
         after = contribution(forcing)
-        samples[seed] = diagnostics.injection_rate(mesh, before, after) / AMPLITUDE**2
+        budget = budget_spectrum(shells, before, after)
+        samples[seed] = shell_integral(shells, budget) / AMPLITUDE**2
 
     error = samples.std() / math.sqrt(draws)
     expected = math.exp(-lag / CORRELATION_TIME)

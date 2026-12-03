@@ -3,10 +3,12 @@ import math
 import pytest
 import torch
 
+from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
+from specflow.equation import Equation
 from specflow.mesh import Mesh
 from specflow.processing import averages, diagnostics
-from specflow.processing.spectra import Shells, budget_spectrum
+from specflow.terms import Diffusion, DivergenceAdvection
 
 POINTS = 8
 VISCOSITY = 1 / 1600
@@ -193,38 +195,39 @@ def random_spectral(mesh: Mesh, *leading: int, seed: int) -> torch.Tensor:
     return mesh.project(mesh.decomposition.to_spectral(field_physical))
 
 
-@pytest.mark.parametrize("dimension", [1, 2, 3])
-def test_the_injection_rate_is_the_sum_of_the_forcing_budget_spectrum(
-    dimension: int,
-) -> None:
-    mesh = Mesh(POINTS, 3.0, dimension, SerialDecomposition(POINTS, dimension))
-    shells = Shells(mesh)
-    velocity_spectral = random_spectral(mesh, 2, seed=0)
-    forcing_spectral = random_spectral(mesh, 2, seed=1)
-
-    rate = diagnostics.injection_rate(mesh, velocity_spectral, forcing_spectral)
-
-    budget = budget_spectrum(shells, velocity_spectral, forcing_spectral)
-    expected = budget.sum(-1) * shells.width
-    assert rate.shape == (2,)
-    assert rate.dtype == mesh.dtype
-    assert rate.device == mesh.wavenumbers.device
-    torch.testing.assert_close(rate, expected, rtol=1e-14, atol=1e-14)
+def make_equations(mesh: Mesh) -> list[Equation]:
+    velocity_terms = [
+        Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+    ]
+    return [
+        Equation("momentum", "velocity", velocity_terms, projection=mesh.project),
+        Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.2)]),
+    ]
 
 
-@pytest.mark.parametrize("phase", [0.0, 1.0, math.pi / 2, math.pi])
-def test_the_injection_rate_of_single_modes_is_known(phase: float) -> None:
+def test_a_contribution_is_the_named_term_of_the_named_equation() -> None:
     mesh = make_mesh(3)
-    z = mesh.coordinates[2]
-    zero = torch.zeros_like(z)
-    velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
-    forcing_physical = torch.stack([0.4 * torch.cos(2 * z + phase), zero, zero])
+    equations = make_equations(mesh)
+    state = {
+        "velocity": random_spectral(mesh, seed=0),
+        "scalar": random_spectral(mesh, seed=1)[0],
+    }
 
-    rate = diagnostics.injection_rate(
-        mesh,
-        mesh.decomposition.to_spectral(velocity_physical),
-        mesh.decomposition.to_spectral(forcing_physical),
-    )
+    for equation in equations:
+        for term, expected in equation.contributions(state, 0.5).items():
+            contribution = diagnostics.contribution_spectral(
+                equations, state, 0.5, equation=equation.name, term=term
+            )
 
-    expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
-    assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)
+            assert torch.equal(contribution, expected)
+
+
+def test_the_contribution_of_an_unknown_equation_raises() -> None:
+    mesh = make_mesh(3)
+    state = {"velocity": random_spectral(mesh, seed=0)}
+
+    with pytest.raises(ValueError, match="energy"):
+        diagnostics.contribution_spectral(
+            make_equations(mesh), state, 0.0, equation="energy", term="diffusion"
+        )

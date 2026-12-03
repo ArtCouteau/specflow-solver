@@ -111,6 +111,30 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     assert_close(mesh.divergence(contributions["diffusion"]), torch.zeros(()))
 
 
+def test_a_contribution_is_that_of_its_term_among_the_contributions() -> None:
+    mesh = make_mesh(8, 2)
+    source = Source("velocity", random_spectral(mesh, 2, seed=1), (2,))
+    diffusion = Diffusion(mesh, "velocity", 0.3, components=(2,))
+    equation = Equation(
+        "momentum", "velocity", [diffusion, source], projection=mesh.project
+    )
+    state = {"velocity": random_spectral(mesh, 2)}
+
+    contributions = equation.contributions(state, 0.5)
+
+    for term in ("diffusion", "source"):
+        contribution = equation.contribution(term, state, 0.5)
+        assert torch.equal(contribution, contributions[term])
+
+
+def test_the_contribution_of_an_unknown_term_raises() -> None:
+    mesh = make_mesh(8, 1)
+    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3)])
+
+    with pytest.raises(ValueError, match="transport.*forcing"):
+        equation.contribution("forcing", {"scalar": random_spectral(mesh)}, 0.0)
+
+
 @pytest.mark.parametrize(
     "name", ["", "momentum/velocity", "Momentum", "scalar transport"]
 )
