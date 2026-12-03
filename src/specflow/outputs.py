@@ -75,7 +75,9 @@ class Outputs:
         requests: The requests of the online pass, by dataset name, evaluated from
             ``constants`` and the inputs the run provides: ``state``, ``time``,
             ``equations`` and each variable as ``<name>_spectral``. No name is
-            ``time``, ``step`` or ``commit`` or holds a ``/``.
+            ``time``, ``step`` or ``commit`` or holds a ``/``. Each result must be
+            replicated on every rank: rank 0 writes its own, with no gather, so a
+            field such as a slice would hold only rank 0's part.
         requests_interval: The number of steps between evaluations of the requests,
             which happen on the steps that are multiples of it.
         constants: The inputs the case gives once, by name, such as ``mesh``.
@@ -273,6 +275,13 @@ class OutputWriter:
         return inputs
 
     def _continue_time_series(self, plan: Plan, state: State, time: float) -> None:
+        """Check the stored rows against the requests, then cut them back.
+
+        Every rank opens the series to read it, and rank 0 then reopens it to cut it
+        back, with nothing ordering the opens: on several ranks, HDF5's file locking
+        may refuse the reopen, a limit left while only the serial decomposition
+        exists.
+        """
         with h5py.File(_latest_snapshot_path(self._outputs.path), "r") as snapshot:
             latest_step = int(_number(snapshot.attrs, "step"))
         shapes: dict[str, tuple[int, ...]] = {}
