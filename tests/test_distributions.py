@@ -5,7 +5,7 @@ import torch
 
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics, distributions
+from specflow.processing import averages, diagnostics, distributions
 
 POINTS = 12
 VISCOSITY = 0.01
@@ -28,7 +28,7 @@ def random_velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.
 
 
 def domain_mean(mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
-    return distributions.raw_moments(mesh, field_physical, 1)[0]
+    return distributions.raw_moments(mesh, field_physical, order=1)[0]
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
@@ -53,7 +53,7 @@ def test_raw_moments_take_the_highest_order() -> None:
     mesh = make_mesh(1)
     field_physical = torch.randn(*mesh.physical_shape, dtype=mesh.dtype)
 
-    moments = distributions.raw_moments(mesh, field_physical, 6)
+    moments = distributions.raw_moments(mesh, field_physical, order=6)
 
     assert moments.shape == (6,)
     assert_close(moments[5], field_physical.pow(6).mean())
@@ -66,7 +66,9 @@ def test_the_second_moment_of_each_longitudinal_derivative_matches_the_spectrum(
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh)
 
-    derivatives_physical = diagnostics.longitudinal_derivatives(mesh, velocity_spectral)
+    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+        mesh, velocity_spectral
+    )
     moments = distributions.raw_moments(mesh, derivatives_physical)
 
     density_spectral = (
@@ -83,7 +85,7 @@ def test_the_longitudinal_derivatives_of_a_shear_vanish_and_of_a_strain_do_not()
     x, y = mesh.coordinates[0], mesh.coordinates[1]
     velocity_physical = torch.stack([torch.sin(x) + torch.sin(y), torch.cos(x)])
 
-    derivatives_physical = diagnostics.longitudinal_derivatives(
+    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
         mesh, mesh.decomposition.to_spectral(velocity_physical)
     )
 
@@ -98,7 +100,7 @@ def test_transverse_derivatives_are_row_major_off_the_diagonal() -> None:
         [torch.sin(y) + 2 * torch.sin(z), 3 * torch.sin(x), 4 * torch.sin(y)]
     )
 
-    derivatives_physical = diagnostics.transverse_derivatives(
+    derivatives_physical = diagnostics.transverse_derivatives_physical(
         mesh, mesh.decomposition.to_spectral(velocity_physical)
     )
 
@@ -117,45 +119,58 @@ def test_transverse_derivatives_are_row_major_off_the_diagonal() -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_mean_local_dissipation_is_the_dissipation(dimension: int) -> None:
+def test_the_volume_average_of_the_dissipation_field_is_the_dissipation_rate(
+    dimension: int,
+) -> None:
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
+    gradient_physical = mesh.decomposition.to_physical(
+        diagnostics.velocity_gradient_spectral(mesh, velocity_spectral)
+    )
 
-    local_physical = diagnostics.local_dissipation(mesh, velocity_spectral, VISCOSITY)
+    dissipation_physical = diagnostics.dissipation_physical(
+        mesh, gradient_physical, VISCOSITY
+    )
 
-    assert local_physical.shape == (2, *mesh.physical_shape)
-    assert local_physical.min().item() >= 0
-    expected = diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
-    assert_close(domain_mean(mesh, local_physical), expected)
+    assert dissipation_physical.shape == (2, *mesh.physical_shape)
+    assert dissipation_physical.min().item() >= 0
+    expected = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
+    assert_close(averages.volume_average(mesh, dissipation_physical), expected)
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_mean_local_enstrophy_is_the_enstrophy(dimension: int) -> None:
+def test_the_mean_enstrophy_field_is_the_enstrophy(dimension: int) -> None:
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
+    vorticity_physical = mesh.decomposition.to_physical(
+        diagnostics.vorticity_spectral(mesh, velocity_spectral)
+    )
 
-    local_physical = diagnostics.local_enstrophy(mesh, velocity_spectral)
+    local_physical = diagnostics.enstrophy_physical(mesh, vorticity_physical)
 
     assert local_physical.shape == (2, *mesh.physical_shape)
     expected = diagnostics.enstrophy(mesh, velocity_spectral)
     assert_close(domain_mean(mesh, local_physical), expected)
 
 
-def test_the_local_enstrophy_of_a_1d_mesh_raises() -> None:
+def test_the_vorticity_of_a_1d_mesh_raises() -> None:
     mesh = make_mesh(1)
 
     with pytest.raises(ValueError, match="1D"):
-        diagnostics.local_enstrophy(mesh, torch.zeros(1, 7, dtype=mesh.complex_dtype))
+        diagnostics.vorticity_spectral(
+            mesh, torch.zeros(1, 7, dtype=mesh.complex_dtype)
+        )
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_histogram_counts_total_the_points_per_component(dimension: int) -> None:
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh)
-    derivatives_physical = diagnostics.longitudinal_derivatives(mesh, velocity_spectral)
-    edges = torch.linspace(-0.5, 0.5, 11, dtype=mesh.dtype)
+    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+        mesh, velocity_spectral
+    )
 
-    counts = distributions.histogram(mesh, derivatives_physical, edges)
+    counts = distributions.histogram(mesh, derivatives_physical, bound=0.5, bins=10)
 
     assert counts.shape == (dimension, 12)
     assert counts.dtype == torch.int64
@@ -166,24 +181,44 @@ def test_histogram_counts_total_the_points_per_component(dimension: int) -> None
 
 def test_histogram_bins_are_half_open() -> None:
     mesh = make_mesh(1, 8)
-    field_physical = torch.arange(8, dtype=mesh.dtype)
-    edges = torch.tensor([1.0, 3.0, 4.0, 6.0], dtype=mesh.dtype)
+    field_physical = torch.arange(8, dtype=mesh.dtype) - 4
 
-    counts = distributions.histogram(mesh, field_physical, edges)
+    counts = distributions.histogram(mesh, field_physical, bound=3.0, bins=2)
 
-    assert counts.tolist() == [1, 2, 1, 2, 2]
+    assert counts.tolist() == [1, 3, 3, 1]
 
 
-def test_histogram_takes_log_spaced_edges() -> None:
-    mesh = make_mesh(1, 8)
-    field_physical = torch.tensor(
-        [0.5, 1.0, 5.0, 10.0, 50.0, 99.0, 100.0, 1000.0], dtype=mesh.dtype
+def reference_counts(field_physical: torch.Tensor, edges: torch.Tensor) -> torch.Tensor:
+    values = field_physical.flatten(-2)
+    bins = [values < edges[0]]
+    bins += [(values >= low) & (values < high) for low, high in zip(edges, edges[1:])]
+    bins.append(values >= edges[-1])
+    return torch.stack([inside.sum(-1) for inside in bins], dim=-1)
+
+
+def test_histogram_counts_match_a_count_over_the_same_edges() -> None:
+    mesh = make_mesh(2)
+    velocity_spectral = random_velocity_spectral(mesh)
+    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+        mesh, velocity_spectral
     )
-    edges = torch.logspace(0, 2, 3, dtype=mesh.dtype)
+    edges = torch.linspace(-0.5, 0.5, 11, dtype=mesh.dtype)
 
-    counts = distributions.histogram(mesh, field_physical, edges)
+    counts = distributions.histogram(mesh, derivatives_physical, bound=0.5, bins=10)
 
-    assert counts.tolist() == [1, 2, 3, 2]
+    assert torch.equal(counts, reference_counts(derivatives_physical, edges))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_histogram_edges_split_the_bound_into_equal_bins(dtype: torch.dtype) -> None:
+    mesh = Mesh(8, 2 * math.pi, 1, SerialDecomposition(8, 1), dtype=dtype)
+
+    edges = distributions.histogram_edges(mesh, bound=0.5, bins=10)
+
+    expected = torch.linspace(-0.5, 0.5, 11, dtype=dtype)
+    assert edges.dtype == dtype
+    assert edges.device == mesh.device
+    assert torch.equal(edges, expected)
 
 
 def test_standardized_moments_of_a_sine_match_their_closed_forms() -> None:

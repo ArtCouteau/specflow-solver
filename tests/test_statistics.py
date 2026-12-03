@@ -84,7 +84,8 @@ def write_energies(
         snapshot.write("energy", diagnostics.kinetic_energy(mesh, velocity_spectral))
         snapshot.write("spectrum", spectra.energy_spectrum(shells, velocity_spectral))
         snapshot.write(
-            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
+            "dissipation",
+            diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY),
         )
 
 

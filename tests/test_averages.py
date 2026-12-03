@@ -25,74 +25,60 @@ def mean_over_points(mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
 
 
 @pytest.mark.parametrize("dimension", [1, 2, 3])
-def test_the_mean_square_of_a_scalar_is_the_mean_at_the_mesh_points(
-    dimension: int,
-) -> None:
+def test_the_volume_average_is_the_mean_at_the_mesh_points(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    field_physical = random_physical(mesh, seed=0)
+    field_physical = random_physical(mesh, 3, dimension, seed=0)
 
-    mean_square = averages.mean_square(
-        mesh, mesh.decomposition.to_spectral(field_physical)
-    )
+    average = averages.volume_average(mesh, field_physical)
 
-    expected = mean_over_points(mesh, field_physical.square())
-    torch.testing.assert_close(mean_square, expected, rtol=1e-13, atol=1e-15)
-
-
-def test_the_mean_square_of_a_vector_sums_its_components() -> None:
-    mesh = make_mesh(2)
-    field_physical = random_physical(mesh, 2, seed=1)
-
-    mean_square = averages.mean_square(
-        mesh, mesh.decomposition.to_spectral(field_physical), 1
-    )
-
-    expected = mean_over_points(mesh, field_physical.square().sum(dim=0))
-    torch.testing.assert_close(mean_square, expected, rtol=1e-13, atol=1e-15)
-
-
-def test_the_mean_square_with_a_multiplier_weights_each_wavenumber() -> None:
-    mesh = make_mesh(2)
-    x, y = mesh.coordinates[0], mesh.coordinates[1]
-    field_physical = torch.cos(x) + 0.5 * torch.sin(2 * y)
-
-    mean_square = averages.mean_square(
-        mesh,
-        mesh.decomposition.to_spectral(field_physical),
-        0,
-        mesh.wavenumbers_squared,
-    )
-
-    assert mean_square.item() == pytest.approx(0.5 + 4 * 0.125, rel=1e-14)
+    assert average.shape == (3, dimension)
+    expected = mean_over_points(mesh, field_physical)
+    torch.testing.assert_close(average, expected, rtol=1e-13, atol=1e-15)
 
 
 @pytest.mark.parametrize("dimension", [1, 2, 3])
-def test_the_inner_product_is_the_mean_at_the_mesh_points(dimension: int) -> None:
+def test_the_volume_average_of_a_product_is_the_parseval_sum_of_its_values(
+    dimension: int,
+) -> None:
     mesh = make_mesh(dimension)
     first_physical = random_physical(mesh, 3, dimension, seed=2)
     second_physical = random_physical(mesh, 3, dimension, seed=3)
+    first_spectral = mesh.decomposition.to_spectral(first_physical)
+    second_spectral = mesh.decomposition.to_spectral(second_physical)
 
-    inner = averages.inner(
-        mesh,
-        mesh.decomposition.to_spectral(first_physical),
-        mesh.decomposition.to_spectral(second_physical),
-        1,
-    )
+    product_spectral = (first_spectral.conj() * second_spectral).real.sum(dim=1)
+    parseval = averages.parseval_sum(mesh, product_spectral)
 
     product_physical = (first_physical * second_physical).sum(dim=1)
-    expected = mean_over_points(mesh, product_physical)
-    assert inner.shape == (3,)
-    torch.testing.assert_close(inner, expected, rtol=1e-13, atol=1e-14)
+    expected = averages.volume_average(mesh, product_physical)
+    assert parseval.shape == (3,)
+    torch.testing.assert_close(parseval, expected, rtol=1e-13, atol=1e-14)
 
 
-def test_the_inner_product_of_a_field_with_itself_is_its_mean_square() -> None:
-    mesh = make_mesh(3)
-    field_spectral = mesh.decomposition.to_spectral(random_physical(mesh, 3, seed=4))
+@pytest.mark.parametrize("dimension", [1, 2, 3])
+def test_the_parseval_sum_of_the_squares_is_the_mean_square(dimension: int) -> None:
+    mesh = make_mesh(dimension)
+    field_physical = random_physical(mesh, seed=1)
+    field_spectral = mesh.decomposition.to_spectral(field_physical)
 
-    inner = averages.inner(mesh, field_spectral, field_spectral, 1)
+    parseval = averages.parseval_sum(mesh, field_spectral.abs().square())
 
-    expected = averages.mean_square(mesh, field_spectral, 1)
-    torch.testing.assert_close(inner, expected, rtol=1e-14, atol=0.0)
+    expected = averages.volume_average(mesh, field_physical.square())
+    torch.testing.assert_close(parseval, expected, rtol=1e-13, atol=1e-15)
+
+
+def test_the_parseval_sum_weights_each_wavenumber_by_its_value() -> None:
+    mesh = make_mesh(2)
+    x, y = mesh.coordinates[0], mesh.coordinates[1]
+    field_spectral = mesh.decomposition.to_spectral(
+        torch.cos(x) + 0.5 * torch.sin(2 * y)
+    )
+
+    parseval = averages.parseval_sum(
+        mesh, field_spectral.abs().square() * mesh.wavenumbers_squared
+    )
+
+    assert parseval.item() == pytest.approx(0.5 + 4 * 0.125, rel=1e-14)
 
 
 def test_the_rms_of_a_sine_is_one_over_root_two() -> None:
@@ -115,7 +101,10 @@ def test_the_relative_error_of_a_scaled_field_is_the_scale_minus_one(
     )
 
     error = averages.relative_error(
-        mesh, 1.1 * reference_spectral, reference_spectral, component_axes
+        mesh,
+        1.1 * reference_spectral,
+        reference_spectral,
+        component_axes=component_axes,
     )
 
     assert error.shape == ()
@@ -125,13 +114,14 @@ def test_the_relative_error_of_a_scaled_field_is_the_scale_minus_one(
 def test_averages_keep_the_leading_axes_on_the_device() -> None:
     mesh = make_mesh(2)
     field_physical = torch.sin(mesh.coordinates[0])
-    ensemble_spectral = mesh.decomposition.to_spectral(
-        torch.stack([field_physical, 2 * field_physical])
-    )
+    ensemble_physical = torch.stack([field_physical, 2 * field_physical])
+    ensemble_spectral = mesh.decomposition.to_spectral(ensemble_physical)
 
-    mean_square = averages.mean_square(mesh, ensemble_spectral)
+    parseval = averages.parseval_sum(mesh, ensemble_spectral.abs().square())
+    average = averages.volume_average(mesh, ensemble_physical.square())
 
-    assert mean_square.shape == (2,)
-    assert mean_square.dtype == mesh.dtype
-    assert mean_square.device == mesh.wavenumbers.device
-    assert mean_square.tolist() == pytest.approx([0.5, 2.0], rel=1e-14)
+    for value in (parseval, average):
+        assert value.shape == (2,)
+        assert value.dtype == mesh.dtype
+        assert value.device == mesh.wavenumbers.device
+        assert value.tolist() == pytest.approx([0.5, 2.0], rel=1e-14)

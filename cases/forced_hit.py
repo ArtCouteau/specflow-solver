@@ -135,13 +135,6 @@ def write_diagnostics(
     rate and the budget spectra.
     """
     shells = Shells(mesh)
-    edges = torch.linspace(
-        -DERIVATIVE_BOUND,
-        DERIVATIVE_BOUND,
-        DERIVATIVE_BINS + 1,
-        dtype=mesh.dtype,
-        device=mesh.device,
-    )
     process = forcing.stochastic_processes[0]
     for snapshot in snapshots(directory, mesh, indices):
         process.resume(snapshot.stochastic_processes[process.name])
@@ -155,27 +148,28 @@ def write_diagnostics(
             diagnostics.fluctuation_kinetic_energy(mesh, velocity_spectral),
         )
         snapshot.write(
-            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, viscosity)
+            "dissipation",
+            diagnostics.dissipation_rate(mesh, velocity_spectral, viscosity),
         )
         snapshot.write("enstrophy", diagnostics.enstrophy(mesh, velocity_spectral))
-        snapshot.write(
-            "injection_rate",
-            diagnostics.injection_rate(
-                mesh, velocity_spectral, forcing.contribution(state, time)
-            ),
-        )
         snapshot.write("shell_wavenumbers", shells.wavenumbers)
         snapshot.write("shell_counts", shells.counts)
         snapshot.write(
             "energy_spectrum", spectra.energy_spectrum(shells, velocity_spectral)
         )
         contributions = equation.contributions(state, time)
-        for term in BUDGET_TERMS:
-            snapshot.write(
-                f"{term}_budget_spectrum",
-                spectra.budget_spectrum(shells, velocity_spectral, contributions[term]),
+        budgets = {
+            term: spectra.budget_spectrum(
+                shells, velocity_spectral, contributions[term]
             )
-        derivatives_physical = diagnostics.longitudinal_derivatives(
+            for term in BUDGET_TERMS
+        }
+        for term, budget in budgets.items():
+            snapshot.write(f"{term}_budget_spectrum", budget)
+        snapshot.write(
+            "injection_rate", spectra.shell_integral(shells, budgets["forcing"])
+        )
+        derivatives_physical = diagnostics.longitudinal_derivatives_physical(
             mesh, velocity_spectral
         )
         snapshot.write(
@@ -184,7 +178,9 @@ def write_diagnostics(
         )
         snapshot.write(
             "longitudinal_derivative_counts",
-            distributions.histogram(mesh, derivatives_physical, edges),
+            distributions.histogram(
+                mesh, derivatives_physical, bound=DERIVATIVE_BOUND, bins=DERIVATIVE_BINS
+            ),
         )
 
 
