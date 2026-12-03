@@ -12,6 +12,8 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
+from specflow.processing.diagnostics import contribution_spectral
+from specflow.processing.evaluation import apply
 from specflow.simulation import Simulation
 from specflow.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
 from specflow.terms import Diffusion, LinearTerm, NonlinearTerm, State, Term
@@ -80,6 +82,11 @@ def make_simulation(
     return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
 
 
+def counter_outputs(path: Path) -> Outputs:
+    count = apply(contribution_spectral, equation="transport", term="counted")
+    return Outputs(path, INTERVAL, {"count": count})
+
+
 def initial_state(mesh: Mesh) -> dict[str, torch.Tensor]:
     return {"scalar": torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)}
 
@@ -93,6 +100,11 @@ def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
     dataset = file[name]
     assert isinstance(dataset, h5py.Dataset)
     return torch.as_tensor(dataset[()])
+
+
+def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
+    with h5py.File(directory / "time_series.h5", "r") as series:
+        return {str(name): read_dataset(series, str(name)) for name in series}
 
 
 def make_process(
@@ -147,6 +159,17 @@ def test_a_snapshot_holds_the_process_of_its_own_time(tmp_path: Path) -> None:
         assert math.isclose(elapsed, snapshot.time, rel_tol=1e-14)
 
 
+def test_the_online_pass_sees_the_process_of_its_own_step(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    outputs = counter_outputs(tmp_path)
+
+    make_simulation(mesh, [Counted(Counter())], outputs).run(initial_state(mesh), 1.5)
+
+    series = read_time_series(tmp_path)
+    assert series["step"].tolist() == list(range(9))
+    assert series["count"][:, 0].real.tolist() == list(range(9))
+
+
 def test_run_starts_the_processes_so_that_a_rerun_restarts() -> None:
     mesh = make_mesh()
     counter = Counter()
@@ -198,16 +221,16 @@ def test_a_resumed_run_reproduces_the_uninterrupted_one(tmp_path: Path) -> None:
     make_simulation(
         mesh,
         [Counted(whole_counter)],
-        Outputs(tmp_path / "whole", INTERVAL),
+        counter_outputs(tmp_path / "whole"),
     ).run(initial_state(mesh), 1.5)
     first = Counter()
-    make_simulation(mesh, [Counted(first)], Outputs(tmp_path / "split", INTERVAL)).run(
+    make_simulation(mesh, [Counted(first)], counter_outputs(tmp_path / "split")).run(
         initial_state(mesh), 0.6
     )
 
     resumed = Counter()
     final = make_simulation(
-        mesh, [Counted(resumed)], Outputs(tmp_path / "split", INTERVAL)
+        mesh, [Counted(resumed)], counter_outputs(tmp_path / "split")
     ).resume(1.5)
 
     whole = snapshots(tmp_path / "whole", mesh)
@@ -218,6 +241,11 @@ def test_a_resumed_run_reproduces_the_uninterrupted_one(tmp_path: Path) -> None:
         for key, tensor in other.stochastic_processes["counter"].items():
             assert torch.equal(one.stochastic_processes["counter"][key], tensor)
     assert torch.equal(resumed.values, whole_counter.values)
+    whole_series = read_time_series(tmp_path / "whole")
+    split_series = read_time_series(tmp_path / "split")
+    assert whole_series.keys() == split_series.keys()
+    for name, column in whole_series.items():
+        assert torch.equal(split_series[name], column)
 
 
 def test_resume_with_a_process_missing_from_the_snapshot_raises(

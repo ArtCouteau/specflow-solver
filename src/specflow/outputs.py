@@ -1,4 +1,4 @@
-"""The snapshots of a simulation, in one directory, and the offline pass over them.
+"""The outputs of a simulation in one directory: snapshots and the time series.
 
 Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
 spectral state, each variable under ``state/<equation>/<variable>`` with the name of the
@@ -6,26 +6,35 @@ equation evolving it, and the metadata as attributes: ``time``, ``step``, ``time
 (the time step proposed from the snapshot's state), ``points``, ``length``,
 ``dimension``, ``dtype`` and ``commit`` (empty unless the package is the
 ``src/specflow`` of a git checkout). A snapshot also holds what each stochastic process
-saved under ``stochastic_processes/<name>/<key>``. The run writes nothing else: each
-diagnostic is added after the run under ``diagnostics/<name>`` by the offline pass, a
-loop over the snapshots that ``snapshots`` yields, and the time series,
-``time_series.h5``, is built from those diagnostics. Resume reads the state of the
-latest snapshot alone. Fields go through the decomposition's gather and scatter, while
-stochastic processes, replicated on every rank, are written as they are and loaded
-whole. Only rank 0 writes, and nothing is ever deleted or overwritten.
+saved under ``stochastic_processes/<name>/<key>``, and the run writes nothing else into
+it: each diagnostic is added after the run under ``diagnostics/<name>`` by the offline
+pass, a loop over the snapshots that ``snapshots`` yields.
+
+A run with requests writes the time series, ``time_series.h5``: one resizable dataset
+each for ``time``, ``step`` and every request, with one row per evaluation of the online
+pass, a result of any shape getting the rows on a leading axis. The results are
+buffered on the device and appended at each output time, before its snapshot, so that
+a run failing in between leaves rows past the latest snapshot; a resumed run cuts the
+series back to the latest snapshot's step and continues it. A run without requests
+writes no time series, leaving its name to the one built after the run. Fields go
+through the decomposition's gather and scatter, while stochastic processes, replicated
+on every rank, are written as they are and loaded whole. Only rank 0 writes, and
+nothing is ever deleted or overwritten but the rows a resume cuts back.
 """
 
 import math
 import re
 import subprocess
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import h5py
 import torch
 
+from specflow.equation import Equation
 from specflow.mesh import Mesh
+from specflow.processing.evaluation import Plan, Request
 from specflow.terms import State
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
@@ -54,21 +63,47 @@ class Snapshot:
 
 
 class Outputs:
-    """The output directory of a simulation and its snapshot interval.
+    """The output directory of a simulation, its snapshot interval and its requests.
 
     Args:
         path: The output directory, created if missing.
         snapshot_interval: The time between output times.
+        requests: The requests of the online pass, by dataset name, evaluated from
+            ``constants`` and the inputs the run provides: ``state``, ``time``,
+            ``equations`` and each variable as ``<name>_spectral``. No name is
+            ``time`` or ``step`` or holds a ``/``.
+        requests_interval: The number of steps between evaluations of the requests,
+            which happen on the steps that are multiples of it.
+        constants: The inputs the case gives once, by name, such as ``mesh``.
     """
 
-    def __init__(self, path: Path | str, snapshot_interval: float) -> None:
+    def __init__(
+        self,
+        path: Path | str,
+        snapshot_interval: float,
+        requests: Mapping[str, Request] | None = None,
+        requests_interval: int = 1,
+        constants: Mapping[str, object] | None = None,
+    ) -> None:
         if not (math.isfinite(snapshot_interval) and snapshot_interval > 0):
             raise ValueError(
                 f"snapshot interval must be positive and finite, "
                 f"got {snapshot_interval}"
             )
+        if requests_interval < 1:
+            raise ValueError(
+                f"requests interval must be at least 1, got {requests_interval}"
+            )
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
+        self.requests = dict(requests or {})
+        for name in self.requests:
+            if name in RESERVED_NAMES:
+                raise ValueError(f"request name {name!r} is reserved")
+            if "/" in name:
+                raise ValueError(f"request name {name!r} holds a '/'")
+        self.requests_interval = requests_interval
+        self.constants = dict(constants or {})
 
     def latest_snapshot(self, mesh: Mesh) -> Snapshot:
         """Return the latest snapshot of the directory, loaded onto the mesh."""
@@ -77,20 +112,27 @@ class Outputs:
     def open(
         self,
         mesh: Mesh,
-        equations: Mapping[str, str],
+        equations: Sequence[Equation],
         resumed: bool = False,
     ) -> "OutputWriter":
-        """Return the writer of a run, checking the directory.
+        """Return the writer of a run, checking the directory and the requests.
 
-        ``equations`` maps each variable to the name of the equation evolving it. A
+        The plan of the requests is built from ``equations``, those of the run. A
         fresh run refuses a directory that holds snapshots or a time series; a
-        resumed run continues the numbering after the latest snapshot.
+        resumed run continues the numbering after the latest snapshot, and its time
+        series from the latest snapshot's step.
+
+        Raises:
+            FileExistsError: A fresh run's directory holds snapshots or a time series.
+            ValueError: A request is invalid, a constant is named like an input the
+                run provides, or a resumed run's time series holds other requests;
+                nothing is written.
         """
         return OutputWriter(self, mesh, equations, resumed)
 
 
 class OutputWriter:
-    """The snapshots of one run, numbered after those already in the directory.
+    """The outputs of one run: snapshot numbering and buffered request results.
 
     ``resumed`` is whether the run continues from the latest snapshot, already
     written at its start time.
@@ -100,30 +142,60 @@ class OutputWriter:
         self,
         outputs: Outputs,
         mesh: Mesh,
-        equations: Mapping[str, str],
+        equations: Sequence[Equation],
         resumed: bool,
     ) -> None:
         self._outputs = outputs
         self._mesh = mesh
-        self._equations = dict(equations)
+        self._equations = tuple(equations)
+        self._equation_names = {e.variable: e.name for e in self._equations}
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
+        self._time_series = outputs.path / TIME_SERIES_NAME
+        self._times: list[float] = []
+        self._steps: list[int] = []
+        self._buffers: dict[str, list[torch.Tensor]] = {
+            name: [] for name in outputs.requests
+        }
+        self._plan = self._build_plan() if outputs.requests else None
         self.resumed = resumed
         path = outputs.path
         indices = _snapshot_indices(path)
         if resumed:
             self._index = indices[-1] + 1
+            if outputs.requests:
+                self._continue_time_series()
             return
         self._index = 0
         if indices:
             raise FileExistsError(
                 f"{path} already holds snapshots; resume or choose another directory"
             )
-        if (path / TIME_SERIES_NAME).exists():
+        if self._time_series.exists():
             raise FileExistsError(
                 f"{path} already holds a time series; resume or choose another "
                 f"directory"
             )
+
+    def sample(self, state: State, time: float, step: int) -> None:
+        """Buffer the request results on the device on the steps of their interval.
+
+        ``state`` is the live state, which the requests read but never keep.
+        """
+        plan = self._plan
+        if plan is None or step % self._outputs.requests_interval:
+            return
+        inputs: dict[str, object] = {
+            **self._outputs.constants,
+            "state": state,
+            "time": time,
+            "equations": self._equations,
+        }
+        inputs |= {f"{variable}_spectral": t for variable, t in state.items()}
+        self._times.append(time)
+        self._steps.append(step)
+        for name, result in plan.evaluate(inputs).items():
+            self._buffers[name].append(result.clone())
 
     def write(
         self,
@@ -133,14 +205,19 @@ class OutputWriter:
         step: int,
         time_step: float,
     ) -> None:
-        """Write the snapshot of an output time.
+        """Append the buffered results, then write the snapshot of an output time.
 
         ``stochastic_processes`` holds what each stochastic process saved, by name.
+
+        Raises:
+            FloatingPointError: A buffered result is not finite; nothing is written.
         """
+        columns = self._columns()
         mesh = self._mesh
         gathered = {key: mesh.decomposition.gather(t) for key, t in state.items()}
         if self._writes:
             self._outputs.path.mkdir(parents=True, exist_ok=True)
+            self._append_rows(columns)
             path = _snapshot_path(self._outputs.path, self._index)
             with h5py.File(path, "w-") as snapshot:
                 snapshot.attrs.update(
@@ -157,7 +234,7 @@ class OutputWriter:
                 )
                 for key, tensor in gathered.items():
                     snapshot.create_dataset(
-                        f"state/{self._equations[key]}/{key}",
+                        f"state/{self._equation_names[key]}/{key}",
                         data=tensor.cpu().numpy(),
                     )
                 for name, saved in stochastic_processes.items():
@@ -167,6 +244,64 @@ class OutputWriter:
                             data=tensor.cpu().numpy(),
                         )
         self._index += 1
+        self._times.clear()
+        self._steps.clear()
+        for buffer in self._buffers.values():
+            buffer.clear()
+
+    def _build_plan(self) -> Plan:
+        provided = {"state", "time", "equations"}
+        provided |= {f"{variable}_spectral" for variable in self._equation_names}
+        constants = self._outputs.constants.keys()
+        clashes = sorted(provided & constants)
+        if clashes:
+            raise ValueError(
+                f"constants named like inputs the run provides: {', '.join(clashes)}"
+            )
+        return Plan(self._outputs.requests, provided | constants)
+
+    def _continue_time_series(self) -> None:
+        with h5py.File(_latest_snapshot_path(self._outputs.path), "r") as snapshot:
+            latest_step = int(_number(snapshot.attrs, "step"))
+        stored: set[str] = set()
+        if self._time_series.exists():
+            with h5py.File(self._time_series, "r") as series:
+                stored = {str(name) for name in series} - set(RESERVED_NAMES)
+        if stored != self._outputs.requests.keys():
+            raise ValueError(
+                f"the time series holds the requests {sorted(stored)}, "
+                f"expected {sorted(self._outputs.requests)}"
+            )
+        if not self._writes:
+            return
+        with h5py.File(self._time_series, "r+") as series:
+            rows = int((_read(series, "step") <= latest_step).sum())
+            for name in series:
+                _dataset(series, str(name)).resize(rows, axis=0)
+
+    def _columns(self) -> dict[str, torch.Tensor]:
+        if not self._steps:
+            return {}
+        columns = {
+            name: torch.stack(buffer).cpu() for name, buffer in self._buffers.items()
+        }
+        for row, step in enumerate(self._steps):
+            for name, column in columns.items():
+                if not torch.isfinite(column[row]).all():
+                    raise FloatingPointError(
+                        f"request {name!r} is not finite at step {step}, "
+                        f"time {self._times[row]:.6g}"
+                    )
+        return columns
+
+    def _append_rows(self, columns: Mapping[str, torch.Tensor]) -> None:
+        if not self._steps:
+            return
+        with h5py.File(self._time_series, "a") as series:
+            _append(series, "time", torch.tensor(self._times, dtype=torch.float64))
+            _append(series, "step", torch.tensor(self._steps, dtype=torch.int64))
+            for name, column in columns.items():
+                _append(series, name, column)
 
 
 def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
@@ -327,6 +462,29 @@ def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:
         raise ValueError(f"state key {key!r} of a snapshot is not a dataset")
     full_spectral = torch.from_numpy(dataset[()]).to(mesh.wavenumbers.device)
     return mesh.decomposition.scatter(full_spectral)
+
+
+def _append(series: h5py.File, name: str, column: torch.Tensor) -> None:
+    if name not in series:
+        series.create_dataset(
+            name, data=column.numpy(), maxshape=(None, *column.shape[1:]), chunks=True
+        )
+        return
+    dataset = _dataset(series, name)
+    rows = dataset.shape[0]
+    dataset.resize(rows + column.shape[0], axis=0)
+    dataset[rows:] = column.numpy()
+
+
+def _read(series: h5py.File, name: str) -> torch.Tensor:
+    return torch.from_numpy(_dataset(series, name)[()])
+
+
+def _dataset(series: h5py.File, name: str) -> h5py.Dataset:
+    dataset = series[name]
+    if not isinstance(dataset, h5py.Dataset):
+        raise ValueError(f"time series entry {name!r} is not a dataset")
+    return dataset
 
 
 def _number(attrs: h5py.AttributeManager, name: str) -> float:
