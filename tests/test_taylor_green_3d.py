@@ -107,7 +107,8 @@ def run_taylor_green_3d(
         velocity_spectral = snapshot.state["velocity"]
         snapshot.write("energy", diagnostics.kinetic_energy(mesh, velocity_spectral))
         snapshot.write(
-            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
+            "dissipation",
+            diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY),
         )
         snapshot.write("enstrophy", diagnostics.enstrophy(mesh, velocity_spectral))
     time_series(path, DIAGNOSTICS)

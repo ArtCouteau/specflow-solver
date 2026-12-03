@@ -240,7 +240,7 @@ def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation(
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
-    dissipation = diagnostics.dissipation(mesh, velocity, VISCOSITY)
+    dissipation = diagnostics.dissipation_rate(mesh, velocity, VISCOSITY)
     total = diffusion.sum(-1) * shell_width(mesh)
     assert_budget_close(total, -dissipation, dissipation)
 
