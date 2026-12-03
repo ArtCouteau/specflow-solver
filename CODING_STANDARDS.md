@@ -14,6 +14,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 ## Tensors
 
 - Plain `torch.Tensor`s. Spatial axes last, component axes just before them, leading axes free.
+- No kinds and no runtime checks of a tensor's rank or space: the name, a `torch.Tensor` hint and the docstring carry them (ADR-0003).
 - Field names end with their space: `_spectral` or `_physical`. State keys are bare variable names.
 - In-place operations wherever possible, on tensors the function allocated itself; never modify an argument, except an output tensor passed for that purpose (an `out_*` parameter).
 - N is even, float64 is the default precision, and every mesh array is in the mesh's dtype and device.
