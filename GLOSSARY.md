@@ -156,8 +156,12 @@ _Avoid_: time stepper, step-size control
 The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
 
 **Snapshot**:
-The state, the stochastic processes and the diagnostics sampled for a statistic, saved at one output time; a resumed run starts from the latest one.
+The state and the stochastic processes saved by a run at one output time, to which the offline pass adds diagnostics; a resumed run starts from the state of the latest one.
 _Avoid_: dump, checkpoint, restart file
+
+**Offline pass**:
+A loop over a run's snapshots, after the run, that computes diagnostics from each snapshot and adds them to it.
+_Avoid_: post-processing, in-run diagnostics
 
 ## Parallelism
 

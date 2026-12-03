@@ -1,4 +1,5 @@
 import math
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -375,6 +376,44 @@ def test_the_initial_moments_of_the_longitudinal_derivatives(
     assert moments[1].tolist() == pytest.approx([0.125, 0.125, 0.0], abs=1e-15)
     assert moments[2].tolist() == pytest.approx([0.0] * 3, abs=1e-15)
     assert moments[3].tolist() == pytest.approx([(3 / 8) ** 3] * 2 + [0.0], abs=1e-15)
+
+
+def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
+    output: dict[str, dict[str, torch.Tensor]] = {}
+    for file_path in sorted(path.glob("*.h5")):
+        entries: dict[str, torch.Tensor] = {}
+        with h5py.File(file_path, "r") as file:
+
+            def collect(name: str, item: object) -> None:
+                if isinstance(item, h5py.Dataset):
+                    entries[name] = torch.as_tensor(item[()])
+
+            file.visititems(collect)
+        output[file_path.name] = entries
+    return output
+
+
+def test_resume_of_a_processed_interrupted_run_reproduces_the_whole_output(
+    case_output: Path, tmp_path: Path
+) -> None:
+    interrupted = tmp_path / "interrupted"
+    interrupted.mkdir()
+    for name in [f"snapshot_{index:06d}.h5" for index in range(3)] + [TIME_SERIES_NAME]:
+        shutil.copy(case_output / name, interrupted / name)
+
+    subprocess.run(
+        [sys.executable, str(CASE), str(CASE_POINTS), "--output", str(interrupted)]
+        + ["--resume"],
+        check=True,
+        capture_output=True,
+    )
+
+    whole, resumed = read_output(case_output), read_output(interrupted)
+    assert resumed.keys() == whole.keys()
+    for name, entries in whole.items():
+        assert resumed[name].keys() == entries.keys(), name
+        for key, tensor in entries.items():
+            assert torch.equal(resumed[name][key], tensor), (name, key)
 
 
 def test_the_case_builds_its_time_series_from_the_snapshots(case_output: Path) -> None:

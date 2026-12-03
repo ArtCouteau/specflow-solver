@@ -3,14 +3,15 @@
 The reference is the $512^3$ DNS of Dairay, Lamballais, Laizet and Vassilicos,
 J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The run writes
 snapshots only, to its output directory, ``taylor_green_3d_<N>`` by default; the
-offline pass then writes into each snapshot the kinetic energy, dissipation and
-enstrophy, the energy spectrum, the budget spectra of advection and diffusion, the
-raw moments and histogram counts of the longitudinal derivatives, and the shell
-wavenumbers and counts, and the time series stacks the kinetic energy, dissipation
-and enstrophy. The case logs the peak dissipation of the time series against the
-reference's; the time series has one row per snapshot, so its peak is only as fine
-as the snapshot interval. The flow decays, so the window statistic of the spectra,
-moments and counts only shows the wiring.
+offline pass then writes into each snapshot that holds no diagnostics yet, those a
+resumed run added, the kinetic energy, dissipation and enstrophy, the energy spectrum,
+the budget spectra of advection and diffusion, the raw moments and histogram counts of
+the longitudinal derivatives, and the shell wavenumbers and counts, and the time
+series, rebuilt from the snapshots after removing any earlier one, stacks the kinetic
+energy, dissipation and enstrophy. The case logs the peak dissipation of the time
+series against the reference's; the time series has one row per snapshot, so its peak
+is only as fine as the snapshot interval. The flow decays, so the window statistic of
+the spectra, moments and counts only shows the wiring.
 
 Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
 """
@@ -29,7 +30,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshots
+from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshot_paths, snapshots
 from specflow.processing import diagnostics, distributions, spectra
 from specflow.processing.spectra import Shells
 from specflow.processing.time_series import time_series
@@ -82,8 +83,20 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
     return torch.from_numpy(dataset[()])
 
 
-def write_diagnostics(directory: Path, mesh: Mesh, equation: Equation) -> None:
-    """Write the diagnostics of the case into every snapshot of a directory."""
+def unprocessed_indices(directory: Path) -> list[int]:
+    """Return the indices of the snapshots of a run that hold no diagnostics yet."""
+    indices: list[int] = []
+    for index, path in enumerate(snapshot_paths(directory)):
+        with h5py.File(path, "r") as snapshot:
+            if "diagnostics" not in snapshot:
+                indices.append(index)
+    return indices
+
+
+def write_diagnostics(
+    directory: Path, mesh: Mesh, equation: Equation, indices: list[int]
+) -> None:
+    """Write the diagnostics of the case into chosen snapshots of a directory."""
     shells = Shells(mesh)
     edges = torch.linspace(
         -DERIVATIVE_BOUND,
@@ -92,7 +105,7 @@ def write_diagnostics(directory: Path, mesh: Mesh, equation: Equation) -> None:
         dtype=mesh.dtype,
         device=mesh.device,
     )
-    for snapshot in snapshots(directory, mesh):
+    for snapshot in snapshots(directory, mesh, indices):
         velocity_spectral = snapshot.state["velocity"]
         snapshot.write("energy", diagnostics.kinetic_energy(mesh, velocity_spectral))
         snapshot.write(
@@ -151,7 +164,8 @@ def main() -> None:
         velocity_physical = flows.taylor_green_3d_physical(mesh)
         state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
         simulation.run(state, END)
-    write_diagnostics(output, mesh, equation)
+    write_diagnostics(output, mesh, equation, unprocessed_indices(output))
+    (output / TIME_SERIES_NAME).unlink(missing_ok=True)
     time_series(output, TIME_SERIES)
 
     peak_time, peak_dissipation = series_peak(output, "dissipation")

@@ -186,8 +186,11 @@ def make_forcing(mesh: Mesh) -> OrnsteinUhlenbeckForcing:
 
 
 def forced_run(
-    mesh: Mesh, forcing: OrnsteinUhlenbeckForcing, outputs: Outputs
-) -> list[Path]:
+    mesh: Mesh,
+    forcing: OrnsteinUhlenbeckForcing,
+    outputs: Outputs | None,
+    end: float = 0.3,
+) -> dict[str, torch.Tensor]:
     terms = [
         Diffusion(mesh, "velocity", 0.05, components=(mesh.dimension,)),
         DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
@@ -196,8 +199,8 @@ def forced_run(
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(0.05)), outputs)
     velocity_physical = flows.taylor_green_2d_physical(mesh, 0.05, 0)
-    simulation.run({"velocity": mesh.decomposition.to_spectral(velocity_physical)}, 0.3)
-    return snapshot_paths(outputs.path)
+    initial = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
+    return simulation.run(initial, end)
 
 
 def forcing_budget_spectrum(
@@ -212,16 +215,16 @@ def test_a_forcing_budget_spectrum_comes_from_the_stochastic_processes(
 ) -> None:
     mesh = Mesh(8, LENGTH, 2, SerialDecomposition(8, 2))
     shells = Shells(mesh)
-    in_run_forcing = make_forcing(mesh)
-
-    def in_run(state: State, time: float) -> torch.Tensor:
-        return forcing_budget_spectrum(shells, in_run_forcing, state, time)
-
-    sampled = {"forcing_budget_spectrum": in_run}
-    references = forced_run(
-        mesh, in_run_forcing, Outputs(tmp_path / "in_run", 0.1, sampled=sampled)
-    )
-    paths = forced_run(mesh, make_forcing(mesh), Outputs(tmp_path / "offline", 0.1))
+    times = [0.0, 0.1, 0.2, 0.3]
+    references: list[torch.Tensor] = []
+    for time in times:
+        live_forcing = make_forcing(mesh)
+        state = forced_run(mesh, live_forcing, None, time)
+        references.append(
+            forcing_budget_spectrum(shells, live_forcing, state, time).cpu()
+        )
+    forced_run(mesh, make_forcing(mesh), Outputs(tmp_path / "offline", 0.1))
+    paths = snapshot_paths(tmp_path / "offline")
     before = [contents(path) for path in paths]
     offline_forcing = make_forcing(mesh)
 
@@ -239,8 +242,7 @@ def test_a_forcing_budget_spectrum_comes_from_the_stochastic_processes(
     for path, reference, held in zip(paths, references, before, strict=True):
         spectrum = read_diagnostics(path)["forcing_budget_spectrum"]
         assert spectrum.abs().max().item() > 0
-        expected = read_diagnostics(reference)["forcing_budget_spectrum"]
-        assert torch.equal(spectrum, expected)
+        torch.testing.assert_close(spectrum, reference, rtol=1e-12, atol=1e-15)
         assert contents(path) == held
 
 
