@@ -1,7 +1,8 @@
 """Multi-mode 1D diffusion, integrated exactly by IFRK4 and checked at the end.
 
-The run writes snapshots only; the offline pass then writes the relative error
-against the exact solution into each snapshot, and the time series stacks it.
+The run has no requests, so it writes snapshots and no time series. The error against
+the exact solution depends on more than the state, so after the run a loop over the
+snapshots writes the relative error into each and logs it.
 
 Usage: ``python cases/diffusion_1d.py [--output DIRECTORY]``.
 """
@@ -20,7 +21,6 @@ from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, snapshots
 from specflow.processing import averages
-from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
@@ -60,7 +60,6 @@ def main() -> None:
         error = averages.relative_error(mesh, snapshot.state["scalar"], exact)
         snapshot.write("error", error)
         logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
-    time_series(arguments.output, ["error"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import math
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import h5py
@@ -13,7 +14,8 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME
+from specflow.outputs import TIME_SERIES_NAME, snapshots
+from specflow.processing import diagnostics
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, DivergenceAdvection
 
@@ -21,20 +23,33 @@ POINTS = 16
 LENGTH = 1.0
 VISCOSITY = 0.025
 CASE = Path(__file__).resolve().parents[1] / "cases" / "taylor_green_2d.py"
+CASE_POINTS = 64
+CASE_LENGTH = 2 * math.pi
 CASE_TIMES = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
-CASE_DIAGNOSTICS = ["divergence", "error"]
 CASE_ERROR = 1e-6
 
 
+@dataclass(frozen=True)
+class CaseRun:
+    output: Path
+    log: str
+
+
 @pytest.fixture(scope="module")
-def case_output(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def case_run(tmp_path_factory: pytest.TempPathFactory) -> CaseRun:
     path = tmp_path_factory.mktemp("taylor_green_2d") / "output"
-    subprocess.run(
+    completed = subprocess.run(
         [sys.executable, str(CASE), "--output", str(path)],
         check=True,
         capture_output=True,
+        text=True,
     )
-    return path
+    return CaseRun(path, completed.stderr)
+
+
+@pytest.fixture(scope="module")
+def case_output(case_run: CaseRun) -> Path:
+    return case_run.output
 
 
 def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
@@ -90,9 +105,12 @@ def test_rk4_converges_at_fourth_order() -> None:
     assert divergence <= 1e-12
 
 
-def test_the_case_writes_its_diagnostics_into_each_snapshot(
-    case_output: Path,
-) -> None:
+def read_series(path: Path) -> dict[str, torch.Tensor]:
+    with h5py.File(path / TIME_SERIES_NAME, "r") as series:
+        return {str(name): read_dataset(series, str(name)) for name in series}
+
+
+def test_the_case_writes_its_error_into_each_snapshot(case_output: Path) -> None:
     paths = sorted(case_output.glob("snapshot_*.h5"))
 
     assert len(paths) == len(CASE_TIMES)
@@ -100,15 +118,41 @@ def test_the_case_writes_its_diagnostics_into_each_snapshot(
         with h5py.File(path, "r") as snapshot:
             group = snapshot["diagnostics"]
             assert isinstance(group, h5py.Group)
-            assert sorted(group) == CASE_DIAGNOSTICS
+            assert sorted(group) == ["error"]
             assert read_dataset(snapshot, "diagnostics/error").item() <= CASE_ERROR
-            divergence = read_dataset(snapshot, "diagnostics/divergence").item()
-            assert divergence <= 1e-12
 
 
-def test_the_case_builds_its_time_series_from_the_snapshots(case_output: Path) -> None:
-    with h5py.File(case_output / TIME_SERIES_NAME, "r") as series:
-        assert sorted(series) == sorted(["step", "time", *CASE_DIAGNOSTICS])
-        assert read_dataset(series, "time").tolist() == CASE_TIMES
-        assert read_dataset(series, "error").max().item() <= CASE_ERROR
-        assert read_dataset(series, "divergence").max().item() <= 1e-12
+def test_the_case_logs_its_error_at_each_output_time(case_run: CaseRun) -> None:
+    logged = [line for line in case_run.log.splitlines() if "relative error" in line]
+
+    expected: list[str] = []
+    for path in sorted(case_run.output.glob("snapshot_*.h5")):
+        with h5py.File(path, "r") as snapshot:
+            time = torch.as_tensor(snapshot.attrs["time"]).item()
+            error = read_dataset(snapshot, "diagnostics/error").item()
+        expected.append(f"relative error at t = {time:g}: {error:.3e}")
+    assert [line.split(": ", 1)[1] for line in logged] == expected
+    assert len(expected) == len(CASE_TIMES)
+
+
+def test_the_online_pass_writes_the_divergence_at_every_step(
+    case_output: Path,
+) -> None:
+    series = read_series(case_output)
+
+    assert sorted(series) == ["divergence", "step", "time"]
+    assert torch.equal(series["step"], torch.arange(len(series["step"])))
+    assert series["time"][[0, -1]].tolist() == [CASE_TIMES[0], CASE_TIMES[-1]]
+    assert series["divergence"].max().item() <= 1e-12
+
+
+def test_the_divergence_at_each_snapshot_equals_a_direct_call_on_its_state(
+    case_output: Path,
+) -> None:
+    mesh = Mesh(CASE_POINTS, CASE_LENGTH, 2, SerialDecomposition(CASE_POINTS, 2))
+    series = read_series(case_output)
+
+    for snapshot in snapshots(case_output, mesh):
+        row = series["step"].tolist().index(snapshot.step)
+        expected = diagnostics.divergence_rms(mesh, snapshot.state["velocity"])
+        assert torch.equal(series["divergence"][row], expected), snapshot.step
