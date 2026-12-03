@@ -65,78 +65,19 @@ The part of an equation's tendency produced by one term, with the equation's pro
 The removal of the gradient part of a vector field; it enforces incompressibility in place of a pressure term.
 _Avoid_: pressure term, pressure solve
 
-## Terms
-
-**Advection**:
-Transport of a variable by the velocity, the velocity included. The only dealiased term.
-_Avoid_: convection
-
-**Diffusion**:
-The linear term of molecular diffusion of a variable, with a constant diffusivity (the viscosity, for the velocity).
-_Avoid_: viscous term, dissipation
-
-**Stress closure**:
-A term whose stress tensor is modeled from the local velocity gradient in physical space, such as Smagorinsky or a generalized Newtonian viscosity. The only Fourier-smoothed term.
-_Avoid_: LES term, viscosity model
-
-**Forcing**:
-A term that injects energy at prescribed wavenumbers, independently of the flow, such as Ornstein–Uhlenbeck forcing.
-
-## Aliasing
-
-**Dealiasing**:
-The exact removal of aliasing errors from a quadratic product.
-_Avoid_: filtering, smoothing
-
-**Fourier smoothing**:
-A smooth damping of the highest wavenumbers, used where a product is not quadratic and cannot be dealiased exactly.
-_Avoid_: dealiasing, spectral filter
-
 ## Analysis
 
 **Diagnostic**:
 A quantity derived from one state for monitoring or analysis: a scalar such as kinetic energy, dissipation, enstrophy or divergence, or a function such as a spectrum, a PDF or a structure function.
 _Avoid_: observable, quantity
 
-**Average**:
-The mean of a field over the periodic domain, computed as a Parseval sum over the wavenumbers and written $\langle \cdot \rangle$.
-_Avoid_: spatial mean, volume average, mean
-
-**Fluctuation**:
-A field minus its average.
-_Avoid_: perturbation, fluctuating part
-
 **Statistic**:
-A diagnostic accumulated over the samples of a window, such as the window mean of a spectrum or a PDF built from many states.
+A diagnostic accumulated over the samples of a window, such as the mean of a spectrum over a window or a PDF built from many states.
 _Avoid_: diagnostic, average
 
 **Window**:
 The time interval whose samples a statistic accumulates, taken in a statistically steady state.
 _Avoid_: averaging period
-
-**Window mean**:
-The mean of a diagnostic over the samples of a window.
-_Avoid_: time average, average
-
-**Dissipation**:
-The rate at which kinetic energy is lost to viscosity. A diagnostic, not a term.
-_Avoid_: diffusion
-
-**Injection rate**:
-The rate at which forcing adds kinetic energy. A diagnostic, not a term.
-_Avoid_: power input, energy input
-
-**Budget**:
-The split of the rate of change of a quadratic quantity, such as kinetic energy, into the contributions of each term.
-_Avoid_: balance
-
-**Budget spectrum**:
-One term's contribution to the rate of change of the energy spectrum, shell by shell.
-_Avoid_: transfer spectrum, energy transfer
-
-**Flux**:
-The rate at which advection carries energy out of the ball of shells below a wavenumber.
-_Avoid_: cumulative transfer
 
 ## Runs
 
@@ -159,9 +100,13 @@ The relative margin within which a time step is shortened to land exactly on an 
 The state and the stochastic processes saved by a run at one output time, to which the offline pass adds diagnostics; a resumed run starts from the state of the latest one.
 _Avoid_: dump, checkpoint, restart file
 
+**Online pass**:
+The computation of the diagnostics planned before a run from its live state, every few steps.
+_Avoid_: in-run diagnostics
+
 **Offline pass**:
 A loop over a run's snapshots, after the run, that computes diagnostics from each snapshot and adds them to it.
-_Avoid_: post-processing, in-run diagnostics
+_Avoid_: post-processing
 
 ## Parallelism
 
