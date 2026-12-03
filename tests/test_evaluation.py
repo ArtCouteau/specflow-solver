@@ -1,15 +1,15 @@
 import logging
 import math
 import re
-from collections.abc import Callable
 from typing import Any
 
 import pytest
 import torch
+from conftest import AddFunction
 
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import operators, scales
+from specflow.processing import scales
 from specflow.processing.diagnostics import (
     dissipation_rate,
     divergence_rms,
@@ -25,8 +25,6 @@ POINTS = 8
 LOGGER = "specflow.processing.evaluation"
 INPUT_NAMES = ("mesh", "velocity_spectral")
 VELOCITY_PHYSICAL = apply(to_physical, variable("velocity"))
-
-type AddFunction = Callable[[Callable[..., torch.Tensor]], None]
 
 
 def make_mesh(dimension: int = 3) -> Mesh:
@@ -48,15 +46,6 @@ def clip(
     mesh: Mesh, field_physical: torch.Tensor, *, lower: float, upper: float = 1.0
 ) -> torch.Tensor:
     return field_physical.clamp(lower, upper)
-
-
-@pytest.fixture
-def add_function(monkeypatch: pytest.MonkeyPatch) -> AddFunction:
-    def add(function: Callable[..., torch.Tensor]) -> None:
-        monkeypatch.setattr(function, "__module__", operators.__name__)
-        monkeypatch.setattr(operators, function.__name__, function, raising=False)
-
-    return add
 
 
 def logged_plan(caplog: pytest.LogCaptureFixture) -> list[list[str]]:

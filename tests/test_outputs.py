@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
@@ -12,6 +11,7 @@ from typing import override
 import h5py
 import pytest
 import torch
+from conftest import AddFunction
 
 import specflow
 from specflow import flows
@@ -20,7 +20,7 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, load_snapshot, snapshots
-from specflow.processing import diagnostics, operators
+from specflow.processing import diagnostics
 from specflow.processing.diagnostics import (
     contribution_spectral,
     dissipation_rate,
@@ -44,8 +44,6 @@ ENERGY_REQUESTS: dict[str, Request] = {
     "kinetic_energy": kinetic_energy,
     "dissipation_rate": dissipation_rate,
 }
-
-type AddFunction = Callable[[Callable[..., torch.Tensor]], None]
 
 
 def make_mesh() -> Mesh:
@@ -74,15 +72,6 @@ def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
     return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-
-
-@pytest.fixture
-def add_function(monkeypatch: pytest.MonkeyPatch) -> AddFunction:
-    def add(function: Callable[..., torch.Tensor]) -> None:
-        monkeypatch.setattr(function, "__module__", operators.__name__)
-        monkeypatch.setattr(operators, function.__name__, function, raising=False)
-
-    return add
 
 
 def blowing_up(mesh: Mesh, time: float) -> torch.Tensor:
