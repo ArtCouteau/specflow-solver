@@ -6,14 +6,15 @@ from $N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. F
 a fixed correlation time, the amplitude of the forcing, the large-eddy time and
 the steady maximum of $\sum_i |u_i|$ were calibrated once, at $N = 128$, where
 $Re_\lambda \approx 60$. The run writes a snapshot every half large-eddy time into the
-output directory, ``forced_hit_<N>`` by default. After it, an offline pass writes into
-each snapshot the kinetic energy and that of the fluctuation, the dissipation, the
-enstrophy, the injection rate, the shells, the energy spectrum, the budget spectra of
-advection, diffusion and forcing, and the raw moments and histogram counts of the
-longitudinal derivatives; the case then stacks the scalars into the time series. The
-window starts after 10 large-eddy times and lasts 20; at the end, the case writes the
-window statistic of the snapshot diagnostics but the shells into the output directory
-and logs it, the scales and the derivative skewness formed from the window means, the
+output directory, ``forced_hit_<N>`` by default. After it, the offline pass writes into
+each snapshot that holds no diagnostics yet, those a resumed run added, the kinetic
+energy and that of the fluctuation, the dissipation, the enstrophy, the injection rate,
+the shells, the energy spectrum, the budget spectra of advection, diffusion and
+forcing, and the raw moments and histogram counts of the longitudinal derivatives. The
+case then rebuilds, from the snapshots, the time series of the scalars and the window
+statistic of the snapshot diagnostics but the shells, removing any earlier ones first,
+and logs the window. The window starts after 10 large-eddy times and lasts 20; the log
+holds the scales and the derivative skewness formed from the window means, the
 skewness from the raw moments taken over the components.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
@@ -33,7 +34,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, snapshots
+from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshot_paths, snapshots
 from specflow.processing import diagnostics, distributions, scales, spectra
 from specflow.processing.spectra import Shells
 from specflow.processing.statistics import TIME_STATISTICS_NAME, window_statistic
@@ -110,14 +111,25 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     return flows.random_velocity_spectral(mesh, spectrum, generator)
 
 
+def unprocessed_indices(directory: Path) -> list[int]:
+    """Return the indices of the snapshots of a run that hold no diagnostics yet."""
+    indices: list[int] = []
+    for index, path in enumerate(snapshot_paths(directory)):
+        with h5py.File(path, "r") as snapshot:
+            if "diagnostics" not in snapshot:
+                indices.append(index)
+    return indices
+
+
 def write_diagnostics(
     directory: Path,
     mesh: Mesh,
     equation: Equation,
     forcing: OrnsteinUhlenbeckForcing,
     viscosity: float,
+    indices: list[int],
 ) -> None:
-    """Write the diagnostics of the case into every snapshot of a run.
+    """Write the diagnostics of the case into chosen snapshots of a run.
 
     The forcing resumes the stochastic process of each snapshot for the injection
     rate and the budget spectra.
@@ -131,7 +143,7 @@ def write_diagnostics(
         device=mesh.device,
     )
     process = forcing.stochastic_processes[0]
-    for snapshot in snapshots(directory, mesh):
+    for snapshot in snapshots(directory, mesh, indices):
         process.resume(snapshot.stochastic_processes[process.name])
         state, time = snapshot.state, snapshot.time
         velocity_spectral = state["velocity"]
@@ -245,9 +257,12 @@ def main() -> None:
     else:
         state = {"velocity": initial_velocity_spectral(mesh)}
         simulation.run(state, END)
-    write_diagnostics(output, mesh, equation, forcing, viscosity)
+    indices = unprocessed_indices(output)
+    write_diagnostics(output, mesh, equation, forcing, viscosity, indices)
+    series, statistics = output / TIME_SERIES_NAME, output / TIME_STATISTICS_NAME
+    series.unlink(missing_ok=True)
+    statistics.unlink(missing_ok=True)
     time_series(output, TIME_SERIES)
-    statistics = output / TIME_STATISTICS_NAME
     window_statistic(output, statistics, WINDOW, WINDOW_START, END, BLOCK_LENGTH)
     log_window(mesh, statistics, viscosity)
 

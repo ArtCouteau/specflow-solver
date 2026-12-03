@@ -104,8 +104,21 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
     for index in range(snapshot + 1):
         name = f"snapshot_{index:06d}.h5"
         shutil.copy(source / name, target / name)
-        with h5py.File(target / name, "a") as copied:
-            del copied["diagnostics"]
+    for name in (TIME_SERIES_NAME, TIME_STATISTICS_NAME):
+        shutil.copy(source / name, target / name)
+
+
+def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
+    return {file.name: read_file(file) for file in sorted(path.glob("*.h5"))}
+
+
+def assert_same_output(output: Path, expected: Path) -> None:
+    files, expected_files = read_output(output), read_output(expected)
+    assert files.keys() == expected_files.keys()
+    for name, whole in expected_files.items():
+        assert files[name].keys() == whole.keys(), name
+        for key, tensor in whole.items():
+            assert torch.equal(files[name][key], tensor), (name, key)
 
 
 def test_the_time_series_stacks_the_energy_budget_of_every_snapshot(
@@ -186,26 +199,21 @@ def test_resume_continues_an_interrupted_run_to_the_same_output(
 
     run_case(CPU_POINTS, interrupted, "--resume")
 
-    names = [path.name for path in sorted(cpu_output.glob("*.h5"))]
-    assert [path.name for path in sorted(interrupted.glob("*.h5"))] == names
-    for name in names:
-        whole, resumed = read_file(cpu_output / name), read_file(interrupted / name)
-        assert resumed.keys() == whole.keys()
-        for key, tensor in whole.items():
-            assert torch.equal(resumed[key], tensor), (name, key)
+    assert_same_output(interrupted, cpu_output)
 
 
-def test_resume_of_a_processed_run_is_refused_and_writes_nothing(
+def test_resume_of_a_finished_run_rebuilds_the_same_output(
     cpu_output: Path, tmp_path: Path
 ) -> None:
     finished = tmp_path / "finished"
     shutil.copytree(cpu_output, finished)
-    before = {path.name: path.read_bytes() for path in finished.iterdir()}
+    snapshots = sorted(finished.glob("snapshot_*.h5"))
+    before = [path.read_bytes() for path in snapshots]
 
-    with pytest.raises(subprocess.CalledProcessError):
-        run_case(CPU_POINTS, finished, "--resume")
+    run_case(CPU_POINTS, finished, "--resume")
 
-    assert {path.name: path.read_bytes() for path in finished.iterdir()} == before
+    assert [path.read_bytes() for path in snapshots] == before
+    assert_same_output(finished, cpu_output)
 
 
 @pytest.mark.gpu
