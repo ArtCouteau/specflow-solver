@@ -90,7 +90,8 @@ def write_dissipation(directory: Path, mesh: Mesh) -> None:
     for snapshot in snapshots(directory, mesh):
         velocity_spectral = snapshot.state["velocity"]
         snapshot.write(
-            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
+            "dissipation",
+            diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY),
         )
 
 

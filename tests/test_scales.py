@@ -31,7 +31,7 @@ def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
 def taylor_green_scalars(mesh: Mesh) -> tuple[torch.Tensor, torch.Tensor]:
     velocity = taylor_green_spectral(mesh)
     energy = diagnostics.fluctuation_kinetic_energy(mesh, velocity)
-    return energy, diagnostics.dissipation(mesh, velocity, VISCOSITY)
+    return energy, diagnostics.dissipation_rate(mesh, velocity, VISCOSITY)
 
 
 def assert_matches(actual: torch.Tensor, expected: float) -> None:

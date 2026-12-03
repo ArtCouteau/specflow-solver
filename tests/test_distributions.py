@@ -5,7 +5,7 @@ import torch
 
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics, distributions
+from specflow.processing import averages, diagnostics, distributions
 
 POINTS = 12
 VISCOSITY = 0.01
@@ -66,7 +66,9 @@ def test_the_second_moment_of_each_longitudinal_derivative_matches_the_spectrum(
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh)
 
-    derivatives_physical = diagnostics.longitudinal_derivatives(mesh, velocity_spectral)
+    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+        mesh, velocity_spectral
+    )
     moments = distributions.raw_moments(mesh, derivatives_physical)
 
     density_spectral = (
@@ -83,7 +85,7 @@ def test_the_longitudinal_derivatives_of_a_shear_vanish_and_of_a_strain_do_not()
     x, y = mesh.coordinates[0], mesh.coordinates[1]
     velocity_physical = torch.stack([torch.sin(x) + torch.sin(y), torch.cos(x)])
 
-    derivatives_physical = diagnostics.longitudinal_derivatives(
+    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
         mesh, mesh.decomposition.to_spectral(velocity_physical)
     )
 
@@ -98,7 +100,7 @@ def test_transverse_derivatives_are_row_major_off_the_diagonal() -> None:
         [torch.sin(y) + 2 * torch.sin(z), 3 * torch.sin(x), 4 * torch.sin(y)]
     )
 
-    derivatives_physical = diagnostics.transverse_derivatives(
+    derivatives_physical = diagnostics.transverse_derivatives_physical(
         mesh, mesh.decomposition.to_spectral(velocity_physical)
     )
 
@@ -117,42 +119,56 @@ def test_transverse_derivatives_are_row_major_off_the_diagonal() -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_mean_local_dissipation_is_the_dissipation(dimension: int) -> None:
+def test_the_volume_average_of_the_dissipation_field_is_the_dissipation_rate(
+    dimension: int,
+) -> None:
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
+    gradient_physical = mesh.decomposition.to_physical(
+        diagnostics.velocity_gradient_spectral(mesh, velocity_spectral)
+    )
 
-    local_physical = diagnostics.local_dissipation(mesh, velocity_spectral, VISCOSITY)
+    dissipation_physical = diagnostics.dissipation_physical(
+        mesh, gradient_physical, VISCOSITY
+    )
 
-    assert local_physical.shape == (2, *mesh.physical_shape)
-    assert local_physical.min().item() >= 0
-    expected = diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
-    assert_close(domain_mean(mesh, local_physical), expected)
+    assert dissipation_physical.shape == (2, *mesh.physical_shape)
+    assert dissipation_physical.min().item() >= 0
+    expected = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
+    assert_close(averages.volume_average(mesh, dissipation_physical), expected)
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_mean_local_enstrophy_is_the_enstrophy(dimension: int) -> None:
+def test_the_mean_enstrophy_field_is_the_enstrophy(dimension: int) -> None:
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
+    vorticity_physical = mesh.decomposition.to_physical(
+        diagnostics.vorticity_spectral(mesh, velocity_spectral)
+    )
 
-    local_physical = diagnostics.local_enstrophy(mesh, velocity_spectral)
+    local_physical = diagnostics.enstrophy_physical(mesh, vorticity_physical)
 
     assert local_physical.shape == (2, *mesh.physical_shape)
     expected = diagnostics.enstrophy(mesh, velocity_spectral)
     assert_close(domain_mean(mesh, local_physical), expected)
 
 
-def test_the_local_enstrophy_of_a_1d_mesh_raises() -> None:
+def test_the_vorticity_of_a_1d_mesh_raises() -> None:
     mesh = make_mesh(1)
 
     with pytest.raises(ValueError, match="1D"):
-        diagnostics.local_enstrophy(mesh, torch.zeros(1, 7, dtype=mesh.complex_dtype))
+        diagnostics.vorticity_spectral(
+            mesh, torch.zeros(1, 7, dtype=mesh.complex_dtype)
+        )
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_histogram_counts_total_the_points_per_component(dimension: int) -> None:
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh)
-    derivatives_physical = diagnostics.longitudinal_derivatives(mesh, velocity_spectral)
+    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+        mesh, velocity_spectral
+    )
     edges = torch.linspace(-0.5, 0.5, 11, dtype=mesh.dtype)
 
     counts = distributions.histogram(mesh, derivatives_physical, edges)

@@ -155,7 +155,8 @@ def write_diagnostics(
             diagnostics.fluctuation_kinetic_energy(mesh, velocity_spectral),
         )
         snapshot.write(
-            "dissipation", diagnostics.dissipation(mesh, velocity_spectral, viscosity)
+            "dissipation",
+            diagnostics.dissipation_rate(mesh, velocity_spectral, viscosity),
         )
         snapshot.write("enstrophy", diagnostics.enstrophy(mesh, velocity_spectral))
         snapshot.write(
@@ -175,7 +176,7 @@ def write_diagnostics(
                 f"{term}_budget_spectrum",
                 spectra.budget_spectrum(shells, velocity_spectral, contributions[term]),
             )
-        derivatives_physical = diagnostics.longitudinal_derivatives(
+        derivatives_physical = diagnostics.longitudinal_derivatives_physical(
             mesh, velocity_spectral
         )
         snapshot.write(

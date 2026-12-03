@@ -5,7 +5,7 @@ import torch
 
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics
+from specflow.processing import averages, diagnostics
 from specflow.processing.spectra import Shells, budget_spectrum
 
 POINTS = 8
@@ -36,7 +36,7 @@ def test_the_3d_taylor_green_vortex_matches_the_reference_first_row() -> None:
     velocity_spectral = taylor_green_spectral(mesh)
 
     energy = diagnostics.kinetic_energy(mesh, velocity_spectral)
-    dissipation = diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
+    dissipation = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
     enstrophy = diagnostics.enstrophy(mesh, velocity_spectral)
 
     assert energy.item() == pytest.approx(0.125, rel=1e-14)
@@ -49,7 +49,7 @@ def test_the_2d_taylor_green_vortex_has_known_energy_and_enstrophy() -> None:
     velocity_spectral = taylor_green_spectral(mesh)
 
     energy = diagnostics.kinetic_energy(mesh, velocity_spectral)
-    dissipation = diagnostics.dissipation(mesh, velocity_spectral, VISCOSITY)
+    dissipation = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
     enstrophy = diagnostics.enstrophy(mesh, velocity_spectral)
 
     assert energy.item() == pytest.approx(0.25, rel=1e-14)
@@ -62,6 +62,26 @@ def test_the_enstrophy_of_a_1d_mesh_raises() -> None:
 
     with pytest.raises(ValueError, match="1D"):
         diagnostics.enstrophy(mesh, torch.zeros(1, 5, dtype=mesh.complex_dtype))
+
+
+@pytest.mark.parametrize("dimension", [1, 2, 3])
+def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension)
+    generator = torch.Generator().manual_seed(0)
+    shape = (2, dimension, *mesh.physical_shape)
+    velocity_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
+    velocity_spectral = mesh.decomposition.to_spectral(velocity_physical)
+
+    rate = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
+
+    diffusion_spectral = VISCOSITY * mesh.laplacian(velocity_spectral)
+    diffusion_physical = mesh.decomposition.to_physical(diffusion_spectral)
+    power_physical = (velocity_physical * diffusion_physical).sum(dim=1)
+    expected = -averages.volume_average(mesh, power_physical)
+    assert rate.shape == (2,)
+    torch.testing.assert_close(rate, expected, rtol=1e-13, atol=1e-16)
 
 
 def test_a_divergence_free_field_has_zero_rms_divergence() -> None:
@@ -82,6 +102,61 @@ def test_the_rms_divergence_of_a_gradient_is_known() -> None:
     )
 
     assert rms.item() == pytest.approx(1 / math.sqrt(2), rel=1e-14)
+
+
+def test_the_velocity_gradient_holds_the_derivative_along_the_last_axis() -> None:
+    mesh = make_mesh(2)
+    x, y = mesh.coordinates[0], mesh.coordinates[1]
+    velocity_physical = torch.stack([torch.sin(x) * torch.cos(2 * y), torch.cos(x)])
+
+    gradient_spectral = diagnostics.velocity_gradient_spectral(
+        mesh, mesh.decomposition.to_spectral(velocity_physical)
+    )
+
+    expected = torch.stack(
+        [
+            torch.stack(
+                [torch.cos(x) * torch.cos(2 * y), -2 * torch.sin(x) * torch.sin(2 * y)]
+            ),
+            torch.stack([-torch.sin(x), torch.zeros_like(x)]),
+        ]
+    )
+    gradient_physical = mesh.decomposition.to_physical(gradient_spectral)
+    assert gradient_physical.shape == (2, 2, *mesh.physical_shape)
+    torch.testing.assert_close(gradient_physical, expected, rtol=0.0, atol=1e-14)
+
+
+def test_the_vorticity_of_a_2d_taylor_green_vortex_is_a_scalar() -> None:
+    mesh = make_mesh(2)
+    x, y = mesh.coordinates[0], mesh.coordinates[1]
+
+    vorticity_spectral = diagnostics.vorticity_spectral(
+        mesh, taylor_green_spectral(mesh)
+    )
+
+    vorticity_physical = mesh.decomposition.to_physical(vorticity_spectral)
+    assert vorticity_physical.shape == mesh.physical_shape
+    expected = 2 * torch.sin(x) * torch.sin(y)
+    torch.testing.assert_close(vorticity_physical, expected, rtol=0.0, atol=1e-14)
+
+
+def test_the_vorticity_of_a_3d_taylor_green_vortex_is_a_vector() -> None:
+    mesh = make_mesh(3)
+    x, y, z = mesh.coordinates[0], mesh.coordinates[1], mesh.coordinates[2]
+
+    vorticity_spectral = diagnostics.vorticity_spectral(
+        mesh, taylor_green_spectral(mesh)
+    )
+
+    expected = torch.stack(
+        [
+            -torch.cos(x) * torch.sin(y) * torch.sin(z),
+            -torch.sin(x) * torch.cos(y) * torch.sin(z),
+            2 * torch.sin(x) * torch.sin(y) * torch.cos(z),
+        ]
+    )
+    vorticity_physical = mesh.decomposition.to_physical(vorticity_spectral)
+    torch.testing.assert_close(vorticity_physical, expected, rtol=0.0, atol=1e-14)
 
 
 def test_diagnostics_keep_the_leading_axes_on_the_device() -> None:
