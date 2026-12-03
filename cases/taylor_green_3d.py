@@ -98,13 +98,6 @@ def write_diagnostics(
 ) -> None:
     """Write the diagnostics of the case into chosen snapshots of a directory."""
     shells = Shells(mesh)
-    edges = torch.linspace(
-        -DERIVATIVE_BOUND,
-        DERIVATIVE_BOUND,
-        DERIVATIVE_BINS + 1,
-        dtype=mesh.dtype,
-        device=mesh.device,
-    )
     for snapshot in snapshots(directory, mesh, indices):
         velocity_spectral = snapshot.state["velocity"]
         snapshot.write("energy", diagnostics.kinetic_energy(mesh, velocity_spectral))
@@ -130,7 +123,9 @@ def write_diagnostics(
         )
         snapshot.write(
             "longitudinal_derivative_counts",
-            distributions.histogram(mesh, derivatives_physical, edges),
+            distributions.histogram(
+                mesh, derivatives_physical, bound=DERIVATIVE_BOUND, bins=DERIVATIVE_BINS
+            ),
         )
         snapshot.write("shell_wavenumbers", shells.wavenumbers)
         snapshot.write("shell_counts", shells.counts)

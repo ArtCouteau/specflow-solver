@@ -5,10 +5,14 @@ component and spatial axes and keeps the leading axes. Each local field is built
 mesh points, for the moments and histograms of the distributions module.
 """
 
+from collections.abc import Sequence
+
 import torch
 
+from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.processing.averages import inner, mean_square, rms
+from specflow.processing.averages import mean_square, rms
+from specflow.terms import State
 
 
 def kinetic_energy(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
@@ -42,15 +46,23 @@ def dissipation(
     )
 
 
-def injection_rate(
-    mesh: Mesh, velocity_spectral: torch.Tensor, forcing_spectral: torch.Tensor
+def contribution_spectral(
+    equations: Sequence[Equation],
+    state: State,
+    time: float,
+    *,
+    equation: str,
+    term: str,
 ) -> torch.Tensor:
-    r"""Return the injection rate $\langle u_i f_i \rangle$ of a forcing contribution.
+    """Return the projected contribution of term ``term`` of equation ``equation``.
 
-    It is the sum over the shells, times $\Delta\kappa$, of the contribution's budget
-    spectrum.
+    Raises:
+        ValueError: No equation has the name ``equation``, or it has no term ``term``.
     """
-    return inner(mesh, velocity_spectral, forcing_spectral, 1)
+    for candidate in equations:
+        if candidate.name == equation:
+            return candidate.contribution(term, state, time)
+    raise ValueError(f"no equation named {equation!r}")
 
 
 def enstrophy(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
