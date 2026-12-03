@@ -114,10 +114,11 @@ def read_diagnostics(path: Path) -> dict[str, torch.Tensor]:
 def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
     with h5py.File(directory / "time_series.h5", "r") as series:
         values: dict[str, torch.Tensor] = {}
-        for name in series:
+        for name in map(str, series):
             dataset = series[name]
             assert isinstance(dataset, h5py.Dataset)
-            values[str(name)] = torch.as_tensor(dataset[()])
+            if name != "commit":
+                values[name] = torch.as_tensor(dataset[()])
         return values
 
 

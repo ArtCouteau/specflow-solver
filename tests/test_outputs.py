@@ -94,7 +94,11 @@ def group(file: h5py.File, name: str) -> h5py.Group:
 
 def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
     with h5py.File(directory / "time_series.h5", "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+        return {
+            name: read_dataset(series, name)
+            for name in map(str, series)
+            if name != "commit"
+        }
 
 
 def snapshot_paths(directory: Path) -> list[Path]:
@@ -737,15 +741,19 @@ def commit_of(path: Path, mesh: Mesh) -> str:
     return commit
 
 
-def test_the_code_commit_is_stored_in_a_git_checkout(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    head = subprocess.run(
+def head_commit() -> str:
+    return subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=Path(__file__).parent,
         capture_output=True,
         text=True,
         check=True,
     ).stdout.strip()
+
+
+def test_the_code_commit_is_stored_in_a_git_checkout(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    head = head_commit()
 
     make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(
         {"velocity": exact_spectral(mesh, 0)}, 0
@@ -765,6 +773,25 @@ def test_the_code_commit_is_empty_without_git(
     )
 
     assert commit_of(tmp_path / "snapshot_000000.h5", mesh) == ""
+
+
+def test_each_row_of_the_time_series_holds_the_commit_of_its_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    with monkeypatch.context() as without_git:
+        without_git.setenv("PATH", "")
+        make_simulation(mesh, energy_outputs(mesh, tmp_path)).run(initial, 0.5)
+
+    make_simulation(mesh, energy_outputs(mesh, tmp_path)).resume(1)
+
+    with h5py.File(tmp_path / "time_series.h5", "r") as series:
+        dataset = series["commit"]
+        assert isinstance(dataset, h5py.Dataset)
+        commits = list(map(str, dataset.asstr()[()]))
+    assert read_time_series(tmp_path)["step"].tolist() == list(range(13))
+    assert commits == 7 * [""] + 6 * [head_commit()]
 
 
 OUTER_RUN = """
@@ -842,6 +869,7 @@ def test_an_invalid_snapshot_interval_raises(tmp_path: Path, interval: float) ->
         (0, "kinetic_energy", "requests interval"),
         (1, "time", "reserved"),
         (1, "step", "reserved"),
+        (1, "commit", "reserved"),
         (1, "energy/total", "'/'"),
     ],
 )

@@ -104,7 +104,11 @@ def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
 
 def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
     with h5py.File(directory / "time_series.h5", "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+        return {
+            name: read_dataset(series, name)
+            for name in map(str, series)
+            if name != "commit"
+        }
 
 
 def make_process(

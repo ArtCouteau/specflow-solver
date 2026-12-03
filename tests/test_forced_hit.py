@@ -96,7 +96,7 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
     with h5py.File(path, "r") as file:
 
         def collect(name: str, item: object) -> None:
-            if isinstance(item, h5py.Dataset):
+            if isinstance(item, h5py.Dataset) and name != "commit":
                 entries[name] = torch.as_tensor(item[()])
 
         file.visititems(collect)
@@ -105,7 +105,11 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
 
 def read_series(path: Path) -> dict[str, torch.Tensor]:
     with h5py.File(path / TIME_SERIES_NAME, "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+        return {
+            name: read_dataset(series, name)
+            for name in map(str, series)
+            if name != "commit"
+        }
 
 
 def read_window(path: Path) -> dict[str, torch.Tensor]:
