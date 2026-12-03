@@ -6,16 +6,17 @@ from $N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. F
 a fixed correlation time, the amplitude of the forcing, the large-eddy time and
 the steady maximum of $\sum_i |u_i|$ were calibrated once, at $N = 128$, where
 $Re_\lambda \approx 60$. The run writes a snapshot every half large-eddy time into the
-output directory, ``forced_hit_<N>`` by default. After it, the offline pass writes into
-each snapshot that holds no diagnostics yet, those a resumed run added, the kinetic
-energy and that of the fluctuation, the dissipation, the enstrophy, the injection rate,
-the shells, the energy spectrum, the budget spectra of advection, diffusion and
-forcing, and the raw moments and histogram counts of the longitudinal derivatives. The
-case then rebuilds, from the snapshots, the time series of the scalars and the window
-statistic of the snapshot diagnostics but the shells, removing any earlier ones first,
-and logs the window. The window starts after 10 large-eddy times and lasts 20; the log
-holds the scales and the derivative skewness formed from the window means, the
-skewness from the raw moments taken over the components.
+output directory, ``forced_hit_<N>`` by default. Its online pass writes into the time
+series, about once per snapshot interval in the steady state, the kinetic energy and
+that of the fluctuation, the dissipation rate, the enstrophy, the injection rate, the
+shells, the energy spectrum, the budget spectra of advection, diffusion and forcing,
+the flux of advection, the raw moments and histogram counts of the longitudinal
+derivatives, and the velocity in the plane $z = 0$. The window starts after 10
+large-eddy times and lasts 20; at the end, the case writes the window statistic of the
+time series but the shells, the flux and the slice into the output directory and logs
+it, the scales and the derivative skewness formed from the window means, the skewness
+from the raw moments taken over the components; resuming a finished run logs the
+window statistic it already wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -34,15 +35,15 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshot_paths, snapshots
-from specflow.processing import diagnostics, distributions, scales, spectra
+from specflow.outputs import Outputs
+from specflow.processing import diagnostics, distributions, operators, scales, spectra
+from specflow.processing.evaluation import Expression, Request, apply, variable
 from specflow.processing.spectra import Shells
 from specflow.processing.statistics import (
     TIME_STATISTICS_NAME,
     Source,
     window_statistic,
 )
-from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
 from specflow.terms import (
     Diffusion,
@@ -69,16 +70,13 @@ END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
-TIME_SERIES = (
-    "kinetic_energy",
-    "fluctuation_kinetic_energy",
-    "dissipation",
-    "enstrophy",
-    "injection_rate",
-)
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
-    *TIME_SERIES,
+    "kinetic_energy",
+    "fluctuation_kinetic_energy",
+    "dissipation_rate",
+    "enstrophy",
+    "injection_rate",
     "energy_spectrum",
     *(f"{term}_budget_spectrum" for term in BUDGET_TERMS),
     "longitudinal_derivative_moments",
@@ -98,6 +96,12 @@ def derived_viscosity(mesh: Mesh) -> float:
     return (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
 
 
+def requests_interval(mesh: Mesh) -> int:
+    """Return the number of steps in a snapshot interval of the steady state."""
+    time_step = CFL_TARGET * mesh.spacing / STEADY_SPEED
+    return max(1, round(SNAPSHOT_INTERVAL / time_step))
+
+
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     r"""Return the random initial velocity, seeded, holding the initial energy.
 
@@ -115,77 +119,40 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     return flows.random_velocity_spectral(mesh, spectrum, generator)
 
 
-def unprocessed_indices(directory: Path) -> list[int]:
-    """Return the indices of the snapshots of a run that hold no diagnostics yet."""
-    indices: list[int] = []
-    for index, path in enumerate(snapshot_paths(directory)):
-        with h5py.File(path, "r") as snapshot:
-            if "diagnostics" not in snapshot:
-                indices.append(index)
-    return indices
+def momentum(term: str) -> Expression:
+    """Return the contribution of a term to the momentum equation."""
+    return apply(diagnostics.contribution_spectral, equation="momentum", term=term)
 
 
-def write_diagnostics(
-    directory: Path,
-    mesh: Mesh,
-    equation: Equation,
-    forcing: OrnsteinUhlenbeckForcing,
-    viscosity: float,
-    indices: list[int],
-) -> None:
-    """Write the diagnostics of the case into chosen snapshots of a run.
-
-    The forcing resumes the stochastic process of each snapshot for the injection
-    rate and the budget spectra.
-    """
-    shells = Shells(mesh)
-    process = forcing.stochastic_processes[0]
-    for snapshot in snapshots(directory, mesh, indices):
-        process.resume(snapshot.stochastic_processes[process.name])
-        state, time = snapshot.state, snapshot.time
-        velocity_spectral = state["velocity"]
-        snapshot.write(
-            "kinetic_energy", diagnostics.kinetic_energy(mesh, velocity_spectral)
-        )
-        snapshot.write(
-            "fluctuation_kinetic_energy",
-            diagnostics.fluctuation_kinetic_energy(mesh, velocity_spectral),
-        )
-        snapshot.write(
-            "dissipation",
-            diagnostics.dissipation_rate(mesh, velocity_spectral, viscosity),
-        )
-        snapshot.write("enstrophy", diagnostics.enstrophy(mesh, velocity_spectral))
-        snapshot.write("shell_wavenumbers", shells.wavenumbers)
-        snapshot.write("shell_counts", shells.counts)
-        snapshot.write(
-            "energy_spectrum", spectra.energy_spectrum(shells, velocity_spectral)
-        )
-        contributions = equation.contributions(state, time)
-        budgets = {
-            term: spectra.budget_spectrum(
-                shells, velocity_spectral, contributions[term]
-            )
-            for term in BUDGET_TERMS
-        }
-        for term, budget in budgets.items():
-            snapshot.write(f"{term}_budget_spectrum", budget)
-        snapshot.write(
-            "injection_rate", spectra.shell_integral(shells, budgets["forcing"])
-        )
-        derivatives_physical = diagnostics.longitudinal_derivatives_physical(
-            mesh, velocity_spectral
-        )
-        snapshot.write(
-            "longitudinal_derivative_moments",
-            distributions.raw_moments(mesh, derivatives_physical),
-        )
-        snapshot.write(
-            "longitudinal_derivative_counts",
-            distributions.histogram(
-                mesh, derivatives_physical, bound=DERIVATIVE_BOUND, bins=DERIVATIVE_BINS
-            ),
-        )
+def requests() -> dict[str, Request]:
+    """Return the requests of the online pass, by dataset name."""
+    budgets = {
+        term: apply(spectra.budget_spectrum, momentum(term)) for term in BUDGET_TERMS
+    }
+    derivatives = diagnostics.longitudinal_derivatives_physical
+    velocity_physical = apply(operators.to_physical, variable("velocity"))
+    return {
+        "kinetic_energy": diagnostics.kinetic_energy,
+        "fluctuation_kinetic_energy": diagnostics.fluctuation_kinetic_energy,
+        "dissipation_rate": diagnostics.dissipation_rate,
+        "enstrophy": diagnostics.enstrophy,
+        **{f"{term}_budget_spectrum": budget for term, budget in budgets.items()},
+        "injection_rate": apply(spectra.shell_integral, budgets["forcing"]),
+        "flux": apply(spectra.flux, budgets["advection"]),
+        "shell_wavenumbers": spectra.shell_wavenumbers,
+        "shell_counts": spectra.shell_counts,
+        "energy_spectrum": spectra.energy_spectrum,
+        "longitudinal_derivative_moments": apply(
+            distributions.raw_moments, derivatives
+        ),
+        "longitudinal_derivative_counts": apply(
+            distributions.histogram,
+            derivatives,
+            bound=DERIVATIVE_BOUND,
+            bins=DERIVATIVE_BINS,
+        ),
+        "velocity_slice": apply(operators.z_slice, velocity_physical, index=0),
+    }
 
 
 def read_window(path: Path) -> dict[str, torch.Tensor]:
@@ -211,7 +178,7 @@ def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
     window = read_window(path)
     injection, dissipation = (
         (window[f"mean/{name}"], window[f"standard_error/{name}"])
-        for name in ("injection_rate", "dissipation")
+        for name in ("injection_rate", "dissipation_rate")
     )
     energy = window["mean/fluctuation_kinetic_energy"]
     reynolds = scales.taylor_reynolds_number(energy, dissipation[0], viscosity)
@@ -227,7 +194,7 @@ def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
 
 
 def main() -> None:
-    """Run the case, or resume it, then process its snapshots and log its window."""
+    """Run the case, or resume it, then write and log its window statistic."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
@@ -240,16 +207,21 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
     viscosity = derived_viscosity(mesh)
-    forcing = OrnsteinUhlenbeckForcing(
-        mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, FORCING_SEED
-    )
     terms = [
         Diffusion(mesh, "velocity", viscosity, components=(3,)),
         DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
-        forcing,
+        OrnsteinUhlenbeckForcing(
+            mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, FORCING_SEED
+        ),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
-    outputs = Outputs(output, SNAPSHOT_INTERVAL)
+    outputs = Outputs(
+        output,
+        SNAPSHOT_INTERVAL,
+        requests(),
+        requests_interval(mesh),
+        {"mesh": mesh, "viscosity": viscosity, "shells": Shells(mesh)},
+    )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
@@ -257,15 +229,18 @@ def main() -> None:
     else:
         state = {"velocity": initial_velocity_spectral(mesh)}
         simulation.run(state, END)
-    indices = unprocessed_indices(output)
-    write_diagnostics(output, mesh, equation, forcing, viscosity, indices)
-    series, statistics = output / TIME_SERIES_NAME, output / TIME_STATISTICS_NAME
-    series.unlink(missing_ok=True)
-    statistics.unlink(missing_ok=True)
-    time_series(output, TIME_SERIES)
-    window_statistic(
-        output, Source.SNAPSHOTS, statistics, WINDOW, WINDOW_START, END, BLOCK_LENGTH
-    )
+
+    statistics = output / TIME_STATISTICS_NAME
+    if not statistics.exists():
+        window_statistic(
+            output,
+            Source.TIME_SERIES,
+            statistics,
+            WINDOW,
+            WINDOW_START,
+            END,
+            BLOCK_LENGTH,
+        )
     log_window(mesh, statistics, viscosity)
 
 
