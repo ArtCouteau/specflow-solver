@@ -1,1 +1,1 @@
-"""Post-processing of states and outputs: averages, diagnostics, statistics."""
+"""Diagnostics, evaluated online and offline, and statistics over a window."""

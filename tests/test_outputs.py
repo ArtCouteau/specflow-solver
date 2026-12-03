@@ -31,7 +31,6 @@ from specflow.processing.evaluation import Request, apply, variable
 from specflow.processing.operators import to_physical, z_slice
 from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum
 from specflow.processing.statistics import TIME_STATISTICS_NAME
-from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
@@ -410,7 +409,6 @@ def test_resume_depends_only_on_the_state_in_the_snapshots(tmp_path: Path) -> No
         snapshot.write(
             "energy", diagnostics.kinetic_energy(mesh, snapshot.state["velocity"])
         )
-    time_series(split, ["energy"])
     (split / TIME_STATISTICS_NAME).write_bytes(b"earlier statistic")
 
     final = make_simulation(mesh, Outputs(split, INTERVAL)).resume(1)

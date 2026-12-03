@@ -7,16 +7,16 @@ equation evolving it, and the metadata as attributes: ``time``, ``step``, ``time
 ``dimension``, ``dtype`` and ``commit`` (empty unless the package is the
 ``src/specflow`` of a git checkout). A snapshot also holds what each stochastic process
 saved under ``stochastic_processes/<name>/<key>``, and the run writes nothing else into
-it: each diagnostic is added after the run under ``diagnostics/<name>`` by the offline
-pass, a loop over the snapshots that ``snapshots`` yields.
+it; the offline pass, a loop over the snapshots that ``snapshots`` yields, adds
+diagnostics under ``diagnostics/<name>``.
 
-A run with requests writes the time series, ``time_series.h5``: one resizable dataset
-each for ``time``, ``step`` and every request, with one row per evaluation of the online
-pass, a result of any shape getting the rows on a leading axis. The results are
-buffered on the device and appended at each output time, before its snapshot, so that
-a run failing in between leaves rows past the latest snapshot; a resumed run cuts the
-series back to the latest snapshot's step and continues it. A run without requests
-writes no time series, leaving its name to the one built after the run. Fields go
+A run with requests is the only writer of the time series, ``time_series.h5``: one
+resizable dataset each for ``time``, ``step`` and every request, with one row per
+evaluation of the online pass, a result of any shape getting the rows on a leading
+axis. The results are buffered on the device and appended at each output time, before
+its snapshot, so that a run failing in between leaves rows past the latest snapshot; a
+resumed run cuts the series back to the latest snapshot's step and continues it. A run
+without requests writes no time series. Fields go
 through the decomposition's gather and scatter, while stochastic processes, replicated
 on every rank, are written as they are and loaded whole. Only rank 0 writes, and
 nothing is ever deleted or overwritten but the rows a resume cuts back.
