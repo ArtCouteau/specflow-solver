@@ -84,7 +84,8 @@ class Simulation:
                 snapshot's time, a variable is stored under another equation's name,
                 a stochastic process is missing from the snapshot, the snapshot
                 holds a stochastic process that no term reads, a request of the
-                outputs is invalid, or the time series holds other requests.
+                outputs is invalid, or the time series holds other requests or rows
+                of other shapes.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -196,12 +197,6 @@ class Simulation:
         integrator = self.integrator
         outputs = self.outputs
         resumed = start.saved is not None
-        writer: OutputWriter | None = None
-        stops: Iterable[float] = [end]
-        if outputs is not None:
-            writer = outputs.open(self.mesh, self.equations, resumed)
-            interval = outputs.snapshot_interval
-            stops = _output_times(start.time, end, interval, resumed)
         for process in self._processes:
             if start.saved is None:
                 process.start()
@@ -209,6 +204,12 @@ class Simulation:
                 process.resume(start.saved[process.name])
         state = {key: tensor.clone() for key, tensor in start.state.items()}
         time, step = start.time, start.step
+        writer: OutputWriter | None = None
+        stops: Iterable[float] = [end]
+        if outputs is not None:
+            writer = outputs.open(self.mesh, self.equations, state, time, resumed)
+            interval = outputs.snapshot_interval
+            stops = _output_times(time, end, interval, resumed)
         integrator.setup(self.equations, state, start.time_step, time=time, step=step)
         wall_start, step_start = clock.perf_counter(), step
         if writer is not None and not resumed:

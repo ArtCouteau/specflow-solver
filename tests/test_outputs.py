@@ -27,6 +27,7 @@ from specflow.processing.diagnostics import (
     fluctuation_kinetic_energy,
     kinetic_energy,
 )
+from specflow.processing.distributions import histogram, raw_moments
 from specflow.processing.evaluation import Request, apply, variable
 from specflow.processing.operators import to_physical, z_slice
 from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum
@@ -44,6 +45,7 @@ ENERGY_REQUESTS: dict[str, Request] = {
     "kinetic_energy": kinetic_energy,
     "dissipation_rate": dissipation_rate,
 }
+VELOCITY_PHYSICAL = apply(to_physical, variable("velocity"))
 
 
 def make_mesh() -> Mesh:
@@ -483,6 +485,37 @@ def test_resume_with_other_request_names_raises(
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
 
     with pytest.raises(ValueError, match="time series holds the requests"):
+        make_simulation(mesh, energy_outputs(mesh, tmp_path, requests)).resume(1)
+
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    ("stored", "resumed", "match"),
+    [
+        (
+            apply(histogram, VELOCITY_PHYSICAL, bound=2.0, bins=4),
+            apply(histogram, VELOCITY_PHYSICAL, bound=2.0, bins=8),
+            r"'distribution' in rows of shape \(1, 6\), expected \(1, 10\)",
+        ),
+        (
+            apply(raw_moments, VELOCITY_PHYSICAL),
+            apply(raw_moments, VELOCITY_PHYSICAL, order=2),
+            r"'distribution' in rows of shape \(4, 1\), expected \(2, 1\)",
+        ),
+    ],
+)
+def test_resume_with_other_result_shapes_raises_before_the_first_step(
+    tmp_path: Path, stored: Request, resumed: Request, match: str
+) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    requests: dict[str, Request] = {**ENERGY_REQUESTS, "distribution": stored}
+    make_simulation(mesh, energy_outputs(mesh, tmp_path, requests)).run(initial, 0.5)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    requests["distribution"] = resumed
+
+    with pytest.raises(ValueError, match=match):
         make_simulation(mesh, energy_outputs(mesh, tmp_path, requests)).resume(1)
 
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
