@@ -17,7 +17,7 @@ from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshots
 from specflow.processing import diagnostics
-from specflow.processing.statistics import window_statistic
+from specflow.processing.statistics import Source, window_statistic
 from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, DivergenceAdvection
@@ -317,7 +317,15 @@ def test_the_case_writes_its_diagnostics_into_each_snapshot(
     snapshots = read_snapshots(case_output)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(case_output, statistic, SAMPLED, 0.0, CASE_END, CASE_BLOCK_LENGTH)
+    window_statistic(
+        case_output,
+        Source.SNAPSHOTS,
+        statistic,
+        SAMPLED,
+        0.0,
+        CASE_END,
+        CASE_BLOCK_LENGTH,
+    )
 
     assert len(snapshots) == CASE_SNAPSHOTS
     for snapshot in snapshots:

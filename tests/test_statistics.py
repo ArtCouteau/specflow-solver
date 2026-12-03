@@ -12,10 +12,11 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, snapshots
-from specflow.processing import diagnostics, spectra
-from specflow.processing.spectra import Shells
-from specflow.processing.statistics import window_statistic
+from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshots
+from specflow.processing.diagnostics import dissipation_rate, kinetic_energy
+from specflow.processing.evaluation import Request
+from specflow.processing.spectra import Shells, energy_spectrum
+from specflow.processing.statistics import Source, window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
@@ -25,8 +26,16 @@ VISCOSITY = 0.5
 AMPLITUDES = {1: 1.0, 2: -0.5, 3: 0.25}
 TIME_STEP = 0.1
 INTERVAL = 0.25
+STEPS_PER_INTERVAL = 3
 COMPONENTS = 4096
 NAMES = ("energy", "spectrum", "dissipation")
+ENERGY_REQUESTS: dict[str, Request] = {
+    "energy": kinetic_energy,
+    "spectrum": energy_spectrum,
+    "dissipation": dissipation_rate,
+}
+
+each_source = pytest.mark.parametrize("source", list(Source))
 
 
 def make_mesh() -> Mesh:
@@ -64,13 +73,20 @@ def exact_spectrum(time: float) -> torch.Tensor:
     return spectrum
 
 
-def run(mesh: Mesh, directory: Path, end: float) -> None:
+def run(
+    mesh: Mesh,
+    directory: Path,
+    end: float,
+    requests: dict[str, Request] | None = None,
+    requests_interval: int = STEPS_PER_INTERVAL,
+) -> None:
     equation = Equation(
         "momentum",
         "velocity",
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
-    outputs = Outputs(directory, INTERVAL)
+    constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
+    outputs = Outputs(directory, INTERVAL, requests, requests_interval, constants)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
 
@@ -81,11 +97,10 @@ def write_energies(
     shells = Shells(mesh)
     for snapshot in snapshots(directory, mesh, indices):
         velocity_spectral = snapshot.state["velocity"]
-        snapshot.write("energy", diagnostics.kinetic_energy(mesh, velocity_spectral))
-        snapshot.write("spectrum", spectra.energy_spectrum(shells, velocity_spectral))
+        snapshot.write("energy", kinetic_energy(mesh, velocity_spectral))
+        snapshot.write("spectrum", energy_spectrum(shells, velocity_spectral))
         snapshot.write(
-            "dissipation",
-            diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY),
+            "dissipation", dissipation_rate(mesh, velocity_spectral, VISCOSITY)
         )
 
 
@@ -97,8 +112,11 @@ def write_noise(directory: Path, mesh: Mesh) -> None:
         )
 
 
-def energies_run(directory: Path, end: float = 1) -> None:
+def energies_run(directory: Path, source: Source, end: float = 1) -> None:
     mesh = make_mesh()
+    if source is Source.TIME_SERIES:
+        run(mesh, directory, end, ENERGY_REQUESTS)
+        return
     run(mesh, directory, end)
     write_energies(directory, mesh)
 
@@ -121,6 +139,11 @@ def group_names(file: h5py.File, name: str) -> list[str]:
     return sorted(str(key) for key in group)
 
 
+def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
+    with h5py.File(directory / TIME_SERIES_NAME, "r") as series:
+        return {str(name): read_dataset(series, str(name)) for name in series}
+
+
 def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tensor]:
     times: list[float] = []
     values: list[torch.Tensor] = []
@@ -131,6 +154,18 @@ def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tens
     return times, torch.stack(values)
 
 
+def read_file(path: Path) -> tuple[dict[str, object], dict[str, torch.Tensor]]:
+    with h5py.File(path, "r") as file:
+        names: list[str] = []
+        file.visit(names.append)
+        datasets = {
+            name: read_dataset(file, name)
+            for name in names
+            if isinstance(file[name], h5py.Dataset)
+        }
+        return dict(file.attrs), datasets
+
+
 def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tensor:
     blocks = samples.shape[0] // block_length
     used = samples[: blocks * block_length]
@@ -138,13 +173,44 @@ def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tens
     return means.std(dim=0, correction=1) / math.sqrt(blocks)
 
 
-def test_the_window_means_of_diagnostics_match_their_analytic_values(
+def test_the_time_series_and_snapshots_holding_the_same_samples_give_one_statistic(
     tmp_path: Path,
 ) -> None:
-    energies_run(tmp_path / "run")
+    mesh = make_mesh()
+    run(mesh, tmp_path / "run", 1, ENERGY_REQUESTS)
+    write_energies(tmp_path / "run", mesh)
+    from_series = tmp_path / "from_series.h5"
+    from_snapshots = tmp_path / "from_snapshots.h5"
+
+    window_statistic(
+        tmp_path / "run", Source.TIME_SERIES, from_series, NAMES, 0.25, 1, 2
+    )
+    window_statistic(
+        tmp_path / "run", Source.SNAPSHOTS, from_snapshots, NAMES, 0.25, 1, 2
+    )
+
+    series_attrs, series_datasets = read_file(from_series)
+    snapshot_attrs, snapshot_datasets = read_file(from_snapshots)
+    assert series_attrs == snapshot_attrs
+    assert series_attrs["samples"] == 4
+    expected = [
+        f"{kind}/{name}" for kind in ("mean", "standard_error") for name in NAMES
+    ]
+    assert sorted(series_datasets) == sorted(snapshot_datasets) == sorted(expected)
+    for name, values in series_datasets.items():
+        assert torch.equal(values, snapshot_datasets[name])
+
+
+@each_source
+def test_the_window_means_of_diagnostics_match_their_analytic_values(
+    tmp_path: Path, source: Source
+) -> None:
+    energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", statistic, NAMES, 0.25, 1, block_length=2)
+    window_statistic(
+        tmp_path / "run", source, statistic, NAMES, 0.25, 1, block_length=2
+    )
 
     times = [0.25, 0.5, 0.75, 1.0]
     expected = torch.stack([exact_spectrum(time) for time in times]).mean(dim=0)
@@ -168,13 +234,40 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     )
 
 
+def test_every_row_of_the_time_series_in_the_window_is_a_sample(
+    tmp_path: Path,
+) -> None:
+    run(make_mesh(), tmp_path / "run", 1, ENERGY_REQUESTS, requests_interval=1)
+    statistic = tmp_path / "time_statistics.h5"
+
+    window_statistic(
+        tmp_path / "run", Source.TIME_SERIES, statistic, ["energy"], 0.25, 1, 3
+    )
+
+    times: list[float] = read_time_series(tmp_path / "run")["time"].tolist()
+    inside = [time for time in times if 0.25 <= time <= 1]
+    exact = torch.tensor([exact_energy(time) for time in inside], dtype=torch.float64)
+    with h5py.File(statistic, "r") as average:
+        samples = average.attrs["samples"]
+        energy = read_dataset(average, "mean/energy")
+        energy_error = read_dataset(average, "standard_error/energy")
+    assert len(times) == 13
+    assert samples == len(inside) == 10
+    assert energy.item() == pytest.approx(exact.mean().item(), rel=1e-12)
+    assert energy_error.item() == pytest.approx(
+        block_standard_error(exact, 3).item(), rel=1e-10
+    )
+
+
 def test_a_trailing_partial_block_is_left_out_of_the_standard_error_only(
     tmp_path: Path,
 ) -> None:
     noise_run(tmp_path / "run", 2.25)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", statistic, ["noise"], 0, 2.25, block_length=3)
+    window_statistic(
+        tmp_path / "run", Source.SNAPSHOTS, statistic, ["noise"], 0, 2.25, 3
+    )
 
     times, samples = read_diagnostic(tmp_path / "run", "noise")
     assert len(times) == 10
@@ -193,7 +286,9 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
     noise_run(tmp_path / "run", 2)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", statistic, ["noise"], 0.25, 2, block_length=2)
+    window_statistic(
+        tmp_path / "run", Source.SNAPSHOTS, statistic, ["noise"], 0.25, 2, 2
+    )
 
     with h5py.File(statistic, "r") as average:
         standard_error = read_dataset(average, "standard_error/noise")
@@ -208,7 +303,7 @@ def test_integer_diagnostics_are_averaged_in_float64(tmp_path: Path) -> None:
         snapshot.write("counts", torch.tensor([snapshot.step, 1], dtype=torch.int64))
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", statistic, ["counts"], 0, 1, block_length=2)
+    window_statistic(tmp_path / "run", Source.SNAPSHOTS, statistic, ["counts"], 0, 1, 2)
 
     with h5py.File(statistic, "r") as average:
         mean = read_dataset(average, "mean/counts")
@@ -218,10 +313,11 @@ def test_integer_diagnostics_are_averaged_in_float64(tmp_path: Path) -> None:
     )
 
 
+@each_source
 def test_the_time_statistics_file_holds_the_chosen_names_its_window_and_mesh(
-    tmp_path: Path,
+    tmp_path: Path, source: Source
 ) -> None:
-    energies_run(tmp_path / "run")
+    energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -232,7 +328,7 @@ def test_the_time_statistics_file_holds_the_chosen_names_its_window_and_mesh(
     ).stdout.strip()
 
     window_statistic(
-        tmp_path / "run", statistic, ["spectrum", "energy"], 0.25, 1, block_length=2
+        tmp_path / "run", source, statistic, ["spectrum", "energy"], 0.25, 1, 2
     )
 
     with h5py.File(statistic, "r") as average:
@@ -258,30 +354,35 @@ def test_a_name_missing_outside_the_window_is_not_needed(tmp_path: Path) -> None
     write_energies(tmp_path / "run", mesh, indices=[1, 2, 3, 4])
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", statistic, NAMES, 0.25, 1, block_length=2)
+    window_statistic(tmp_path / "run", Source.SNAPSHOTS, statistic, NAMES, 0.25, 1, 2)
 
     with h5py.File(statistic, "r") as average:
         assert group_names(average, "mean") == sorted(NAMES)
 
 
-def test_the_statistic_refuses_to_overwrite_a_file(tmp_path: Path) -> None:
-    energies_run(tmp_path / "run")
+@each_source
+def test_the_statistic_refuses_to_overwrite_a_file(
+    tmp_path: Path, source: Source
+) -> None:
+    energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
     statistic.write_bytes(b"earlier window")
 
     with pytest.raises(FileExistsError):
-        window_statistic(tmp_path / "run", statistic, NAMES, 0.25, 1, block_length=2)
+        window_statistic(tmp_path / "run", source, statistic, NAMES, 0.25, 1, 2)
 
     assert statistic.read_bytes() == b"earlier window"
 
 
-def test_a_name_no_snapshot_holds_raises(tmp_path: Path) -> None:
-    energies_run(tmp_path / "run")
+@each_source
+@pytest.mark.parametrize("unknown", ["enstrophy", "time", "step"])
+def test_an_unknown_name_raises(tmp_path: Path, source: Source, unknown: str) -> None:
+    energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
 
-    with pytest.raises(ValueError, match="enstrophy"):
+    with pytest.raises(ValueError, match=unknown):
         window_statistic(
-            tmp_path / "run", statistic, ["energy", "enstrophy"], 0, 1, block_length=2
+            tmp_path / "run", source, statistic, ["energy", unknown], 0, 1, 2
         )
 
     assert not statistic.exists()
@@ -296,60 +397,83 @@ def test_a_name_missing_from_one_snapshot_of_the_window_raises(
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match=r"snapshot_000002\.h5.*'energy'"):
-        window_statistic(tmp_path / "run", statistic, NAMES, 0, 1, block_length=2)
+        window_statistic(tmp_path / "run", Source.SNAPSHOTS, statistic, NAMES, 0, 1, 2)
 
     assert not statistic.exists()
 
 
-def test_no_name_raises(tmp_path: Path) -> None:
-    energies_run(tmp_path / "run")
+@each_source
+def test_no_name_raises(tmp_path: Path, source: Source) -> None:
+    energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="no name"):
-        window_statistic(tmp_path / "run", statistic, [], 0, 1, block_length=2)
+        window_statistic(tmp_path / "run", source, statistic, [], 0, 1, 2)
 
     assert not statistic.exists()
 
 
+@each_source
 @pytest.mark.parametrize(
     ("start", "end", "block_length"), [(0.25, 1, 3), (0.5, 1, 2), (2, 3, 1)]
 )
 def test_fewer_than_two_blocks_raise(
-    tmp_path: Path, start: float, end: float, block_length: int
+    tmp_path: Path, source: Source, start: float, end: float, block_length: int
 ) -> None:
-    energies_run(tmp_path / "run")
+    energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="two blocks"):
-        window_statistic(tmp_path / "run", statistic, NAMES, start, end, block_length)
+        window_statistic(
+            tmp_path / "run", source, statistic, NAMES, start, end, block_length
+        )
 
     assert not statistic.exists()
 
 
-def test_a_block_length_below_one_raises(tmp_path: Path) -> None:
-    energies_run(tmp_path / "run")
+@each_source
+def test_a_block_length_below_one_raises(tmp_path: Path, source: Source) -> None:
+    energies_run(tmp_path / "run", source)
+    statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="block length"):
-        window_statistic(tmp_path / "run", tmp_path / "average.h5", NAMES, 0, 1, 0)
+        window_statistic(tmp_path / "run", source, statistic, NAMES, 0, 1, 0)
+
+    assert not statistic.exists()
 
 
-def test_a_window_without_a_snapshot_raises(tmp_path: Path) -> None:
-    energies_run(tmp_path / "run")
+@each_source
+def test_a_window_without_a_sample_raises(tmp_path: Path, source: Source) -> None:
+    energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="0 samples"):
-        window_statistic(tmp_path / "run", statistic, NAMES, 0.26, 0.49, 1)
+        window_statistic(tmp_path / "run", source, statistic, NAMES, 0.26, 0.49, 1)
 
     assert not statistic.exists()
 
 
-def test_a_directory_without_a_snapshot_raises(tmp_path: Path) -> None:
+@each_source
+def test_a_directory_without_a_snapshot_raises(tmp_path: Path, source: Source) -> None:
     (tmp_path / "run").mkdir()
+    statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(FileNotFoundError):
+        window_statistic(tmp_path / "run", source, statistic, NAMES, 0, 1, 1)
+
+    assert not statistic.exists()
+
+
+def test_a_run_without_a_time_series_raises(tmp_path: Path) -> None:
+    energies_run(tmp_path / "run", Source.SNAPSHOTS)
+    statistic = tmp_path / "time_statistics.h5"
+
+    with pytest.raises(FileNotFoundError, match="time_series"):
         window_statistic(
-            tmp_path / "run", tmp_path / "average.h5", NAMES, 0, 1, block_length=1
+            tmp_path / "run", Source.TIME_SERIES, statistic, NAMES, 0, 1, 2
         )
+
+    assert not statistic.exists()
 
 
 def test_a_diagnostic_of_other_shapes_across_the_window_raises(
@@ -362,6 +486,8 @@ def test_a_diagnostic_of_other_shapes_across_the_window_raises(
     statistic = tmp_path / "time_statistics.h5"
 
     with pytest.raises(ValueError, match="growing"):
-        window_statistic(tmp_path / "run", statistic, ["growing"], 0, 1, 1)
+        window_statistic(
+            tmp_path / "run", Source.SNAPSHOTS, statistic, ["growing"], 0, 1, 1
+        )
 
     assert not statistic.exists()

@@ -37,7 +37,11 @@ from specflow.mesh import Mesh
 from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshot_paths, snapshots
 from specflow.processing import diagnostics, distributions, scales, spectra
 from specflow.processing.spectra import Shells
-from specflow.processing.statistics import TIME_STATISTICS_NAME, window_statistic
+from specflow.processing.statistics import (
+    TIME_STATISTICS_NAME,
+    Source,
+    window_statistic,
+)
 from specflow.processing.time_series import time_series
 from specflow.simulation import Simulation
 from specflow.terms import (
@@ -259,7 +263,9 @@ def main() -> None:
     series.unlink(missing_ok=True)
     statistics.unlink(missing_ok=True)
     time_series(output, TIME_SERIES)
-    window_statistic(output, statistics, WINDOW, WINDOW_START, END, BLOCK_LENGTH)
+    window_statistic(
+        output, Source.SNAPSHOTS, statistics, WINDOW, WINDOW_START, END, BLOCK_LENGTH
+    )
     log_window(mesh, statistics, viscosity)
 
 
