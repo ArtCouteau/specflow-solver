@@ -9,8 +9,14 @@ import torch
 
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import operators
-from specflow.processing.diagnostics import divergence_rms, enstrophy, kinetic_energy
+from specflow.processing import operators, scales
+from specflow.processing.diagnostics import (
+    dissipation_rate,
+    divergence_rms,
+    enstrophy,
+    fluctuation_kinetic_energy,
+    kinetic_energy,
+)
 from specflow.processing.evaluation import Plan, Request, apply, evaluate, variable
 from specflow.processing.operators import curl, to_physical, to_spectral, z_slice
 from specflow.processing.spectra import Shells, energy_spectrum
@@ -102,6 +108,51 @@ def test_several_requests_equal_direct_calls() -> None:
     assert torch.equal(
         results["energy_spectrum"], energy_spectrum(shells, velocity_spectral)
     )
+
+
+def test_the_scales_are_requested_like_any_diagnostic() -> None:
+    mesh = make_mesh()
+    shells = Shells(mesh)
+    velocity_spectral = random_velocity_spectral(mesh)
+    viscosity = 0.01
+
+    results = evaluate(
+        {
+            "rms_velocity": scales.rms_velocity,
+            "taylor_microscale": scales.taylor_microscale,
+            "taylor_reynolds_number": scales.taylor_reynolds_number,
+            "kolmogorov_length": scales.kolmogorov_length,
+            "kolmogorov_time": scales.kolmogorov_time,
+            "resolution": scales.resolution,
+            "integral_length": apply(scales.integral_length, energy_spectrum),
+            "large_eddy_time": apply(scales.large_eddy_time, energy_spectrum),
+        },
+        {
+            "mesh": mesh,
+            "shells": shells,
+            "viscosity": viscosity,
+            "velocity_spectral": velocity_spectral,
+        },
+    )
+
+    energy = fluctuation_kinetic_energy(mesh, velocity_spectral)
+    dissipation = dissipation_rate(mesh, velocity_spectral, viscosity)
+    spectrum = energy_spectrum(shells, velocity_spectral)
+    expected = {
+        "rms_velocity": scales.rms_velocity(energy),
+        "taylor_microscale": scales.taylor_microscale(energy, dissipation, viscosity),
+        "taylor_reynolds_number": scales.taylor_reynolds_number(
+            energy, dissipation, viscosity
+        ),
+        "kolmogorov_length": scales.kolmogorov_length(dissipation, viscosity),
+        "kolmogorov_time": scales.kolmogorov_time(dissipation, viscosity),
+        "resolution": scales.resolution(mesh, dissipation, viscosity),
+        "integral_length": scales.integral_length(spectrum, shells.wavenumbers),
+        "large_eddy_time": scales.large_eddy_time(spectrum, shells.wavenumbers),
+    }
+    assert results.keys() == expected.keys()
+    for name, value in expected.items():
+        assert torch.equal(results[name], value)
 
 
 def test_apply_takes_a_variable_and_options() -> None:
