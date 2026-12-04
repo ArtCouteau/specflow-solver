@@ -19,6 +19,10 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 - In-place operations wherever possible, on tensors the function allocated itself; never modify an argument, except an output tensor passed for that purpose (an `out_*` parameter).
 - N is even, float64 is the default precision, and every mesh array is in the mesh's dtype and device.
 
+## Tests
+
+- A test compares with a benchmark, or checks an operator, term or diagnostic against a closed form, a conservation law or an identity (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). A new term or operator joins the parameter lists of `tests/test_term_invariants.py`. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
+
 ## Docstrings
 
 - Google-style, kept tight, with math in inline TeX following the conventions of `NOTATION.md`; see `docs/adr/0007-tight-docstrings-with-inline-tex.md`.
