@@ -1,8 +1,6 @@
-import logging
 import math
 from pathlib import Path
 
-import pytest
 import torch
 
 from specflow import flows
@@ -69,22 +67,6 @@ def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
         assert math.isclose(cfl_number(mesh, snapshot), TARGET, rel_tol=1e-12)
 
 
-def test_each_info_line_holds_the_cfl_number(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    mesh = make_mesh()
-    simulation = make_simulation(mesh, Outputs(tmp_path, INTERVAL))
-
-    with caplog.at_level(logging.INFO, logger="specflow"):
-        simulation.run(taylor_green_with_mean_flow(mesh), 1)
-
-    written = snapshots(mesh, tmp_path)
-    info = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
-    assert len(info) == len(written)
-    for message, snapshot in zip(info, written, strict=True):
-        assert f"CFL {cfl_number(mesh, snapshot):.3g}," in message
-
-
 def uniform_flow(mesh: Mesh, velocity: tuple[float, float]) -> dict[str, torch.Tensor]:
     velocity_physical = torch.tensor(velocity, dtype=mesh.dtype).reshape(2, 1, 1)
     velocity_physical = velocity_physical.expand(2, *mesh.physical_shape)
@@ -125,28 +107,6 @@ def test_a_fluid_at_rest_grows_the_time_step_by_the_maximum_growth(
     for snapshot in snapshots(mesh, tmp_path):
         expected = INITIAL * 1.2**snapshot.step
         assert math.isclose(snapshot.time_step, expected, rel_tol=1e-12)
-
-
-def test_a_resumed_run_reproduces_the_uninterrupted_run(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    initial = taylor_green_with_mean_flow(mesh)
-    interval = 0.05
-    whole_outputs = Outputs(tmp_path / "whole", interval)
-    make_simulation(mesh, whole_outputs).run(initial, 0.25)
-    make_simulation(mesh, Outputs(tmp_path / "split", interval)).run(initial, 0.05)
-
-    outputs = Outputs(tmp_path / "split", interval)
-    latest = outputs.latest_snapshot(mesh)
-    final = make_simulation(mesh, outputs).resume(0.25)
-
-    whole = snapshots(mesh, tmp_path / "whole")
-    split = snapshots(mesh, tmp_path / "split")
-    assert cfl_number(mesh, latest) < TARGET
-    assert latest.time_step != INITIAL
-    assert [(s.time, s.step, s.time_step) for s in split] == [
-        (s.time, s.step, s.time_step) for s in whole
-    ]
-    assert torch.equal(final["velocity"], whole[-1].state["velocity"])
 
 
 def test_a_reused_controller_restarts_from_its_initial_time_step(

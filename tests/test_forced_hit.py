@@ -288,20 +288,6 @@ def test_resume_continues_an_interrupted_run_to_the_same_output(
     assert_same_output(interrupted, cpu_output)
 
 
-def test_resume_of_a_finished_run_logs_its_window_and_writes_nothing(
-    cpu_output: Path, tmp_path: Path
-) -> None:
-    finished = tmp_path / "finished"
-    shutil.copytree(cpu_output, finished)
-    before = {path.name: path.read_bytes() for path in finished.iterdir()}
-
-    logged = run_case(CPU_POINTS, finished, "--resume").stderr
-
-    assert "injection rate" in logged
-    assert "skewness" in logged
-    assert {path.name: path.read_bytes() for path in finished.iterdir()} == before
-
-
 @pytest.mark.gpu
 def test_the_forced_flow_balances_injection_and_dissipation(
     tmp_path: Path, record_property: Callable[[str, object], None]

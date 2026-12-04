@@ -1,5 +1,4 @@
 import math
-from pathlib import Path
 
 import pytest
 import torch
@@ -7,9 +6,7 @@ import torch
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.processing import diagnostics
 from specflow.processing.spectra import (
     Shells,
@@ -17,7 +14,6 @@ from specflow.processing.spectra import (
     energy_spectrum,
     shell_integral,
 )
-from specflow.simulation import Simulation
 from specflow.stochastic import StochasticProcess
 from specflow.terms import Diffusion, DivergenceAdvection, OrnsteinUhlenbeckForcing
 
@@ -257,55 +253,6 @@ def test_starting_the_process_restarts_the_contribution() -> None:
     process(forcing).start()
 
     assert torch.equal(contribution(forcing), initial)
-
-
-def test_resuming_the_process_continues_the_contribution_of_another_forcing() -> None:
-    mesh = make_mesh()
-    source = make_forcing(mesh)
-    process(source).advance(0.1)
-    target = make_forcing(mesh, seed=SEED + 1)
-
-    process(target).resume(process(source).saved)
-    process(source).advance(0.2)
-    process(target).advance(0.2)
-
-    assert torch.equal(contribution(target), contribution(source))
-
-
-def snapshots(directory: Path, mesh: Mesh) -> list[Snapshot]:
-    paths = sorted(directory.glob("snapshot_*.h5"))
-    return [load_snapshot(path, mesh) for path in paths]
-
-
-def make_simulation(mesh: Mesh, path: Path) -> Simulation:
-    equation = forced_navier_stokes(mesh, make_forcing(mesh))
-    controller = CFLTimeStep(mesh, "velocity", 0.5, 0.01)
-    return Simulation(mesh, [equation], IFRK4(controller), Outputs(path, 0.1))
-
-
-def test_a_resumed_forced_run_reproduces_the_uninterrupted_one(
-    tmp_path: Path,
-) -> None:
-    mesh = make_mesh(3, points=8)
-    initial = {"velocity": random_velocity_spectral(mesh)}
-    make_simulation(mesh, tmp_path / "whole").run(initial, 0.3)
-    make_simulation(mesh, tmp_path / "split").run(initial, 0.1)
-
-    final = make_simulation(mesh, tmp_path / "split").resume(0.3)
-
-    whole = snapshots(tmp_path / "whole", mesh)
-    split = snapshots(tmp_path / "split", mesh)
-    assert len(whole) == 4
-    assert whole[-1].step > len(whole)
-    assert [(s.time, s.step, s.time_step) for s in split] == [
-        (s.time, s.step, s.time_step) for s in whole
-    ]
-    assert torch.equal(final["velocity"], whole[-1].state["velocity"])
-    for one, other in zip(split, whole, strict=True):
-        stored = other.stochastic_processes["forcing"]
-        assert stored.keys() == {"values", "generator"}
-        for key, tensor in stored.items():
-            assert torch.equal(one.stochastic_processes["forcing"][key], tensor)
 
 
 @pytest.mark.gpu

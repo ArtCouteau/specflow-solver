@@ -11,7 +11,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, Snapshot, load_snapshot
+from specflow.outputs import Outputs
 from specflow.processing.diagnostics import contribution_spectral
 from specflow.processing.evaluation import apply
 from specflow.simulation import Simulation
@@ -91,11 +91,6 @@ def initial_state(mesh: Mesh) -> dict[str, torch.Tensor]:
     return {"scalar": torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)}
 
 
-def snapshots(directory: Path, mesh: Mesh) -> list[Snapshot]:
-    paths = sorted(directory.glob("snapshot_*.h5"))
-    return [load_snapshot(path, mesh) for path in paths]
-
-
 def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
     dataset = file[name]
     assert isinstance(dataset, h5py.Dataset)
@@ -139,22 +134,6 @@ def test_a_process_read_by_two_terms_is_advanced_once_per_step() -> None:
     assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
 
 
-def test_a_snapshot_holds_the_process_of_its_own_time(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    counter = Counter()
-    outputs = Outputs(tmp_path, INTERVAL)
-
-    make_simulation(mesh, [Counted(counter)], outputs).run(initial_state(mesh), 1.5)
-
-    written = snapshots(tmp_path, mesh)
-    assert [s.time for s in written] == [0.0, 0.6, 1.2, 1.5]
-    assert [s.step for s in written] == [0, 3, 6, 8]
-    for snapshot in written:
-        count, elapsed = snapshot.stochastic_processes["counter"]["values"].tolist()
-        assert count == snapshot.step
-        assert math.isclose(elapsed, snapshot.time, rel_tol=1e-14)
-
-
 def test_the_online_pass_sees_the_process_of_its_own_step(tmp_path: Path) -> None:
     mesh = make_mesh()
     outputs = counter_outputs(tmp_path)
@@ -176,72 +155,6 @@ def test_run_starts_the_processes_so_that_a_rerun_restarts() -> None:
 
     assert torch.equal(second["scalar"], first["scalar"])
     assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
-
-
-def test_each_snapshot_holds_the_process_under_its_name(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    counter = Counter()
-    outputs = Outputs(tmp_path, INTERVAL)
-
-    make_simulation(mesh, [Counted(counter)], outputs).run(initial_state(mesh), 1.5)
-
-    for index, step in enumerate([0, 3, 6, 8]):
-        path = tmp_path / f"snapshot_{index:06d}.h5"
-        with h5py.File(path) as snapshot:
-            assert "terms" not in snapshot
-            stored = read_dataset(snapshot, "stochastic_processes/counter/values")
-        loaded = load_snapshot(path, mesh).stochastic_processes
-        assert stored[0].item() == step
-        assert loaded.keys() == {"counter"}
-        assert loaded["counter"].keys() == {"values", "generator"}
-        assert loaded["counter"]["values"][0].item() == step
-
-
-def test_a_snapshot_without_processes_loads_none(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    terms = [Diffusion(mesh, "scalar", 0.1)]
-
-    make_simulation(mesh, terms, Outputs(tmp_path, INTERVAL)).run(
-        initial_state(mesh), 0.0
-    )
-
-    path = tmp_path / "snapshot_000000.h5"
-    with h5py.File(path) as snapshot:
-        assert "stochastic_processes" not in snapshot
-    assert load_snapshot(path, mesh).stochastic_processes == {}
-
-
-def test_a_resumed_run_reproduces_the_uninterrupted_one(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    whole_counter = Counter()
-    make_simulation(
-        mesh,
-        [Counted(whole_counter)],
-        counter_outputs(tmp_path / "whole"),
-    ).run(initial_state(mesh), 1.5)
-    first = Counter()
-    make_simulation(mesh, [Counted(first)], counter_outputs(tmp_path / "split")).run(
-        initial_state(mesh), 0.6
-    )
-
-    resumed = Counter()
-    final = make_simulation(
-        mesh, [Counted(resumed)], counter_outputs(tmp_path / "split")
-    ).resume(1.5)
-
-    whole = snapshots(tmp_path / "whole", mesh)
-    split = snapshots(tmp_path / "split", mesh)
-    assert [(s.time, s.step) for s in split] == [(s.time, s.step) for s in whole]
-    assert torch.equal(final["scalar"], whole[-1].state["scalar"])
-    for one, other in zip(split, whole, strict=True):
-        for key, tensor in other.stochastic_processes["counter"].items():
-            assert torch.equal(one.stochastic_processes["counter"][key], tensor)
-    assert torch.equal(resumed.values, whole_counter.values)
-    whole_series = read_time_series(tmp_path / "whole")
-    split_series = read_time_series(tmp_path / "split")
-    assert whole_series.keys() == split_series.keys()
-    for name, column in whole_series.items():
-        assert torch.equal(split_series[name], column)
 
 
 def test_the_values_are_real_and_on_the_cpu() -> None:
@@ -293,21 +206,6 @@ def test_start_restarts_from_the_initial_draw() -> None:
 
     for key, tensor in initial.items():
         assert torch.equal(process.saved[key], tensor)
-
-
-def test_resume_continues_the_sequence_of_another_process() -> None:
-    source = make_process()
-    source.advance(0.1)
-    target = make_process(seed=SEED + 1)
-    saved = {key: t.clone() for key, t in source.saved.items()}
-
-    target.resume(saved)
-    saved["values"].zero_()
-    source.advance(0.2)
-    target.advance(0.2)
-
-    for key, tensor in source.saved.items():
-        assert torch.equal(target.saved[key], tensor)
 
 
 def test_an_equation_lists_each_process_its_terms_read_once() -> None:

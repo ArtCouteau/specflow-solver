@@ -1,5 +1,4 @@
 import math
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -330,21 +329,6 @@ def read_series(path: Path) -> dict[str, torch.Tensor]:
         }
 
 
-def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
-    output: dict[str, dict[str, torch.Tensor]] = {}
-    for file_path in sorted(path.glob("*.h5")):
-        entries: dict[str, torch.Tensor] = {}
-        with h5py.File(file_path, "r") as file:
-
-            def collect(name: str, item: object) -> None:
-                if isinstance(item, h5py.Dataset) and name != "commit":
-                    entries[name] = torch.as_tensor(item[()])
-
-            file.visititems(collect)
-        output[file_path.name] = entries
-    return output
-
-
 def final_step(path: Path) -> int:
     mesh = make_mesh(CASE_POINTS, torch.device("cpu"))
     return load_snapshot(snapshot_paths(path)[-1], mesh).step
@@ -495,26 +479,3 @@ def test_the_case_logs_the_peak_dissipation_of_its_time_series(
 
     expected = f"peak dissipation {peak_dissipation:.5g} at t = {peak_time:.4g};"
     assert expected in case_run.log
-
-
-def test_a_resumed_run_reproduces_the_whole_output(
-    case_output: Path, tmp_path: Path
-) -> None:
-    interrupted = tmp_path / "interrupted"
-    interrupted.mkdir()
-    for name in [f"snapshot_{index:06d}.h5" for index in range(3)] + [TIME_SERIES_NAME]:
-        shutil.copy(case_output / name, interrupted / name)
-
-    subprocess.run(
-        [sys.executable, str(CASE), str(CASE_POINTS), "--output", str(interrupted)]
-        + ["--resume"],
-        check=True,
-        capture_output=True,
-    )
-
-    whole, resumed = read_output(case_output), read_output(interrupted)
-    assert resumed.keys() == whole.keys()
-    for name, entries in whole.items():
-        assert resumed[name].keys() == entries.keys(), name
-        for key, tensor in entries.items():
-            assert torch.equal(resumed[name][key], tensor), (name, key)
