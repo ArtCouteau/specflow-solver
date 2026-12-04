@@ -107,7 +107,11 @@ def test_rk4_converges_at_fourth_order() -> None:
 
 def read_series(path: Path) -> dict[str, torch.Tensor]:
     with h5py.File(path / TIME_SERIES_NAME, "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+        return {
+            name: read_dataset(series, name)
+            for name in map(str, series)
+            if name != "commit"
+        }
 
 
 def test_the_case_writes_its_error_into_each_snapshot(case_output: Path) -> None:

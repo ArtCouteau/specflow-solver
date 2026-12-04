@@ -4,7 +4,6 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
@@ -12,6 +11,7 @@ from typing import override
 import h5py
 import pytest
 import torch
+from conftest import AddFunction
 
 import specflow
 from specflow import flows
@@ -20,13 +20,14 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, load_snapshot, snapshots
-from specflow.processing import diagnostics, operators
+from specflow.processing import diagnostics
 from specflow.processing.diagnostics import (
     contribution_spectral,
     dissipation_rate,
     fluctuation_kinetic_energy,
     kinetic_energy,
 )
+from specflow.processing.distributions import histogram, raw_moments
 from specflow.processing.evaluation import Request, apply, variable
 from specflow.processing.operators import to_physical, z_slice
 from specflow.processing.spectra import Shells, budget_spectrum, energy_spectrum
@@ -44,8 +45,7 @@ ENERGY_REQUESTS: dict[str, Request] = {
     "kinetic_energy": kinetic_energy,
     "dissipation_rate": dissipation_rate,
 }
-
-type AddFunction = Callable[[Callable[..., torch.Tensor]], None]
+VELOCITY_PHYSICAL = apply(to_physical, variable("velocity"))
 
 
 def make_mesh() -> Mesh:
@@ -76,15 +76,6 @@ def make_simulation(mesh: Mesh, outputs: Outputs) -> Simulation:
     return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
 
 
-@pytest.fixture
-def add_function(monkeypatch: pytest.MonkeyPatch) -> AddFunction:
-    def add(function: Callable[..., torch.Tensor]) -> None:
-        monkeypatch.setattr(function, "__module__", operators.__name__)
-        monkeypatch.setattr(operators, function.__name__, function, raising=False)
-
-    return add
-
-
 def blowing_up(mesh: Mesh, time: float) -> torch.Tensor:
     return torch.tensor([1.0, math.nan if time > 0.3 else 1.0])
 
@@ -103,7 +94,11 @@ def group(file: h5py.File, name: str) -> h5py.Group:
 
 def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
     with h5py.File(directory / "time_series.h5", "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+        return {
+            name: read_dataset(series, name)
+            for name in map(str, series)
+            if name != "commit"
+        }
 
 
 def snapshot_paths(directory: Path) -> list[Path]:
@@ -499,6 +494,37 @@ def test_resume_with_other_request_names_raises(
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
+@pytest.mark.parametrize(
+    ("stored", "resumed", "match"),
+    [
+        (
+            apply(histogram, VELOCITY_PHYSICAL, bound=2.0, bins=4),
+            apply(histogram, VELOCITY_PHYSICAL, bound=2.0, bins=8),
+            r"'distribution' in rows of shape \(1, 6\), expected \(1, 10\)",
+        ),
+        (
+            apply(raw_moments, VELOCITY_PHYSICAL),
+            apply(raw_moments, VELOCITY_PHYSICAL, order=2),
+            r"'distribution' in rows of shape \(4, 1\), expected \(2, 1\)",
+        ),
+    ],
+)
+def test_resume_with_other_result_shapes_raises_before_the_first_step(
+    tmp_path: Path, stored: Request, resumed: Request, match: str
+) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    requests: dict[str, Request] = {**ENERGY_REQUESTS, "distribution": stored}
+    make_simulation(mesh, energy_outputs(mesh, tmp_path, requests)).run(initial, 0.5)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    requests["distribution"] = resumed
+
+    with pytest.raises(ValueError, match=match):
+        make_simulation(mesh, energy_outputs(mesh, tmp_path, requests)).resume(1)
+
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
 def test_resume_with_requests_after_a_run_without_raises(tmp_path: Path) -> None:
     mesh = make_mesh()
     initial = {"velocity": exact_spectral(mesh, 0)}
@@ -715,15 +741,19 @@ def commit_of(path: Path, mesh: Mesh) -> str:
     return commit
 
 
-def test_the_code_commit_is_stored_in_a_git_checkout(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    head = subprocess.run(
+def head_commit() -> str:
+    return subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=Path(__file__).parent,
         capture_output=True,
         text=True,
         check=True,
     ).stdout.strip()
+
+
+def test_the_code_commit_is_stored_in_a_git_checkout(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    head = head_commit()
 
     make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(
         {"velocity": exact_spectral(mesh, 0)}, 0
@@ -743,6 +773,25 @@ def test_the_code_commit_is_empty_without_git(
     )
 
     assert commit_of(tmp_path / "snapshot_000000.h5", mesh) == ""
+
+
+def test_each_row_of_the_time_series_holds_the_commit_of_its_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mesh = make_mesh()
+    initial = {"velocity": exact_spectral(mesh, 0)}
+    with monkeypatch.context() as without_git:
+        without_git.setenv("PATH", "")
+        make_simulation(mesh, energy_outputs(mesh, tmp_path)).run(initial, 0.5)
+
+    make_simulation(mesh, energy_outputs(mesh, tmp_path)).resume(1)
+
+    with h5py.File(tmp_path / "time_series.h5", "r") as series:
+        dataset = series["commit"]
+        assert isinstance(dataset, h5py.Dataset)
+        commits = list(map(str, dataset.asstr()[()]))
+    assert read_time_series(tmp_path)["step"].tolist() == list(range(13))
+    assert commits == 7 * [""] + 6 * [head_commit()]
 
 
 OUTER_RUN = """
@@ -820,6 +869,7 @@ def test_an_invalid_snapshot_interval_raises(tmp_path: Path, interval: float) ->
         (0, "kinetic_energy", "requests interval"),
         (1, "time", "reserved"),
         (1, "step", "reserved"),
+        (1, "commit", "reserved"),
         (1, "energy/total", "'/'"),
     ],
 )

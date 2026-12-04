@@ -1,8 +1,11 @@
-"""Diagnostics of a spectral velocity, and the fields derived from it.
+"""Diagnostics of a spectral velocity, the fields derived from it, and contributions.
 
 Each global diagnostic is a Parseval sum of the averages module; it reduces the
-component and spatial axes and keeps the leading axes. Each local field is built at the
-mesh points, for the moments and histograms of the distributions module.
+component and spatial axes and keeps the leading axes. Each physical field is built at
+the mesh points, for the moments and histograms of the distributions module, and each
+spectral field, such as the vorticity, for the operators. ``contribution_spectral`` is
+the contribution of one term of an equation, computed from the state and the time only
+when a request reads it, for the budget spectra.
 """
 
 from collections.abc import Sequence
@@ -68,8 +71,10 @@ def contribution_spectral(
 
 def enstrophy(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
     r"""Return the enstrophy $\tfrac12 \langle \omega^2 \rangle$, in 2D or 3D."""
-    vorticity = vorticity_spectral(mesh, velocity_spectral)
-    return parseval_sum(mesh, _vorticity_squared(mesh, vorticity)).mul_(0.5)
+    squares_spectral = _vorticity_squared(
+        mesh, vorticity_spectral(mesh, velocity_spectral)
+    )
+    return parseval_sum(mesh, squares_spectral).mul_(0.5)
 
 
 def divergence_rms(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
@@ -144,14 +149,17 @@ def enstrophy_physical(mesh: Mesh, vorticity_physical: torch.Tensor) -> torch.Te
 
     The vorticity is a scalar in 2D and a vector in 3D.
     """
-    return _vorticity_squared(mesh, vorticity_physical).mul_(0.5)
-
-
-def _squared_norm(mesh: Mesh, vector: torch.Tensor) -> torch.Tensor:
-    return vector.abs().square_().sum(dim=-mesh.dimension - 1)
-
-
-def _vorticity_squared(mesh: Mesh, vorticity: torch.Tensor) -> torch.Tensor:
+    squares_physical = vorticity_physical.square()
     if mesh.dimension == 3:
-        return _squared_norm(mesh, vorticity)
-    return vorticity.abs().square_()
+        squares_physical = squares_physical.sum(dim=-4)
+    return squares_physical.mul_(0.5)
+
+
+def _squared_norm(mesh: Mesh, vector_spectral: torch.Tensor) -> torch.Tensor:
+    return vector_spectral.abs().square_().sum(dim=-mesh.dimension - 1)
+
+
+def _vorticity_squared(mesh: Mesh, vorticity_spectral: torch.Tensor) -> torch.Tensor:
+    if mesh.dimension == 3:
+        return _squared_norm(mesh, vorticity_spectral)
+    return vorticity_spectral.abs().square_()

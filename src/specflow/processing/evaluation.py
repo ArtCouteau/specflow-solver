@@ -103,7 +103,7 @@ class Plan:
 
     Each node comes just before its first reader, depth first in request order, and is
     dropped after its last reader unless it is an input or a requested output. The plan
-    is logged once, at info level, one line per node with what it frees.
+    is logged once, when built, at ``log_level``, one line per node with what it frees.
 
     Raises:
         ValueError: A request is invalid, a name is defined twice across the
@@ -112,7 +112,11 @@ class Plan:
     """
 
     def __init__(
-        self, requests: Mapping[str, Request], input_names: Iterable[str]
+        self,
+        requests: Mapping[str, Request],
+        input_names: Iterable[str],
+        *,
+        log_level: int = logging.INFO,
     ) -> None:
         self._functions = _namespace()
         self._input_names = frozenset(input_names)
@@ -123,7 +127,7 @@ class Plan:
         self._steps: dict[str, _Step] = {}
         self._outputs = {name: self._visit(root) for name, root in roots.items()}
         self._frees = self._last_reads()
-        logger.info(self._description())
+        logger.log(log_level, self._description())
 
     def evaluate(self, inputs: Mapping[str, object]) -> dict[str, torch.Tensor]:
         """Return the value of each request, computed from the inputs."""
@@ -245,8 +249,11 @@ class Plan:
 def evaluate(
     requests: Mapping[str, Request], inputs: Mapping[str, object]
 ) -> dict[str, torch.Tensor]:
-    """Return the value of each request, computed from the inputs in one pass."""
-    return Plan(requests, inputs.keys()).evaluate(inputs)
+    """Return the value of each request, computed from the inputs in one pass.
+
+    The plan is logged at debug level, so that a loop over snapshots logs it quietly.
+    """
+    return Plan(requests, inputs.keys(), log_level=logging.DEBUG).evaluate(inputs)
 
 
 def _namespace() -> dict[str, Function]:

@@ -16,7 +16,13 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshots
+from specflow.outputs import (
+    TIME_SERIES_NAME,
+    Outputs,
+    load_snapshot,
+    snapshot_paths,
+    snapshots,
+)
 from specflow.processing import diagnostics, distributions, spectra
 from specflow.processing.evaluation import Request
 from specflow.processing.spectra import Shells
@@ -29,6 +35,7 @@ REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
 CASE = ROOT / "cases" / "taylor_green_3d.py"
 CASE_POINTS = 16
 CASE_SNAPSHOTS = 5
+CASE_REQUESTS_INTERVAL = 10
 CASE_END = 20.0
 CASE_BLOCK_LENGTH = 2
 VISCOSITY = 1 / 1600
@@ -316,7 +323,11 @@ def test_dissipation_at_256_matches_the_reference(
 
 def read_series(path: Path) -> dict[str, torch.Tensor]:
     with h5py.File(path / TIME_SERIES_NAME, "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+        return {
+            name: read_dataset(series, name)
+            for name in map(str, series)
+            if name != "commit"
+        }
 
 
 def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
@@ -326,7 +337,7 @@ def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
         with h5py.File(file_path, "r") as file:
 
             def collect(name: str, item: object) -> None:
-                if isinstance(item, h5py.Dataset):
+                if isinstance(item, h5py.Dataset) and name != "commit":
                     entries[name] = torch.as_tensor(item[()])
 
             file.visititems(collect)
@@ -334,15 +345,21 @@ def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
     return output
 
 
-def test_the_case_writes_its_requests_at_every_step_into_the_time_series(
+def final_step(path: Path) -> int:
+    mesh = make_mesh(CASE_POINTS, torch.device("cpu"))
+    return load_snapshot(snapshot_paths(path)[-1], mesh).step
+
+
+def test_the_case_writes_its_requests_every_ten_steps_into_the_time_series(
     case_output: Path,
 ) -> None:
     series = read_series(case_output)
 
     assert sorted(series) == sorted(("time", "step", *REQUESTS))
     steps = len(series["step"])
-    assert torch.equal(series["step"], torch.arange(steps))
-    assert series["time"][[0, -1]].tolist() == [0.0, CASE_END]
+    sampled = torch.arange(0, final_step(case_output) + 1, CASE_REQUESTS_INTERVAL)
+    assert torch.equal(series["step"], sampled)
+    assert series["time"][0].item() == 0.0
     shells = series["shell_wavenumbers"].shape[1]
     for name in AVERAGED:
         if name.endswith("spectrum"):
@@ -360,15 +377,19 @@ def test_the_snapshots_hold_no_diagnostics(case_output: Path) -> None:
             assert "diagnostics" not in snapshot
 
 
-def test_the_time_series_at_each_snapshot_equals_direct_calls_on_its_state(
+def test_the_time_series_at_each_sampled_snapshot_equals_direct_calls_on_its_state(
     case_output: Path,
 ) -> None:
     mesh = make_mesh(CASE_POINTS, torch.device("cpu"))
     equation = make_equation(mesh)
     shells = Shells(mesh)
     series = read_series(case_output)
+    rows = series["step"].tolist()
+    checked: list[int] = []
 
     for snapshot in snapshots(case_output, mesh):
+        if snapshot.step not in rows:
+            continue
         velocity_spectral = snapshot.state["velocity"]
         contributions = equation.contributions(snapshot.state, snapshot.time)
         derivatives_physical = diagnostics.longitudinal_derivatives_physical(
@@ -397,13 +418,17 @@ def test_the_time_series_at_each_snapshot_equals_direct_calls_on_its_state(
             expected[f"{term}_budget_spectrum"] = spectra.budget_spectrum(
                 shells, velocity_spectral, contributions[term]
             )
-        row = series["step"].tolist().index(snapshot.step)
+        row = rows.index(snapshot.step)
         assert sorted(expected) == sorted(REQUESTS)
         for name, value in expected.items():
             assert torch.equal(series[name][row], value), (snapshot.step, name)
+        checked.append(snapshot.step)
+
+    assert checked[0] == 0
+    assert len(checked) > 1
 
 
-def test_the_spectra_close_on_the_scalars_at_every_step(case_output: Path) -> None:
+def test_the_spectra_close_on_the_scalars_at_every_row(case_output: Path) -> None:
     series = read_series(case_output)
 
     width = 2 * math.pi / LENGTH

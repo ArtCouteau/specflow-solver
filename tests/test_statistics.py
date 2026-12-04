@@ -141,7 +141,11 @@ def group_names(file: h5py.File, name: str) -> list[str]:
 
 def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
     with h5py.File(directory / TIME_SERIES_NAME, "r") as series:
-        return {str(name): read_dataset(series, str(name)) for name in series}
+        return {
+            name: read_dataset(series, name)
+            for name in map(str, series)
+            if name != "commit"
+        }
 
 
 def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tensor]:
@@ -375,7 +379,7 @@ def test_the_statistic_refuses_to_overwrite_a_file(
 
 
 @each_source
-@pytest.mark.parametrize("unknown", ["enstrophy", "time", "step"])
+@pytest.mark.parametrize("unknown", ["enstrophy", "time", "step", "commit"])
 def test_an_unknown_name_raises(tmp_path: Path, source: Source, unknown: str) -> None:
     energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"

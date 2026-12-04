@@ -1,16 +1,22 @@
 import logging
 import math
 import re
-from collections.abc import Callable
 from typing import Any
 
 import pytest
 import torch
+from conftest import AddFunction
 
 from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import operators
-from specflow.processing.diagnostics import divergence_rms, enstrophy, kinetic_energy
+from specflow.processing import scales
+from specflow.processing.diagnostics import (
+    dissipation_rate,
+    divergence_rms,
+    enstrophy,
+    fluctuation_kinetic_energy,
+    kinetic_energy,
+)
 from specflow.processing.evaluation import Plan, Request, apply, evaluate, variable
 from specflow.processing.operators import curl, to_physical, to_spectral, z_slice
 from specflow.processing.spectra import Shells, energy_spectrum
@@ -19,8 +25,6 @@ POINTS = 8
 LOGGER = "specflow.processing.evaluation"
 INPUT_NAMES = ("mesh", "velocity_spectral")
 VELOCITY_PHYSICAL = apply(to_physical, variable("velocity"))
-
-type AddFunction = Callable[[Callable[..., torch.Tensor]], None]
 
 
 def make_mesh(dimension: int = 3) -> Mesh:
@@ -42,15 +46,6 @@ def clip(
     mesh: Mesh, field_physical: torch.Tensor, *, lower: float, upper: float = 1.0
 ) -> torch.Tensor:
     return field_physical.clamp(lower, upper)
-
-
-@pytest.fixture
-def add_function(monkeypatch: pytest.MonkeyPatch) -> AddFunction:
-    def add(function: Callable[..., torch.Tensor]) -> None:
-        monkeypatch.setattr(function, "__module__", operators.__name__)
-        monkeypatch.setattr(operators, function.__name__, function, raising=False)
-
-    return add
 
 
 def logged_plan(caplog: pytest.LogCaptureFixture) -> list[list[str]]:
@@ -104,6 +99,51 @@ def test_several_requests_equal_direct_calls() -> None:
     )
 
 
+def test_the_scales_are_requested_like_any_diagnostic() -> None:
+    mesh = make_mesh()
+    shells = Shells(mesh)
+    velocity_spectral = random_velocity_spectral(mesh)
+    viscosity = 0.01
+
+    results = evaluate(
+        {
+            "rms_velocity": scales.rms_velocity,
+            "taylor_microscale": scales.taylor_microscale,
+            "taylor_reynolds_number": scales.taylor_reynolds_number,
+            "kolmogorov_length": scales.kolmogorov_length,
+            "kolmogorov_time": scales.kolmogorov_time,
+            "resolution": scales.resolution,
+            "integral_length": apply(scales.integral_length, energy_spectrum),
+            "large_eddy_time": apply(scales.large_eddy_time, energy_spectrum),
+        },
+        {
+            "mesh": mesh,
+            "shells": shells,
+            "viscosity": viscosity,
+            "velocity_spectral": velocity_spectral,
+        },
+    )
+
+    energy = fluctuation_kinetic_energy(mesh, velocity_spectral)
+    dissipation = dissipation_rate(mesh, velocity_spectral, viscosity)
+    spectrum = energy_spectrum(shells, velocity_spectral)
+    expected = {
+        "rms_velocity": scales.rms_velocity(energy),
+        "taylor_microscale": scales.taylor_microscale(energy, dissipation, viscosity),
+        "taylor_reynolds_number": scales.taylor_reynolds_number(
+            energy, dissipation, viscosity
+        ),
+        "kolmogorov_length": scales.kolmogorov_length(dissipation, viscosity),
+        "kolmogorov_time": scales.kolmogorov_time(dissipation, viscosity),
+        "resolution": scales.resolution(mesh, dissipation, viscosity),
+        "integral_length": scales.integral_length(spectrum, shells.wavenumbers),
+        "large_eddy_time": scales.large_eddy_time(spectrum, shells.wavenumbers),
+    }
+    assert results.keys() == expected.keys()
+    for name, value in expected.items():
+        assert torch.equal(results[name], value)
+
+
 def test_apply_takes_a_variable_and_options() -> None:
     mesh = make_mesh()
     velocity_spectral = random_velocity_spectral(mesh)
@@ -144,7 +184,7 @@ def test_a_shared_node_is_computed_once_and_freed_after_its_last_reader(
         "vorticity_plane": apply(z_slice, vorticity_physical, index=2),
     }
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         results = evaluate(
             requests, {"mesh": mesh, "velocity_spectral": velocity_spectral}
         )
@@ -171,7 +211,7 @@ def test_a_requested_node_is_never_freed(caplog: pytest.LogCaptureFixture) -> No
         "vorticity_slice": apply(z_slice, vorticity_physical),
     }
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         results = evaluate(
             requests, {"mesh": mesh, "velocity_spectral": velocity_spectral}
         )
@@ -220,6 +260,21 @@ def test_the_plan_is_logged_once_at_info_level(
     assert [record.levelno for record in records] == [logging.INFO]
 
 
+def test_the_plan_of_each_evaluate_call_is_logged_at_debug_level(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    mesh = make_mesh()
+    inputs = {"mesh": mesh, "velocity_spectral": random_velocity_spectral(mesh)}
+
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        evaluate({"kinetic_energy": kinetic_energy}, inputs)
+        evaluate({"kinetic_energy": kinetic_energy}, inputs)
+
+    records = [record for record in caplog.records if record.name == LOGGER]
+    assert [record.levelno for record in records] == [logging.DEBUG, logging.DEBUG]
+    assert records[0].getMessage() == records[1].getMessage()
+
+
 def test_an_omitted_option_takes_its_default(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -230,7 +285,7 @@ def test_an_omitted_option_takes_its_default(
         "explicit": apply(z_slice, VELOCITY_PHYSICAL, index=0),
     }
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         results = evaluate(
             requests, {"mesh": mesh, "velocity_spectral": velocity_spectral}
         )
@@ -252,7 +307,7 @@ def test_a_function_by_object_and_through_apply_is_one_node(
     mesh = make_mesh()
     inputs = {"mesh": mesh, "velocity_spectral": random_velocity_spectral(mesh)}
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         evaluate(
             {"by_object": kinetic_energy, "applied": apply(kinetic_energy)}, inputs
         )
@@ -271,7 +326,7 @@ def test_options_are_sorted_with_their_defaults_filled(
         "second": apply(clip, VELOCITY_PHYSICAL, lower=-0.5),
     }
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         results = evaluate(
             requests, {"mesh": mesh, "velocity_spectral": velocity_spectral}
         )
@@ -296,7 +351,7 @@ def test_a_physical_name_is_the_transform_of_the_spectral_input(
         "velocity_physical": VELOCITY_PHYSICAL,
     }
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         results = evaluate(
             requests, {"mesh": mesh, "velocity_spectral": velocity_spectral}
         )
@@ -317,7 +372,7 @@ def test_a_spectral_name_is_the_transform_of_the_physical_input(
     mesh = make_mesh()
     velocity_physical = mesh.decomposition.to_physical(random_velocity_spectral(mesh))
 
-    with caplog.at_level(logging.INFO, logger=LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
         results = evaluate(
             {"kinetic_energy": kinetic_energy},
             {"mesh": mesh, "velocity_physical": velocity_physical},
