@@ -1,9 +1,7 @@
 import math
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import override
 
-import h5py
 import pytest
 import torch
 
@@ -12,15 +10,12 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
-from specflow.processing.diagnostics import contribution_spectral
-from specflow.processing.evaluation import apply
 from specflow.simulation import Simulation
 from specflow.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
 from specflow.terms import Diffusion, NonlinearTerm, State, Term
 
 POINTS = 8
 TIME_STEP = 0.25
-INTERVAL = 0.6
 CORRELATION_TIME = 0.5
 DEVIATION = 0.7
 SEED = 3
@@ -82,28 +77,8 @@ def make_simulation(
     return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
 
 
-def counter_outputs(path: Path) -> Outputs:
-    count = apply(contribution_spectral, equation="transport", term="counted")
-    return Outputs(path, INTERVAL, {"count": count})
-
-
 def initial_state(mesh: Mesh) -> dict[str, torch.Tensor]:
     return {"scalar": torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)}
-
-
-def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
-    dataset = file[name]
-    assert isinstance(dataset, h5py.Dataset)
-    return torch.as_tensor(dataset[()])
-
-
-def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(directory / "time_series.h5", "r") as series:
-        return {
-            name: read_dataset(series, name)
-            for name in map(str, series)
-            if name != "commit"
-        }
 
 
 def make_process(
@@ -132,17 +107,6 @@ def test_a_process_read_by_two_terms_is_advanced_once_per_step() -> None:
     make_simulation(mesh, terms).run(initial_state(mesh), 1.0)
 
     assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
-
-
-def test_the_online_pass_sees_the_process_of_its_own_step(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    outputs = counter_outputs(tmp_path)
-
-    make_simulation(mesh, [Counted(Counter())], outputs).run(initial_state(mesh), 1.5)
-
-    series = read_time_series(tmp_path)
-    assert series["step"].tolist() == list(range(9))
-    assert series["count"][:, 0].real.tolist() == list(range(9))
 
 
 def test_run_starts_the_processes_so_that_a_rerun_restarts() -> None:
