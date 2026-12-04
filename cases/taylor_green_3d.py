@@ -2,13 +2,13 @@
 
 The reference is the $512^3$ DNS of Dairay, Lamballais, Laizet and Vassilicos,
 J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The online pass
-writes at every step, to the time series of the output directory,
+writes every 10 steps, to the time series of the output directory,
 ``taylor_green_3d_<N>`` by default, the kinetic energy, dissipation rate and enstrophy,
 the energy spectrum, the budget spectra of advection and diffusion, the raw moments and
 histogram counts of the longitudinal derivatives, and the shell wavenumbers and counts.
-The case logs the peak dissipation of the time series against the reference's at the
-end. The flow decays, so the window statistic of the spectra, moments and counts only
-shows the wiring.
+The case logs the peak dissipation of the time series, its largest row, against the
+reference's at the end. The flow decays, so the window statistic of the spectra, moments
+and counts only shows the wiring.
 
 Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
 """
@@ -53,6 +53,7 @@ VISCOSITY = 1 / 1600
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
+REQUESTS_INTERVAL = 10
 END = 20.0
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
@@ -141,7 +142,9 @@ def main() -> None:
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 
     constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
-    outputs = Outputs(output, SNAPSHOT_INTERVAL, requests(), constants=constants)
+    outputs = Outputs(
+        output, SNAPSHOT_INTERVAL, requests(), REQUESTS_INTERVAL, constants
+    )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
