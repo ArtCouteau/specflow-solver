@@ -1,0 +1,3 @@
+# Interfaces are abstract base classes
+
+Every interface, the term kinds, the decomposition, the integrator and the time-step controller, is an `abc.ABC` whose methods and properties are `@abstractmethod`s, with a docstring as their only body. Stage 1 used `typing.Protocol`s, but every implementation inherited its protocol explicitly anyway, so structural typing bought nothing, and a missing method failed only deep in a run. An abstract base class fails at instantiation, and `isinstance` against a term kind works without `runtime_checkable`. Ruff bans `typing.Protocol` and `typing.runtime_checkable` (TID251) and selects B024 and B027, and pyright makes `reportImplicitOverride` an error, so the pattern and `@override` are checked mechanically.

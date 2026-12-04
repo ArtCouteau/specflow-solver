@@ -1,12 +1,13 @@
-"""Time-step controllers, which propose the time step of each step of a simulation.
+"""Time-step controllers, which propose the time step of each step of an integrator.
 
-The simulation shortens a step to land exactly on a stop time; a shortened step
+The integrator shortens a step to land exactly on a stop time; a shortened step
 never reaches the controller, so it never becomes the controller's time step.
 """
 
 import math
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Protocol, override
+from typing import override
 
 import torch
 
@@ -14,21 +15,26 @@ from specflow.mesh import Mesh
 from specflow.terms import State
 
 
-class TimeStepController(Protocol):
-    """The interface every time-step controller provides to the simulation."""
+class TimeStepController(ABC):
+    """The interface every time-step controller provides to an integrator."""
 
-    def reset(self) -> None:
-        """Forget earlier proposals, so that the next one is a run's first."""
-        ...
+    @abstractmethod
+    def reset(self, initial: float | None = None) -> None:
+        """Forget earlier proposals, so that the next one is a run's first.
 
-    def propose(self, mesh: Mesh, state: State) -> float:
+        Args:
+            initial: The first time step of the run, for a controller that takes
+                one, in place of its own.
+        """
+
+    @abstractmethod
+    def propose(self, state: State) -> float:
         """Return the time step of the next step, from the current state."""
-        ...
 
     @property
+    @abstractmethod
     def cfl_number(self) -> float | None:
         """The CFL number of the last proposal at its state, or None without one."""
-        ...
 
 
 @dataclass(frozen=True)
@@ -42,11 +48,11 @@ class FixedTimeStep(TimeStepController):
             raise ValueError(f"time step must be positive and finite, got {self.value}")
 
     @override
-    def reset(self) -> None:
+    def reset(self, initial: float | None = None) -> None:
         pass
 
     @override
-    def propose(self, mesh: Mesh, state: State) -> float:
+    def propose(self, state: State) -> float:
         return self.value
 
     @property
@@ -59,28 +65,34 @@ class CFLTimeStep(TimeStepController):
     r"""A time step adapted to a target CFL number.
 
     The CFL number is $C = \Delta t \max \sum_i |u_i| / \Delta x$. The first
-    proposal of every run is ``initial``, so a run resumed from a snapshot with its
-    stored time step proposes what the uninterrupted run proposed. Each later
-    proposal multiplies the previous one by ``target`` over its CFL number at the
-    current state, capped at ``max_growth``.
+    proposal of every run is ``initial``, or the time step given to ``reset``, so a
+    run resumed from a snapshot with its stored time step proposes what the
+    uninterrupted run proposed. Each later proposal multiplies the previous one by
+    ``target`` over its CFL number at the current state, capped at ``max_growth``.
 
     Args:
+        mesh: The mesh of the velocity.
         variable: The state key of the velocity.
         target: The CFL number aimed at.
-        initial: The first time step of every run.
+        initial: The first time step of every run that ``reset`` gives none.
         max_growth: The largest ratio between two successive time steps.
     """
 
     def __init__(
-        self, variable: str, target: float, initial: float, max_growth: float = 1.2
+        self,
+        mesh: Mesh,
+        variable: str,
+        target: float,
+        initial: float,
+        max_growth: float = 1.2,
     ) -> None:
-        for name, value in (("target", target), ("initial time step", initial)):
-            if not (math.isfinite(value) and value > 0):
-                raise ValueError(f"{name} must be positive and finite, got {value}")
+        _check_positive("target", target)
+        _check_positive("initial time step", initial)
         if not (math.isfinite(max_growth) and max_growth >= 1):
             raise ValueError(
                 f"max growth must be finite and at least 1, got {max_growth}"
             )
+        self.mesh = mesh
         self.variable = variable
         self.target = target
         self.initial = initial
@@ -94,13 +106,15 @@ class CFLTimeStep(TimeStepController):
         return self._cfl_number
 
     @override
-    def reset(self) -> None:
-        self._time_step = self.initial
+    def reset(self, initial: float | None = None) -> None:
+        if initial is not None:
+            _check_positive("initial time step", initial)
+        self._time_step = self.initial if initial is None else initial
         self._cfl_number = None
 
     @override
-    def propose(self, mesh: Mesh, state: State) -> float:
-        speed = self._speed(mesh, state[self.variable])
+    def propose(self, state: State) -> float:
+        speed = self._speed(state[self.variable])
         if self._cfl_number is not None:
             cfl_number = self._time_step * speed
             if cfl_number * self.max_growth > self.target:
@@ -110,7 +124,13 @@ class CFLTimeStep(TimeStepController):
         self._cfl_number = self._time_step * speed
         return self._time_step
 
-    def _speed(self, mesh: Mesh, velocity_spectral: torch.Tensor) -> float:
+    def _speed(self, velocity_spectral: torch.Tensor) -> float:
+        mesh = self.mesh
         velocity_physical = mesh.decomposition.to_physical(velocity_spectral)
         speed_physical = velocity_physical.abs_().sum(dim=-mesh.dimension - 1)
         return mesh.decomposition.max(speed_physical).max().item() / mesh.spacing
+
+
+def _check_positive(name: str, value: float) -> None:
+    if not (math.isfinite(value) and value > 0):
+        raise ValueError(f"{name} must be positive and finite, got {value}")
