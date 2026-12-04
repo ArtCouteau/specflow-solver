@@ -1,22 +1,21 @@
 r"""Homogeneous isotropic turbulence forced at its largest scales.
 
 An Ornstein-Uhlenbeck forcing drives the modes with $0 < |\kappa| \le 2 \cdot 2\pi / L$
-of a random velocity with a prescribed energy spectrum. The viscosity is derived
-from $N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. For
-a fixed correlation time, the amplitude of the forcing, the large-eddy time and
-the steady maximum of $\sum_i |u_i|$ were calibrated once, at $N = 128$, where
-$Re_\lambda \approx 60$. The run writes a snapshot every half large-eddy time into the
-output directory, ``forced_hit_<N>`` by default. Its online pass writes into the time
-series, about once per snapshot interval in the steady state, the kinetic energy and
+of a random velocity with a prescribed energy spectrum. The viscosity is derived from
+$N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. For a fixed
+correlation time, the amplitude of the forcing and the large-eddy time were calibrated
+once, at $N = 128$, where $Re_\lambda \approx 60$. The run writes a snapshot every half
+large-eddy time into the output directory, ``forced_hit_<N>`` by default. Its online
+pass writes into the time series, at every snapshot interval, the kinetic energy and
 that of the fluctuation, the dissipation rate, the enstrophy, the injection rate, the
-shells, the energy spectrum, the budget spectra of advection, diffusion and forcing,
-the flux of advection, the raw moments and histogram counts of the longitudinal
-derivatives, and the velocity in the plane $z = 0$. The window starts after 10
-large-eddy times and lasts 20; at the end, the case writes the window statistic of the
-time series but the shells, the flux and the plane into the output directory and logs
-it, the scales and the derivative skewness formed from the window means, the skewness
-from the raw moments taken over the components; resuming a finished run logs the
-window statistic it already wrote.
+shells, the energy spectrum, the budget spectra of advection, diffusion and forcing, the
+flux of advection, the raw moments and histogram counts of the longitudinal derivatives,
+and the velocity in the plane $z = 0$. The window starts after 10 large-eddy times and
+lasts 20; at the end, the case writes the window statistic of the time series but the
+shells, the flux and the plane into the output directory and logs it, the scales and the
+derivative skewness formed from the window means, the skewness from the raw moments
+taken over the components; resuming a finished run logs the window statistic it already
+wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -61,7 +60,6 @@ FORCING_SEED = 0
 INITIAL_ENERGY = 0.5
 VELOCITY_SEED = 1
 LARGE_EDDY_TIME = 2.25
-STEADY_SPEED = 4.1
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = LARGE_EDDY_TIME / 2
@@ -94,12 +92,6 @@ def derived_viscosity(mesh: Mesh) -> float:
     largest = 2 * math.pi / mesh.length * mesh.points / 3
     kolmogorov_length = TARGET_RESOLUTION / largest
     return (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
-
-
-def requests_interval(mesh: Mesh) -> int:
-    """Return the number of steps in a snapshot interval of the steady state."""
-    time_step = CFL_TARGET * mesh.spacing / STEADY_SPEED
-    return max(1, round(SNAPSHOT_INTERVAL / time_step))
 
 
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
@@ -219,7 +211,7 @@ def main() -> None:
         output,
         SNAPSHOT_INTERVAL,
         requests(),
-        requests_interval(mesh),
+        SNAPSHOT_INTERVAL,
         {"mesh": mesh, "viscosity": viscosity, "shells": Shells(mesh)},
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)

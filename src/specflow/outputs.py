@@ -12,15 +12,15 @@ diagnostics under ``diagnostics/<name>``.
 
 A run with requests is the only writer of the time series, ``time_series.h5``: one
 resizable dataset each for ``time``, ``step``, ``commit`` (that of the code which
-evaluated the row, as in a snapshot) and every request, with one row per evaluation of
-the online pass, a result of any shape getting the rows on a leading axis. The results
-are buffered on the device and appended at each output time, before its snapshot, so
-that a run failing in between leaves rows past the latest snapshot; a resumed run cuts
-the series back to the latest snapshot's step and continues it. A run without requests
-writes no time series. Fields go through the decomposition's gather and scatter, while
-stochastic processes, replicated on every rank, are written as they are and loaded
-whole. Only rank 0 writes, and nothing is ever deleted or overwritten but the rows a
-resume cuts back.
+evaluated the row, as in a snapshot) and every request, with one row per output time of
+the requests' interval, a result of any shape getting the rows on a leading axis. The
+results are buffered on the device and appended at each snapshot, before it is written,
+so that a run failing in between leaves rows past the latest snapshot; a resumed run
+cuts the series back to the latest snapshot's step and continues it. A run without
+requests writes no time series. Fields go through the decomposition's gather and
+scatter, while stochastic processes, replicated on every rank, are written as they are
+and loaded whole. Only rank 0 writes, and nothing is ever deleted or overwritten but the
+rows a resume cuts back.
 """
 
 import math
@@ -71,15 +71,15 @@ class Outputs:
 
     Args:
         path: The output directory, created if missing.
-        snapshot_interval: The time between output times.
+        snapshot_interval: The time between the output times of the snapshots.
         requests: The requests of the online pass, by dataset name, evaluated from
             ``constants`` and the inputs the run provides: ``state``, ``time``,
             ``equations`` and each variable as ``<name>_spectral``. No name is
             ``time``, ``step`` or ``commit`` or holds a ``/``. Each result must be
             complete on rank 0, which writes its own with no gather: a scalar
             replicated on every rank, or a plane gathered onto rank 0.
-        requests_interval: The number of steps between evaluations of the requests,
-            which happen on the steps that are multiples of it.
+        requests_interval: The time between the output times of the requests, the
+            snapshot interval by default.
         constants: The inputs the case gives once, by name, such as ``mesh``.
     """
 
@@ -88,18 +88,19 @@ class Outputs:
         path: Path | str,
         snapshot_interval: float,
         requests: Mapping[str, Request] | None = None,
-        requests_interval: int = 1,
+        requests_interval: float | None = None,
         constants: Mapping[str, object] | None = None,
     ) -> None:
-        if not (math.isfinite(snapshot_interval) and snapshot_interval > 0):
-            raise ValueError(
-                f"snapshot interval must be positive and finite, "
-                f"got {snapshot_interval}"
-            )
-        if requests_interval < 1:
-            raise ValueError(
-                f"requests interval must be at least 1, got {requests_interval}"
-            )
+        if requests_interval is None:
+            requests_interval = snapshot_interval
+        for kind, interval in (
+            ("snapshot", snapshot_interval),
+            ("requests", requests_interval),
+        ):
+            if not (math.isfinite(interval) and interval > 0):
+                raise ValueError(
+                    f"{kind} interval must be positive and finite, got {interval}"
+                )
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
         self.requests = dict(requests or {})
@@ -189,12 +190,12 @@ class OutputWriter:
             )
 
     def sample(self, state: State, time: float, step: int) -> None:
-        """Buffer the request results on the device on the steps of their interval.
+        """Buffer the request results on the device, at an output time of theirs.
 
         ``state`` is the live state, which the requests read but never keep.
         """
         plan = self._plan
-        if plan is None or step % self._outputs.requests_interval:
+        if plan is None:
             return
         self._times.append(time)
         self._steps.append(step)

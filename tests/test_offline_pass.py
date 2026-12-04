@@ -71,7 +71,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         "kinetic_energy": kinetic_energy,
         "forcing_budget_spectrum": apply(budget_spectrum, forcing),
     }
-    outputs = Outputs(tmp_path, 0.1, requests, 1, constants)
+    outputs = Outputs(tmp_path, 0.1, requests, 0.05, constants)
     forced_run(mesh, make_forcing(mesh), outputs)
     online = read_time_series(tmp_path)
     offline_forcing = make_forcing(mesh)
