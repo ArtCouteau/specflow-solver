@@ -10,12 +10,14 @@ pass writes into the time series ``time_series.h5``, at every snapshot interval,
 kinetic energy and that of the fluctuation, the dissipation rate, the enstrophy, the
 injection rate, the shells, the energy spectrum, the budget spectra of advection,
 diffusion and forcing, the flux of advection, the raw moments and histogram counts of
-the longitudinal derivatives, and the velocity in the plane $z = 0$. The window starts
-after 10 large-eddy times and lasts 20; at the end, the case writes the window statistic
-of the time series but the shells, the flux and the plane into the output directory and
-logs it, the scales and the derivative skewness formed from the window means, the
-skewness from the raw moments taken over the components; resuming a finished run logs
-the window statistic it already wrote.
+the longitudinal derivatives. It writes into the time series ``planes.h5``, every
+large-eddy time, the velocity, the vorticity, the local dissipation and the local
+enstrophy in the plane $x_3 = 0$. The window starts after 10 large-eddy times and lasts
+20; at the end, the case writes the window statistic of ``time_series.h5`` but the
+shells and the flux into the output directory and logs it, the scales and the
+derivative skewness formed from the window means, the skewness from the raw moments
+taken over the components; resuming a finished run logs the window statistic it already
+wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -66,6 +68,8 @@ WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
 TIME_SERIES = "time_series"
+PLANES = "planes"
+PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
@@ -117,12 +121,11 @@ def momentum(term: str) -> Expression:
 
 
 def requests() -> dict[str, Request]:
-    """Return the requests of the online pass, by dataset name."""
+    """Return the requests of the scalars time series, by dataset name."""
     budgets = {
         term: apply(spectra.budget_spectrum, momentum(term)) for term in BUDGET_TERMS
     }
     derivatives = diagnostics.longitudinal_derivatives_physical
-    velocity_physical = apply(operators.to_physical, variable("velocity"))
     return {
         "kinetic_energy": diagnostics.kinetic_energy,
         "fluctuation_kinetic_energy": diagnostics.fluctuation_kinetic_energy,
@@ -143,7 +146,19 @@ def requests() -> dict[str, Request]:
             bound=DERIVATIVE_BOUND,
             bins=DERIVATIVE_BINS,
         ),
-        "velocity_plane": apply(operators.plane, velocity_physical),
+    }
+
+
+def planes() -> dict[str, Request]:
+    """Return the requests of the planes time series, by dataset name."""
+    fields: dict[str, Request] = {
+        "velocity": apply(operators.to_physical, variable("velocity")),
+        "vorticity": apply(operators.to_physical, diagnostics.vorticity_spectral),
+        "dissipation": diagnostics.dissipation_physical,
+        "enstrophy": diagnostics.enstrophy_physical,
+    }
+    return {
+        f"{name}_plane": apply(operators.plane, field) for name, field in fields.items()
     }
 
 
@@ -210,7 +225,10 @@ def main() -> None:
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
-        {TIME_SERIES: TimeSeries(requests(), SNAPSHOT_INTERVAL)},
+        {
+            TIME_SERIES: TimeSeries(requests(), SNAPSHOT_INTERVAL),
+            PLANES: TimeSeries(planes(), PLANES_INTERVAL),
+        },
         {"mesh": mesh, "viscosity": viscosity, "shells": Shells(mesh)},
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
