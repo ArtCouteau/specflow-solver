@@ -30,8 +30,8 @@ class _StartingPoint:
 class Simulation:
     """Equations advanced by an integrator, which owns its time-step controller.
 
-    ``run`` starts fresh at time 0 from a given state and ``resume`` continues the
-    latest snapshot of the outputs. With outputs, the output times are the multiples
+    ``run`` starts fresh at time 0 from a given initial state and ``resume`` continues
+    the latest snapshot of the outputs. With outputs, the output times are the multiples
     of the snapshot interval and the end of each run; the integrator lands on them
     exactly, so that a resumed run lands on the times of the uninterrupted one. A
     snapshot stores the time step the integrator proposed from its state.
@@ -55,22 +55,22 @@ class Simulation:
         self._components = self._check_consistency()
         self._processes = self._collect_processes()
 
-    def run(self, state: State, end: float) -> dict[str, torch.Tensor]:
-        """Return the state at ``end``, integrated from ``state`` at time 0.
+    def run(self, initial_state: State, end: float) -> dict[str, torch.Tensor]:
+        """Return the state at ``end``, integrated from ``initial_state`` at time 0.
 
         The run starts fresh: at step 0, with the controller's initial time step and
         every stochastic process started, and its outputs refuse a directory that holds
-        snapshots. The tensors of ``state`` are copied once and never modified; the
-        run executes under inference mode, so the returned tensors are inference
+        snapshots. The tensors of ``initial_state`` are copied once and never modified;
+        the run executes under inference mode, so the returned tensors are inference
         tensors.
 
         Raises:
-            ValueError: ``end`` is before 0, the state does not match the
+            ValueError: ``end`` is before 0, the initial state does not match the
                 equations and the mesh, or a request of the outputs is invalid.
         """
         _check_end(0.0, end)
-        self._check_state(state)
-        return self._integrate(_StartingPoint(state, 0.0, 0, None, None), end)
+        self._check_state(initial_state)
+        return self._integrate(_StartingPoint(initial_state, 0.0, 0, None, None), end)
 
     def resume(self, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, continuing the latest snapshot of the outputs.
