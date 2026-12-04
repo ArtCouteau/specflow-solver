@@ -13,7 +13,7 @@ shells, the energy spectrum, the budget spectra of advection, diffusion and forc
 the flux of advection, the raw moments and histogram counts of the longitudinal
 derivatives, and the velocity in the plane $z = 0$. The window starts after 10
 large-eddy times and lasts 20; at the end, the case writes the window statistic of the
-time series but the shells, the flux and the slice into the output directory and logs
+time series but the shells, the flux and the plane into the output directory and logs
 it, the scales and the derivative skewness formed from the window means, the skewness
 from the raw moments taken over the components; resuming a finished run logs the
 window statistic it already wrote.
@@ -151,7 +151,7 @@ def requests() -> dict[str, Request]:
             bound=DERIVATIVE_BOUND,
             bins=DERIVATIVE_BINS,
         ),
-        "velocity_slice": apply(operators.z_slice, velocity_physical, index=0),
+        "velocity_plane": apply(operators.plane, velocity_physical),
     }
 
 
