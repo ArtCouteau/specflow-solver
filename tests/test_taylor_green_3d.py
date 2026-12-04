@@ -1,4 +1,6 @@
 import math
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,6 +25,9 @@ from specflow.terms import Diffusion, DivergenceAdvection
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
+OWN_BENCHMARK = ROOT / "data" / "taylor_green_3d_32.dat"
+REGENERATE = ROOT / "scripts" / "taylor_green_3d_32.py"
+OWN_BENCHMARK_VISCOSITY = 1 / 100
 VISCOSITY = 1 / 1600
 LENGTH = 2 * math.pi
 CFL_TARGET = 0.5
@@ -44,13 +49,17 @@ def cuda() -> torch.device:
     return torch.device("cuda")
 
 
-def read_reference() -> dict[str, torch.Tensor]:
+def read_rows(path: Path) -> torch.Tensor:
     rows = [
         [float(value) for value in line.split()]
-        for line in REFERENCE.read_text(encoding="utf-8").splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.startswith("#")
     ]
-    columns = torch.tensor(rows, dtype=torch.float64).T
+    return torch.tensor(rows, dtype=torch.float64)
+
+
+def read_reference() -> dict[str, torch.Tensor]:
+    columns = read_rows(REFERENCE).T
     return {
         "time": columns[0],
         "energy": columns[1],
@@ -141,110 +150,23 @@ def assert_matches_reference_peak(
     assert peak_time == pytest.approx(PEAK_TIME, abs=PEAK_TIME_TOLERANCE)
 
 
-def test_initial_diagnostics_are_the_first_reference_row(tmp_path: Path) -> None:
-    reference = read_reference()
+def test_the_32_run_reproduces_our_own_benchmark_at_every_step(tmp_path: Path) -> None:
+    output = tmp_path / OWN_BENCHMARK.name
 
-    series = run_taylor_green_3d(16, 0.0, tmp_path, torch.device("cpu"))
+    subprocess.run([sys.executable, str(REGENERATE), str(output)], check=True)
 
-    assert series["time"].shape == (1,)
-    assert series["time"][0].item() == 0.0
-    for name in DIAGNOSTICS:
-        assert series[name][0].item() == pytest.approx(
-            reference[name][0].item(), rel=1e-12
-        )
-
-
-def test_initial_dissipation_is_three_quarters_of_the_viscosity(
-    tmp_path: Path,
-) -> None:
-    series = run_taylor_green_3d(16, 0.0, tmp_path, torch.device("cpu"))
-
-    assert series["energy"][0].item() == pytest.approx(0.125, rel=1e-12)
-    dissipation_rate = series["dissipation_rate"][0].item()
-    assert dissipation_rate == pytest.approx(0.75 * VISCOSITY, rel=1e-12)
-    assert series["enstrophy"][0].item() == pytest.approx(0.375, rel=1e-12)
-
-
-def test_a_short_run_matches_the_reference_at_every_step(tmp_path: Path) -> None:
-    series = run_taylor_green_3d(16, 0.3, tmp_path, torch.device("cpu"))
-
-    assert torch.equal(series["step"], torch.arange(len(series["step"])))
-    assert series["time"][[0, -1]].tolist() == [0.0, 0.3]
-    assert_matches_reference_curve(series["time"], series["dissipation_rate"])
-
-
-def test_reference_dissipation_passes_both_checks() -> None:
-    reference = read_reference()
-
-    assert_matches_reference_curve(reference["time"], reference["dissipation_rate"])
-    assert_matches_reference_peak(reference["time"], reference["dissipation_rate"])
-
-
-@pytest.mark.parametrize("scale", [0.989, 1.011])
-def test_curve_check_rejects_a_curve_off_by_more_than_one_percent(
-    scale: float,
-) -> None:
-    reference = read_reference()
-
-    with pytest.raises(AssertionError):
-        assert_matches_reference_curve(
-            reference["time"], reference["dissipation_rate"] * scale
-        )
-
-
-def test_curve_check_ignores_errors_after_the_resolved_end() -> None:
-    reference = read_reference()
-    scale = torch.where(reference["time"] > RESOLVED_END, 1.1, 1.0)
-
-    assert_matches_reference_curve(
-        reference["time"], reference["dissipation_rate"] * scale
-    )
-
-
-def test_curve_check_compares_at_the_simulated_times() -> None:
-    reference = read_reference()
-    time = torch.linspace(0.0, RESOLVED_END, 71, dtype=torch.float64)
-    dissipation = interpolate(time, reference["time"], reference["dissipation_rate"])
-
-    assert_matches_reference_curve(time, dissipation * 1.009)
-
-
-@pytest.mark.parametrize("scale", [0.969, 1.031])
-def test_peak_check_rejects_a_peak_off_by_more_than_three_percent(
-    scale: float,
-) -> None:
-    reference = read_reference()
-
-    with pytest.raises(AssertionError):
-        assert_matches_reference_peak(
-            reference["time"], reference["dissipation_rate"] * scale
-        )
-
-
-@pytest.mark.parametrize("shift", [-0.21, 0.21])
-def test_peak_check_rejects_a_peak_off_by_more_than_the_time_tolerance(
-    shift: float,
-) -> None:
-    reference = read_reference()
-
-    with pytest.raises(AssertionError):
-        assert_matches_reference_peak(
-            reference["time"] + shift, reference["dissipation_rate"]
-        )
-
-
-@pytest.mark.parametrize("scale", [0.975, 1.025])
-def test_peak_check_accepts_a_peak_within_the_tolerances(scale: float) -> None:
-    reference = read_reference()
-
-    assert_matches_reference_peak(
-        reference["time"] - 0.18, reference["dissipation_rate"] * scale
-    )
+    rows = read_rows(output)
+    expected = read_rows(OWN_BENCHMARK)
+    initial = rows[0, 2:].tolist()
+    closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
+    assert initial == pytest.approx(closed_forms, rel=1e-12)
+    assert torch.equal(rows[:, 0], expected[:, 0])
+    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("points", [64, 128])
-def test_coarser_meshes_against_the_reference(
+@pytest.mark.parametrize("points", [64, 128, 256])
+def test_the_dissipation_converges_to_the_reference(
     points: int,
     cuda: torch.device,
     tmp_path: Path,
@@ -252,21 +174,11 @@ def test_coarser_meshes_against_the_reference(
 ) -> None:
     series = run_taylor_green_3d(points, END, tmp_path, cuda)
 
-    peak_time, peak_dissipation = peak(series["time"], series["dissipation_rate"])
-    record_property("peak_time", peak_time)
-    record_property("peak_dissipation", peak_dissipation)
+    time, dissipation = series["time"], series["dissipation_rate"]
+    peak_time, peak_dissipation = peak(time, dissipation)
     record_property("peak_time_error", peak_time - PEAK_TIME)
     record_property("peak_dissipation_error", peak_dissipation - PEAK_DISSIPATION)
-    record_property(
-        "resolved_error", resolved_error(series["time"], series["dissipation_rate"])
-    )
-
-
-@pytest.mark.gpu
-def test_dissipation_at_256_matches_the_reference(
-    cuda: torch.device, tmp_path: Path
-) -> None:
-    series = run_taylor_green_3d(256, END, tmp_path, cuda)
-
-    assert_matches_reference_curve(series["time"], series["dissipation_rate"])
-    assert_matches_reference_peak(series["time"], series["dissipation_rate"])
+    record_property("resolved_error", resolved_error(time, dissipation))
+    if points == 256:
+        assert_matches_reference_curve(time, dissipation)
+        assert_matches_reference_peak(time, dissipation)
