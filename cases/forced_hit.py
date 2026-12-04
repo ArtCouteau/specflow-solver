@@ -6,16 +6,16 @@ $N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. For a 
 correlation time, the amplitude of the forcing and the large-eddy time were calibrated
 once, at $N = 128$, where $Re_\lambda \approx 60$. The run writes a snapshot every half
 large-eddy time into the output directory, ``forced_hit_<N>`` by default. Its online
-pass writes into the time series, at every snapshot interval, the kinetic energy and
-that of the fluctuation, the dissipation rate, the enstrophy, the injection rate, the
-shells, the energy spectrum, the budget spectra of advection, diffusion and forcing, the
-flux of advection, the raw moments and histogram counts of the longitudinal derivatives,
-and the velocity in the plane $z = 0$. The window starts after 10 large-eddy times and
-lasts 20; at the end, the case writes the window statistic of the time series but the
-shells, the flux and the plane into the output directory and logs it, the scales and the
-derivative skewness formed from the window means, the skewness from the raw moments
-taken over the components; resuming a finished run logs the window statistic it already
-wrote.
+pass writes into the time series ``time_series.h5``, at every snapshot interval, the
+kinetic energy and that of the fluctuation, the dissipation rate, the enstrophy, the
+injection rate, the shells, the energy spectrum, the budget spectra of advection,
+diffusion and forcing, the flux of advection, the raw moments and histogram counts of
+the longitudinal derivatives, and the velocity in the plane $z = 0$. The window starts
+after 10 large-eddy times and lasts 20; at the end, the case writes the window statistic
+of the time series but the shells, the flux and the plane into the output directory and
+logs it, the scales and the derivative skewness formed from the window means, the
+skewness from the raw moments taken over the components; resuming a finished run logs
+the window statistic it already wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -34,13 +34,12 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs
+from specflow.outputs import Outputs, TimeSeries
 from specflow.processing import diagnostics, distributions, operators, scales, spectra
 from specflow.processing.evaluation import Expression, Request, apply, variable
 from specflow.processing.spectra import Shells
 from specflow.processing.statistics import (
     TIME_STATISTICS_NAME,
-    Source,
     window_statistic,
 )
 from specflow.simulation import Simulation
@@ -66,6 +65,7 @@ SNAPSHOT_INTERVAL = LARGE_EDDY_TIME / 2
 WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
+TIME_SERIES = "time_series"
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
@@ -210,8 +210,7 @@ def main() -> None:
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
-        requests(),
-        SNAPSHOT_INTERVAL,
+        {TIME_SERIES: TimeSeries(requests(), SNAPSHOT_INTERVAL)},
         {"mesh": mesh, "viscosity": viscosity, "shells": Shells(mesh)},
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
@@ -226,7 +225,7 @@ def main() -> None:
     if not statistics.exists():
         window_statistic(
             output,
-            Source.TIME_SERIES,
+            TIME_SERIES,
             statistics,
             WINDOW,
             WINDOW_START,

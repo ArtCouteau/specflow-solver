@@ -2,7 +2,7 @@
 
 The reference is the $512^3$ DNS of Dairay, Lamballais, Laizet and Vassilicos,
 J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The online pass
-writes every 0.02, to the time series of the output directory,
+writes every 0.02, to the time series ``time_series.h5`` of the output directory,
 ``taylor_green_3d_<N>`` by default, the kinetic energy, dissipation rate and enstrophy,
 the energy spectrum, the budget spectra of advection and diffusion, the raw moments and
 histogram counts of the longitudinal derivatives, and the shell wavenumbers and counts.
@@ -27,7 +27,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs
+from specflow.outputs import Outputs, TimeSeries
 from specflow.processing.diagnostics import (
     contribution_spectral,
     dissipation_rate,
@@ -54,6 +54,7 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
 REQUESTS_INTERVAL = 0.02
+TIME_SERIES = "time_series"
 END = 20.0
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
@@ -80,7 +81,7 @@ def peak(time: torch.Tensor, values: torch.Tensor) -> tuple[float, float]:
 
 def series_peak(path: Path, name: str) -> tuple[float, float]:
     """Return the time and value of the peak of a diagnostic of a time series."""
-    with h5py.File(path / TIME_SERIES_NAME, "r") as series:
+    with h5py.File(path / f"{TIME_SERIES}.h5", "r") as series:
         time, values = (read_column(series, key) for key in ("time", name))
     return peak(time, values)
 
@@ -143,7 +144,10 @@ def main() -> None:
 
     constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
     outputs = Outputs(
-        output, SNAPSHOT_INTERVAL, requests(), REQUESTS_INTERVAL, constants
+        output,
+        SNAPSHOT_INTERVAL,
+        {TIME_SERIES: TimeSeries(requests(), REQUESTS_INTERVAL)},
+        constants,
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
