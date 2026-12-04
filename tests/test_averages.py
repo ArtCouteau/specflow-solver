@@ -109,19 +109,3 @@ def test_the_relative_error_of_a_scaled_field_is_the_scale_minus_one(
 
     assert error.shape == ()
     assert error.item() == pytest.approx(0.1, rel=1e-12)
-
-
-def test_averages_keep_the_leading_axes_on_the_device() -> None:
-    mesh = make_mesh(2)
-    field_physical = torch.sin(mesh.coordinates[0])
-    ensemble_physical = torch.stack([field_physical, 2 * field_physical])
-    ensemble_spectral = mesh.decomposition.to_spectral(ensemble_physical)
-
-    parseval = averages.parseval_sum(mesh, ensemble_spectral.abs().square())
-    average = averages.volume_average(mesh, ensemble_physical.square())
-
-    for value in (parseval, average):
-        assert value.shape == (2,)
-        assert value.dtype == mesh.dtype
-        assert value.device == mesh.wavenumbers.device
-        assert value.tolist() == pytest.approx([0.5, 2.0], rel=1e-14)

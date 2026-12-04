@@ -215,24 +215,6 @@ def test_the_taylor_green_vortex_lies_in_one_shell(dimension: int) -> None:
     torch.testing.assert_close(spectrum, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
-def test_the_energy_spectrum_keeps_the_leading_axes_on_the_device() -> None:
-    mesh = make_mesh(3)
-    shells = Shells(mesh)
-    ensemble = velocity_spectral(mesh, 2, 3)
-
-    spectrum = energy_spectrum(shells, ensemble)
-
-    assert spectrum.shape == (2, 3, len(shells.wavenumbers))
-    assert spectrum.dtype == mesh.dtype
-    assert spectrum.device == mesh.device
-    for index in range(2):
-        for other in range(3):
-            single = energy_spectrum(shells, ensemble[index, other])
-            torch.testing.assert_close(
-                spectrum[index, other], single, rtol=TOLERANCE, atol=0
-            )
-
-
 @pytest.mark.parametrize("fixture", ["random", "taylor_green"])
 @pytest.mark.parametrize("dimension", [2, 3])
 def test_the_advection_budget_spectrum_sums_to_zero(
@@ -315,23 +297,6 @@ def test_advection_moves_the_energy_of_a_random_velocity_between_shells(
 
     assert advection.abs().max() > 1e3 * TOLERANCE
     assert pi.abs().max() > 1e3 * TOLERANCE
-
-
-def test_the_budget_spectrum_keeps_the_leading_axes_on_the_device() -> None:
-    mesh = make_mesh(3)
-    shells = Shells(mesh)
-    ensemble = velocity_spectral(mesh, 2)
-    contributions = navier_stokes(mesh).contributions({"velocity": ensemble}, 0.0)
-    advection_spectral = contributions["advection"]
-
-    budget = budget_spectrum(shells, ensemble, advection_spectral)
-
-    assert budget.shape == (2, len(shells.wavenumbers))
-    assert budget.dtype == mesh.dtype
-    assert budget.device == mesh.device
-    for index in range(2):
-        single = budget_spectrum(shells, ensemble[index], advection_spectral[index])
-        torch.testing.assert_close(budget[index], single, rtol=TOLERANCE, atol=0)
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)

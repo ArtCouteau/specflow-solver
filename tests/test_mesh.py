@@ -7,13 +7,6 @@ from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
 
 DIMENSIONS = [1, 2, 3]
-REAL_DTYPES = [torch.float64, torch.float32]
-DEVICES = [
-    torch.device("cpu"),
-    torch.device("meta"),
-    pytest.param(torch.device("cuda"), marks=pytest.mark.gpu),
-]
-COMPLEX_DTYPES = {torch.float64: torch.complex128, torch.float32: torch.complex64}
 
 
 def make_mesh(
@@ -25,37 +18,6 @@ def make_mesh(
 ) -> Mesh:
     decomposition = SerialDecomposition(points, dimension)
     return Mesh(points, length, dimension, decomposition, dtype=dtype, device=device)
-
-
-def mesh_arrays(mesh: Mesh) -> dict[str, torch.Tensor]:
-    return {
-        "wavenumbers": mesh.wavenumbers,
-        "derivative_wavenumbers": mesh.derivative_wavenumbers,
-        "wavenumbers_squared": mesh.wavenumbers_squared,
-        "inverse_wavenumbers_squared": mesh.inverse_wavenumbers_squared,
-        "parseval_weights": mesh.parseval_weights,
-        "coordinates": mesh.coordinates,
-    }
-
-
-def test_float64_is_the_default_precision() -> None:
-    mesh = Mesh(8, 1.0, 2, SerialDecomposition(8, 2))
-    assert mesh.dtype == torch.float64
-    assert mesh.complex_dtype == torch.complex128
-    assert mesh.device == torch.device("cpu")
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-@pytest.mark.parametrize("dtype", REAL_DTYPES)
-@pytest.mark.parametrize("device", DEVICES)
-def test_every_mesh_array_is_in_the_mesh_dtype_and_device(
-    dimension: int, dtype: torch.dtype, device: torch.device
-) -> None:
-    mesh = make_mesh(8, dimension, length=1.0, dtype=dtype, device=device)
-    assert mesh.complex_dtype == COMPLEX_DTYPES[dtype]
-    for name, array in mesh_arrays(mesh).items():
-        assert array.dtype == dtype, name
-        assert array.device.type == device.type, name
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)

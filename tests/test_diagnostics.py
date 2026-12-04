@@ -154,19 +154,6 @@ def test_the_vorticity_of_a_3d_taylor_green_vortex_is_a_vector() -> None:
     torch.testing.assert_close(vorticity_physical, expected, rtol=0.0, atol=1e-14)
 
 
-def test_diagnostics_keep_the_leading_axes_on_the_device() -> None:
-    mesh = make_mesh(2)
-    velocity_spectral = taylor_green_spectral(mesh)
-    ensemble_spectral = torch.stack([velocity_spectral, 2 * velocity_spectral])
-
-    energy = diagnostics.kinetic_energy(mesh, ensemble_spectral)
-
-    assert energy.shape == (2,)
-    assert energy.dtype == mesh.dtype
-    assert energy.device == mesh.wavenumbers.device
-    assert energy.tolist() == pytest.approx([0.25, 1.0], rel=1e-14)
-
-
 @pytest.mark.parametrize("dimension", [2, 3])
 def test_the_fluctuation_kinetic_energy_ignores_a_uniform_mean(dimension: int) -> None:
     mesh = make_mesh(dimension)

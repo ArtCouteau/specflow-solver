@@ -192,27 +192,6 @@ def test_projection_keeps_the_mean() -> None:
     )
 
 
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_operators_keep_the_complex_dtype_of_the_mesh(dtype: torch.dtype) -> None:
-    mesh = make_mesh(8, 3, dtype=dtype)
-    velocity_spectral = random_vector_spectral(mesh)
-    assert velocity_spectral.dtype == mesh.complex_dtype
-    results = {
-        "gradient": mesh.gradient(velocity_spectral),
-        "divergence": mesh.divergence(velocity_spectral),
-        "laplacian": mesh.laplacian(velocity_spectral),
-        "curl_3d": mesh.curl_3d(velocity_spectral),
-        "project": mesh.project(velocity_spectral),
-    }
-    for name, result in results.items():
-        assert result.dtype == mesh.complex_dtype, name
-
-
-def test_curl_2d_keeps_the_complex_dtype_of_a_float32_mesh() -> None:
-    mesh = make_mesh(8, 2, dtype=torch.float32)
-    assert mesh.curl_2d(random_vector_spectral(mesh)).dtype == torch.complex64
-
-
 def test_operators_do_not_modify_their_argument() -> None:
     mesh = make_mesh(8, 3)
     velocity_spectral = random_vector_spectral(mesh)

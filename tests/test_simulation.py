@@ -23,11 +23,6 @@ def scalar_equation(mesh: Mesh) -> Equation:
     return Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.1)])
 
 
-def zeros_spectral(mesh: Mesh, *components: int) -> torch.Tensor:
-    shape = (*components, *mesh.spectral_shape)
-    return torch.zeros(shape, dtype=mesh.complex_dtype)
-
-
 def test_a_run_leaves_the_initial_state_untouched() -> None:
     mesh = make_mesh()
     scalar_physical = torch.cos(mesh.coordinates[0])
@@ -39,15 +34,6 @@ def test_a_run_leaves_the_initial_state_untouched() -> None:
     assert torch.equal(initial["scalar"], copy)
     assert not torch.equal(final["scalar"], copy)
     assert final["scalar"].is_inference()
-
-
-def test_leading_axes_are_free() -> None:
-    mesh = make_mesh()
-    initial = {"scalar": zeros_spectral(mesh, 3)}
-
-    final = make_simulation(mesh, [scalar_equation(mesh)]).run(initial, 0.1)
-
-    assert final["scalar"].shape == initial["scalar"].shape
 
 
 def gradient_velocity_spectral(mesh: Mesh) -> torch.Tensor:

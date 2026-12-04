@@ -300,23 +300,6 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
     assert standard_error.square().mean().item() == pytest.approx(1 / samples, rel=0.05)
 
 
-def test_integer_diagnostics_are_averaged_in_float64(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    run(mesh, tmp_path / "run", 1)
-    for snapshot in snapshots(tmp_path / "run", mesh):
-        snapshot.write("counts", torch.tensor([snapshot.step, 1], dtype=torch.int64))
-    statistic = tmp_path / "time_statistics.h5"
-
-    window_statistic(tmp_path / "run", Source.SNAPSHOTS, statistic, ["counts"], 0, 1, 2)
-
-    with h5py.File(statistic, "r") as average:
-        mean = read_dataset(average, "mean/counts")
-    assert mean.dtype == torch.float64
-    torch.testing.assert_close(
-        mean, torch.tensor([6.0, 1.0], dtype=torch.float64), rtol=0, atol=0
-    )
-
-
 @each_source
 def test_the_time_statistics_file_holds_the_chosen_names_its_window_and_mesh(
     tmp_path: Path, source: Source

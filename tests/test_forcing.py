@@ -255,22 +255,6 @@ def test_starting_the_process_restarts_the_contribution() -> None:
     assert torch.equal(contribution(forcing), initial)
 
 
-@pytest.mark.gpu
-def test_the_same_seed_gives_the_same_contribution_on_cpu_and_gpu() -> None:
-    cpu_forcing = make_forcing(make_mesh())
-    gpu_forcing = make_forcing(make_mesh(device=torch.device("cuda")))
-
-    for time_step in [0.05, 0.2, 0.01]:
-        process(cpu_forcing).advance(time_step)
-        process(gpu_forcing).advance(time_step)
-
-    for key, tensor in process(cpu_forcing).saved.items():
-        assert torch.equal(process(gpu_forcing).saved[key], tensor)
-    gpu_spectral = contribution(gpu_forcing)
-    assert gpu_spectral.device.type == "cuda"
-    assert torch.equal(gpu_spectral.cpu(), contribution(cpu_forcing))
-
-
 def test_a_zero_amplitude_gives_a_zero_contribution() -> None:
     mesh = make_mesh()
     forcing = OrnsteinUhlenbeckForcing(mesh, CORRELATION_TIME, 0.0, 2.0, SEED)

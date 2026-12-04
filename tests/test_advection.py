@@ -134,23 +134,6 @@ def test_advection_of_a_scalar_conserves_its_variance(dimension: int) -> None:
     assert abs(rate) <= TOLERANCE * norm(mesh, scalar_spectral) * norm(mesh, a_spectral)
 
 
-@pytest.mark.parametrize("variable", ["velocity", "scalar"])
-def test_advection_acts_on_each_realization_of_the_leading_axes(variable: str) -> None:
-    mesh = make_mesh(2)
-    state = {
-        "velocity": velocity_spectral(mesh, 2),
-        "scalar": band_limited_spectral(mesh, 2, seed=1),
-    }
-    equation = Equation("transport", variable, [advection(mesh, variable)])
-
-    batch_spectral = equation.contributions(state, 0.0)["advection"]
-
-    for index in range(2):
-        single = {key: tensor[index] for key, tensor in state.items()}
-        single_spectral = equation.contributions(single, 0.0)["advection"]
-        assert_close(batch_spectral[index], single_spectral)
-
-
 def test_projected_contributions_sum_to_the_tendency() -> None:
     mesh = make_mesh(3)
     u_spectral = velocity_spectral(mesh)

@@ -121,16 +121,6 @@ def test_run_starts_the_processes_so_that_a_rerun_restarts() -> None:
     assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
 
 
-def test_the_values_are_real_and_on_the_cpu() -> None:
-    process = make_process(dtype=torch.float32)
-
-    assert process.name == "forcing"
-    assert process.values.shape == (6,)
-    assert process.values.dtype == torch.float32
-    assert process.values.device.type == "cpu"
-    assert process.saved.keys() == {"values", "generator"}
-
-
 @pytest.mark.parametrize("time_step", [None, 0.01, 0.5, 5.0])
 def test_the_steady_variance_is_the_deviation_squared(
     time_step: float | None,

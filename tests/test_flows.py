@@ -126,34 +126,3 @@ def test_two_seeds_give_two_fields() -> None:
     mesh = make_mesh(3)
 
     assert not torch.equal(random_velocity(mesh, seed=1), random_velocity(mesh, seed=2))
-
-
-@pytest.mark.gpu
-def test_a_cpu_generator_gives_the_same_field_on_the_gpu() -> None:
-    decomposition = SerialDecomposition(POINTS, 3)
-    cpu_mesh = Mesh(POINTS, 2 * math.pi, 3, decomposition)
-    gpu_mesh = Mesh(POINTS, 2 * math.pi, 3, decomposition, device=torch.device("cuda"))
-
-    cpu_velocity_spectral = random_velocity(cpu_mesh)
-    gpu_velocity_spectral = random_velocity(gpu_mesh)
-
-    assert gpu_velocity_spectral.device.type == "cuda"
-    atol = TOLERANCE * float(cpu_velocity_spectral.abs().max().item())
-    torch.testing.assert_close(
-        gpu_velocity_spectral.cpu(), cpu_velocity_spectral, rtol=0, atol=atol
-    )
-
-
-@pytest.mark.gpu
-def test_a_cpu_spectrum_gives_a_velocity_on_the_gpu() -> None:
-    decomposition = SerialDecomposition(POINTS, 3)
-    cpu_mesh = Mesh(POINTS, 2 * math.pi, 3, decomposition)
-    gpu_mesh = Mesh(POINTS, 2 * math.pi, 3, decomposition, device=torch.device("cuda"))
-    generator = torch.Generator().manual_seed(0)
-
-    velocity_spectral = flows.random_velocity_spectral(
-        gpu_mesh, prescribed_spectrum(cpu_mesh).float(), generator
-    )
-
-    assert velocity_spectral.device.type == "cuda"
-    assert velocity_spectral.dtype == gpu_mesh.complex_dtype

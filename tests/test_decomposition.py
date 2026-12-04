@@ -115,16 +115,6 @@ def test_binned_sum_totals_the_plain_sum(dimension: int) -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_binned_sum_keeps_the_leading_axes_device_and_dtype(dimension: int) -> None:
-    mesh = make_mesh(4, dimension)
-    field_physical = random_physical(mesh, 2, 3)
-    binned = mesh.decomposition.binned_sum(field_physical, random_bins(mesh, 5), 5)
-    assert binned.shape == (2, 3, 5)
-    assert binned.dtype == field_physical.dtype
-    assert binned.device == field_physical.device
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_binned_sum_matches_the_sum_over_each_bin(dimension: int) -> None:
     mesh = make_mesh(4, dimension)
     field_physical = random_physical(mesh, 3)

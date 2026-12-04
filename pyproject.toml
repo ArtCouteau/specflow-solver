@@ -55,7 +55,7 @@ reportUnknownArgumentType = "warning"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers"]
-markers = ["gpu: needs a CUDA device; kept out of CI"]
+markers = ["gpu: a heavy benchmark run that needs a CUDA device; kept out of CI"]
 
 [tool.uv]
 constraint-dependencies = ["torch==2.5.1"]
