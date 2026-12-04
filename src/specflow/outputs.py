@@ -76,8 +76,8 @@ class Outputs:
             ``constants`` and the inputs the run provides: ``state``, ``time``,
             ``equations`` and each variable as ``<name>_spectral``. No name is
             ``time``, ``step`` or ``commit`` or holds a ``/``. Each result must be
-            replicated on every rank: rank 0 writes its own, with no gather, so a
-            field such as a slice would hold only rank 0's part.
+            complete on rank 0, which writes its own with no gather: a scalar
+            replicated on every rank, or a plane gathered onto rank 0.
         requests_interval: The time between the output times of the requests, the
             snapshot interval by default.
         constants: The inputs the case gives once, by name, such as ``mesh``.
