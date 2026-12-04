@@ -79,6 +79,10 @@ _Avoid_: diagnostic, average
 The time interval whose samples a statistic accumulates, taken in a statistically steady state.
 _Avoid_: averaging period
 
+**Plane**:
+The values of a field at the mesh points where one coordinate $x_i$ is held fixed, kept to look at a run without its full state.
+_Avoid_: slice, cut
+
 ## Runs
 
 **Simulation**:
@@ -101,8 +105,12 @@ The state and the stochastic processes saved by a run at one output time, to whi
 _Avoid_: dump, checkpoint, restart file
 
 **Online pass**:
-The computation of the diagnostics planned before a run from its live state, every few steps.
+The computation of the diagnostics planned before a run from its live state, at the output times of its time series.
 _Avoid_: in-run diagnostics
+
+**Time series**:
+The rows of chosen diagnostics that the online pass evaluates at the output times of one interval, one row per output time; a run may keep several.
+_Avoid_: history, log
 
 **Offline pass**:
 A loop over a run's snapshots, after the run, that computes diagnostics from each snapshot and adds them to it.
