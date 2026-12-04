@@ -94,8 +94,8 @@ class Simulation:
                 snapshot's time, a variable is stored under another equation's name,
                 a stochastic process is missing from the snapshot, the snapshot
                 holds a stochastic process that no term reads, a request of the
-                outputs is invalid, or a time series holds other requests or rows of
-                other shapes.
+                outputs is invalid, or a time series has another interval or holds
+                other requests or rows of other shapes.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -217,11 +217,12 @@ class Simulation:
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
-            writer = outputs.open(self.mesh, self.equations, state, time, resumed)
             intervals = {
                 name: series.interval for name, series in outputs.time_series.items()
             }
             stops = _stops(time, end, outputs.snapshot_interval, intervals, resumed)
+            due = {stop.samples for stop in stops}
+            writer = outputs.open(self.mesh, self.equations, state, time, due, resumed)
         integrator.setup(self.equations, state, start.time_step, time=time, step=step)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
