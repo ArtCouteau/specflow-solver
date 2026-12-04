@@ -30,7 +30,6 @@ from specflow.outputs import (
     snapshot_paths,
 )
 
-TIME_STATISTICS_NAME = "time_statistics.h5"
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 
 

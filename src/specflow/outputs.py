@@ -14,13 +14,14 @@ A run is the only writer of its time series, each in its own file ``<name>.h5``:
 resizable dataset each for ``time``, ``step``, ``commit`` (that of the code which
 evaluated the row, as in a snapshot) and every request of that time series, with one
 row per output time of its interval, a result of any shape getting the rows on a
-leading axis. The results are buffered on the device and appended at each snapshot,
-before it is written, so that a run failing in between leaves rows past the latest
-snapshot; a resumed run cuts every time series back to the latest snapshot's step and
-continues it. Fields go through the decomposition's gather and scatter, while
-stochastic processes, replicated on every rank, are written as they are and loaded
-whole. Only rank 0 writes, and nothing is ever deleted or overwritten but the rows a
-resume cuts back.
+leading axis, and the interval as the attribute ``interval``. The time series due at
+an output time are evaluated in one pass, and their results are buffered on the CPU and
+appended at each snapshot, before it is written, so that a run failing in between
+leaves rows past the latest snapshot; a resumed run cuts every time series back to the
+latest snapshot's step and continues it. Fields go through the decomposition's gather
+and scatter, while stochastic processes, replicated on every rank, are written as they
+are and loaded whole. Only rank 0 writes, and nothing is ever deleted or overwritten
+but the rows a resume cuts back.
 """
 
 import math
@@ -46,6 +47,7 @@ type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
 RESERVED_NAMES = ("time", "step", "commit")
+TIME_STATISTICS_NAME = "time_statistics.h5"
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ class Snapshot:
 class TimeSeries:
     """The requests of one time series, by dataset name, and its interval in time.
 
+    A time series holds at least one request.
+
     Each request is evaluated from the constants of the outputs and the inputs the
     run provides: ``state``, ``time``, ``equations`` and each variable as
     ``<name>_spectral``. Each result must be complete on rank 0, which writes its own
@@ -87,12 +91,14 @@ class Outputs:
         snapshot_interval: The time between the output times of the snapshots.
         time_series: The time series of the online pass, by file name, each written
             to ``<name>.h5``. No file or request name is ``time``, ``step`` or
-            ``commit`` or holds a ``/``, and a request name appears in at most one
-            time series.
+            ``commit`` or holds a ``/``, no file is named like a snapshot or the
+            time-statistics file, and a request name appears in at most one time
+            series.
         constants: The inputs the case gives once, by name, such as ``mesh``.
 
     Raises:
-        ValueError: An interval is not positive and finite, or a name is invalid.
+        ValueError: An interval is not positive and finite, a time series holds no
+            request, or a name is invalid.
     """
 
     def __init__(
@@ -110,7 +116,14 @@ class Outputs:
         seen: set[str] = set()
         for name, series in self.time_series.items():
             _check_name("time series", name)
+            file_name = f"{name}.h5"
+            if file_name == TIME_STATISTICS_NAME or SNAPSHOT_NAME.fullmatch(file_name):
+                raise ValueError(
+                    f"time series name {name!r} clashes with another output file"
+                )
             _check_interval(f"time series {name!r}", series.interval)
+            if not series.requests:
+                raise ValueError(f"time series {name!r} holds no request")
             for request in series.requests:
                 _check_name("request", request)
                 if request in seen:
@@ -129,32 +142,36 @@ class Outputs:
         equations: Sequence[Equation],
         state: State,
         time: float,
+        due: Iterable[Collection[str]],
         resumed: bool = False,
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory and every request.
 
-        The plans of the time series are built from ``equations``, those of the run.
-        A fresh run refuses a directory that holds snapshots or any of the time
-        series; a resumed run continues the numbering after the latest snapshot, and
-        each time series from the latest snapshot's step once its requests,
-        evaluated on ``state`` and ``time``, those it starts from, match the shapes
-        of its rows.
+        ``due`` holds each set of time series, by name, due together at an output
+        time of the run; one plan is built for each, over the union of their
+        requests, from ``equations``, those of the run. A fresh run refuses a
+        directory that holds snapshots or any of the time series; a resumed run
+        continues the numbering after the latest snapshot, and each time series from
+        the latest snapshot's step once its interval matches the stored one and its
+        requests, evaluated on ``state`` and ``time``, those it starts from, match
+        the shapes of its rows.
 
         Raises:
             FileExistsError: A fresh run's directory holds snapshots or one of the
                 time series.
             ValueError: A request is invalid, a constant is named like an input the
-                run provides, or a resumed run's time series holds other requests or
-                rows of other shapes; nothing is written.
+                run provides, or a resumed run's time series has another interval or
+                holds other requests or rows of other shapes; nothing is written.
         """
-        return OutputWriter(self, mesh, equations, state, time, resumed)
+        return OutputWriter(self, mesh, equations, state, time, due, resumed)
 
 
 class OutputWriter:
     """The outputs of one run: snapshot numbering and buffered request results.
 
-    ``state`` and ``time`` are those the run starts from, and ``resumed`` is whether
-    it continues from the latest snapshot, already written at its start time.
+    ``state`` and ``time`` are those the run starts from, ``due`` holds each set of
+    time series due together at an output time, and ``resumed`` is whether the run
+    continues from the latest snapshot, already written at its start time.
     """
 
     def __init__(
@@ -164,6 +181,7 @@ class OutputWriter:
         equations: Sequence[Equation],
         state: State,
         time: float,
+        due: Iterable[Collection[str]],
         resumed: bool,
     ) -> None:
         self._outputs = outputs
@@ -172,10 +190,24 @@ class OutputWriter:
         self._equation_names = {e.variable: e.name for e in self._equations}
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
-        names = self._input_names()
+        input_names = self._input_names()
         self._series = {
-            name: _SeriesWriter(outputs.path / f"{name}.h5", series.requests, names)
+            name: _SeriesWriter(outputs.path / f"{name}.h5", series)
             for name, series in outputs.time_series.items()
+        }
+        sets = {frozenset(names) for names in due if names}
+        if resumed:
+            sets.add(frozenset(self._series))
+        self._plans = {
+            names: Plan(
+                {
+                    request: value
+                    for name in sorted(names)
+                    for request, value in outputs.time_series[name].requests.items()
+                },
+                input_names,
+            )
+            for names in sets
         }
         self.resumed = resumed
         path = outputs.path
@@ -184,9 +216,10 @@ class OutputWriter:
             self._index = indices[-1] + 1
             with h5py.File(_latest_snapshot_path(path), "r") as snapshot:
                 latest_step = int(_number(snapshot.attrs, "step"))
-            inputs = self._inputs(state, time)
+            plan = self._plans[frozenset(self._series)]
+            results = plan.evaluate(self._inputs(state, time))
             for series in self._series.values():
-                series.check(inputs)
+                series.check(results)
             if self._writes:
                 for series in self._series.values():
                     series.cut_back(latest_step)
@@ -208,14 +241,14 @@ class OutputWriter:
     ) -> None:
         """Buffer the results of chosen time series, at an output time of theirs.
 
-        ``names`` are those of the time series, and ``state`` is the live state,
-        which the requests read but never keep.
+        ``names`` are those of the time series, one of the sets given as due, and
+        ``state`` is the live state, which the requests read but never keep.
         """
         if not names:
             return
-        inputs = self._inputs(state, time)
+        results = self._plans[frozenset(names)].evaluate(self._inputs(state, time))
         for name in names:
-            self._series[name].sample(inputs, time, step)
+            self._series[name].sample(results, time, step)
 
     def write(
         self,
@@ -291,7 +324,7 @@ class OutputWriter:
 
 
 class _SeriesWriter:
-    """The plan of one time series, its file and its rows buffered on the device.
+    """The file of one time series, its interval and its rows buffered on the CPU.
 
     Every rank opens the file to check it on resume, and rank 0 then reopens it to
     cut it back, with nothing ordering the opens: on several ranks, HDF5's file
@@ -299,25 +332,33 @@ class _SeriesWriter:
     exists.
     """
 
-    def __init__(
-        self, path: Path, requests: Mapping[str, Request], input_names: Iterable[str]
-    ) -> None:
+    def __init__(self, path: Path, series: TimeSeries) -> None:
         self.path = path
-        self._plan = Plan(requests, input_names)
+        self._interval = series.interval
         self._times: list[float] = []
         self._steps: list[int] = []
-        self._buffers: dict[str, list[torch.Tensor]] = {name: [] for name in requests}
+        self._buffers: dict[str, list[torch.Tensor]] = {
+            name: [] for name in series.requests
+        }
 
-    def sample(self, inputs: Mapping[str, object], time: float, step: int) -> None:
+    def sample(
+        self, results: Mapping[str, torch.Tensor], time: float, step: int
+    ) -> None:
         self._times.append(time)
         self._steps.append(step)
-        for name, result in self._plan.evaluate(inputs).items():
-            self._buffers[name].append(result.clone())
+        for name, buffer in self._buffers.items():
+            buffer.append(results[name].to("cpu", copy=True))
 
-    def check(self, inputs: Mapping[str, object]) -> None:
+    def check(self, results: Mapping[str, torch.Tensor]) -> None:
         shapes: dict[str, tuple[int, ...]] = {}
         if self.path.exists():
             with h5py.File(self.path, "r") as series:
+                interval = _number(series.attrs, "interval")
+                if interval != self._interval:
+                    raise ValueError(
+                        f"the time series {self.path.name} has the interval "
+                        f"{interval}, expected {self._interval}"
+                    )
                 shapes = {
                     name: tuple(_dataset(series, name).shape[1:])
                     for name in map(str, series)
@@ -328,7 +369,8 @@ class _SeriesWriter:
                 f"the time series {self.path.name} holds the requests "
                 f"{sorted(shapes)}, expected {sorted(self._buffers)}"
             )
-        for name, result in self._plan.evaluate(inputs).items():
+        for name in self._buffers:
+            result = results[name]
             if tuple(result.shape) != shapes[name]:
                 raise ValueError(
                     f"the time series {self.path.name} holds the request {name!r} "
@@ -344,9 +386,7 @@ class _SeriesWriter:
     def columns(self) -> dict[str, torch.Tensor]:
         if not self._steps:
             return {}
-        columns = {
-            name: torch.stack(buffer).cpu() for name, buffer in self._buffers.items()
-        }
+        columns = {name: torch.stack(buffer) for name, buffer in self._buffers.items()}
         for row, step in enumerate(self._steps):
             for name, column in columns.items():
                 if not torch.isfinite(column[row]).all():
@@ -361,6 +401,7 @@ class _SeriesWriter:
             return
         commits = len(self._steps) * [commit]
         with h5py.File(self.path, "a") as series:
+            series.attrs["interval"] = self._interval
             _append(series, "time", np.array(self._times, dtype=np.float64))
             _append(series, "step", np.array(self._steps, dtype=np.int64))
             _append(series, "commit", np.array(commits, dtype=h5py.string_dtype()))

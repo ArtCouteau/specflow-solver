@@ -36,14 +36,11 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, TimeSeries
+from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
 from specflow.processing import diagnostics, distributions, operators, scales, spectra
 from specflow.processing.evaluation import Expression, Request, apply, variable
 from specflow.processing.spectra import Shells
-from specflow.processing.statistics import (
-    TIME_STATISTICS_NAME,
-    window_statistic,
-)
+from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
     Diffusion,
