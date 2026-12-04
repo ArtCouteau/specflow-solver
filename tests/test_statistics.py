@@ -25,7 +25,6 @@ VISCOSITY = 0.5
 AMPLITUDES = {1: 1.0, 2: -0.5, 3: 0.25}
 TIME_STEP = 0.1
 INTERVAL = 0.25
-STEPS_PER_INTERVAL = 3
 COMPONENTS = 4096
 NAMES = ("energy", "spectrum", "dissipation")
 ENERGY_REQUESTS: dict[str, Request] = {
@@ -77,7 +76,6 @@ def run(
     directory: Path,
     end: float,
     requests: dict[str, Request] | None = None,
-    requests_interval: int = STEPS_PER_INTERVAL,
 ) -> None:
     equation = Equation(
         "momentum",
@@ -85,7 +83,7 @@ def run(
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
     constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
-    outputs = Outputs(directory, INTERVAL, requests, requests_interval, constants)
+    outputs = Outputs(directory, INTERVAL, requests, INTERVAL, constants)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
 

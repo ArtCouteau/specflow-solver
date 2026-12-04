@@ -1,6 +1,6 @@
 """The decaying 2D Taylor-Green vortex, checked against its exact solution.
 
-The online pass writes the rms divergence at every step to the time series. The error
+The online pass writes the rms divergence every 0.05 to the time series. The error
 against the exact solution depends on more than the state, so after the run a loop over
 the snapshots writes the relative error into each and logs it.
 
@@ -32,6 +32,7 @@ VISCOSITY = 0.01
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 1.0
+REQUESTS_INTERVAL = 0.05
 END = 5.0
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,11 @@ def main() -> None:
 
     requests = {"divergence": divergence_rms}
     outputs = Outputs(
-        arguments.output, SNAPSHOT_INTERVAL, requests, constants={"mesh": mesh}
+        arguments.output,
+        SNAPSHOT_INTERVAL,
+        requests,
+        REQUESTS_INTERVAL,
+        {"mesh": mesh},
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)

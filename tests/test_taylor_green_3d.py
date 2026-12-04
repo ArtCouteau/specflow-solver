@@ -34,6 +34,7 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 DIAGNOSTICS = ("energy", "dissipation_rate", "enstrophy")
 END = 10.0
+REQUESTS_INTERVAL = 0.02
 PEAK_DISSIPATION = 1.28486e-2
 PEAK_DISSIPATION_TOLERANCE = 0.03
 PEAK_TIME = 8.98
@@ -90,7 +91,7 @@ def run_taylor_green_3d(
         "enstrophy": diagnostics.enstrophy,
     }
     constants = {"mesh": mesh, "viscosity": VISCOSITY}
-    outputs = Outputs(path, END, requests, constants=constants)
+    outputs = Outputs(path, END, requests, REQUESTS_INTERVAL, constants)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [make_equation(mesh)], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)
@@ -150,7 +151,9 @@ def assert_matches_reference_peak(
     assert peak_time == pytest.approx(PEAK_TIME, abs=PEAK_TIME_TOLERANCE)
 
 
-def test_the_32_run_reproduces_our_own_benchmark_at_every_step(tmp_path: Path) -> None:
+def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
+    tmp_path: Path,
+) -> None:
     output = tmp_path / OWN_BENCHMARK.name
 
     subprocess.run([sys.executable, str(REGENERATE), str(output)], check=True)
