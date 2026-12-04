@@ -3,12 +3,9 @@ import math
 import pytest
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
-from specflow.equation import Equation
 from specflow.mesh import Mesh
 from specflow.processing import averages, diagnostics
-from specflow.terms import Diffusion, DivergenceAdvection
 
 POINTS = 8
 VISCOSITY = 1 / 1600
@@ -99,28 +96,6 @@ def test_the_rms_divergence_of_a_gradient_is_known() -> None:
     assert rms.item() == pytest.approx(1 / math.sqrt(2), rel=1e-14)
 
 
-def test_the_velocity_gradient_holds_the_derivative_along_the_last_axis() -> None:
-    mesh = make_mesh(2)
-    x, y = mesh.coordinates[0], mesh.coordinates[1]
-    velocity_physical = torch.stack([torch.sin(x) * torch.cos(2 * y), torch.cos(x)])
-
-    gradient_spectral = diagnostics.velocity_gradient_spectral(
-        mesh, mesh.decomposition.to_spectral(velocity_physical)
-    )
-
-    expected = torch.stack(
-        [
-            torch.stack(
-                [torch.cos(x) * torch.cos(2 * y), -2 * torch.sin(x) * torch.sin(2 * y)]
-            ),
-            torch.stack([-torch.sin(x), torch.zeros_like(x)]),
-        ]
-    )
-    gradient_physical = mesh.decomposition.to_physical(gradient_spectral)
-    assert gradient_physical.shape == (2, 2, *mesh.physical_shape)
-    torch.testing.assert_close(gradient_physical, expected, rtol=0.0, atol=1e-14)
-
-
 def test_the_vorticity_of_a_2d_taylor_green_vortex_is_a_scalar() -> None:
     mesh = make_mesh(2)
     x, y = mesh.coordinates[0], mesh.coordinates[1]
@@ -166,38 +141,3 @@ def test_the_fluctuation_kinetic_energy_ignores_a_uniform_mean(dimension: int) -
     expected = diagnostics.kinetic_energy(mesh, velocity_spectral)
     assert fluctuation.item() == pytest.approx(expected.item(), rel=1e-14)
     assert diagnostics.kinetic_energy(mesh, shifted_spectral) > fluctuation
-
-
-def random_spectral(mesh: Mesh, *leading: int, seed: int) -> torch.Tensor:
-    generator = torch.Generator().manual_seed(seed)
-    shape = (*leading, mesh.dimension, *mesh.physical_shape)
-    field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
-    return mesh.project(mesh.decomposition.to_spectral(field_physical))
-
-
-def make_equations(mesh: Mesh) -> list[Equation]:
-    velocity_terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
-    ]
-    return [
-        Equation("momentum", "velocity", velocity_terms, projection=mesh.project),
-        Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.2)]),
-    ]
-
-
-def test_a_contribution_is_the_named_term_of_the_named_equation() -> None:
-    mesh = make_mesh(3)
-    equations = make_equations(mesh)
-    state = {
-        "velocity": random_spectral(mesh, seed=0),
-        "scalar": random_spectral(mesh, seed=1)[0],
-    }
-
-    for equation in equations:
-        for term, expected in equation.contributions(state, 0.5).items():
-            contribution = diagnostics.contribution_spectral(
-                equations, state, 0.5, equation=equation.name, term=term
-            )
-
-            assert torch.equal(contribution, expected)

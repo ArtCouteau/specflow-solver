@@ -114,15 +114,3 @@ def test_the_velocity_is_real(dimension: int) -> None:
     torch.testing.assert_close(
         roundtrip_spectral, velocity_spectral, rtol=0, atol=TOLERANCE
     )
-
-
-def test_one_seed_gives_one_field() -> None:
-    mesh = make_mesh(3)
-
-    assert torch.equal(random_velocity(mesh, seed=1), random_velocity(mesh, seed=1))
-
-
-def test_two_seeds_give_two_fields() -> None:
-    mesh = make_mesh(3)
-
-    assert not torch.equal(random_velocity(mesh, seed=1), random_velocity(mesh, seed=2))

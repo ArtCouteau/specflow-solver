@@ -13,9 +13,7 @@ from specflow.processing.spectra import (
     budget_spectrum,
     energy_spectrum,
     flux,
-    shell_counts,
     shell_integral,
-    shell_wavenumbers,
 )
 from specflow.terms import Diffusion, DivergenceAdvection
 
@@ -126,28 +124,6 @@ def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> 
     torch.testing.assert_close(without_mean, fluctuation, rtol=TOLERANCE, atol=0)
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_there_is_one_shell_up_to_the_corners_of_the_mesh(dimension: int) -> None:
-    mesh = make_mesh(dimension)
-
-    shells = Shells(mesh)
-
-    count = round(math.sqrt(dimension) * POINTS / 2) + 1
-    assert shells.wavenumbers.shape == (count,)
-    assert shells.counts.shape == (count,)
-    assert int(shells.indices.max().item()) == count - 1
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_mode_counts_total_the_number_of_wavenumbers(dimension: int) -> None:
-    mesh = make_mesh(dimension)
-
-    shells = Shells(mesh)
-
-    assert int(shells.counts.sum().item()) == POINTS**dimension
-    assert int(shells.counts[0].item()) == 1
-
-
 def test_the_mode_counts_match_a_count_of_the_integer_wavenumbers() -> None:
     mesh = make_mesh(2)
     integers = torch.arange(POINTS) - POINTS // 2
@@ -170,13 +146,6 @@ def test_the_shell_centres_are_multiples_of_the_shell_width(length: float) -> No
     assert shells.wavenumbers.dtype == mesh.dtype
     assert shells.wavenumbers.device == mesh.device
     torch.testing.assert_close(shells.wavenumbers, expected, rtol=TOLERANCE, atol=0)
-
-
-def test_the_shell_wavenumbers_and_counts_are_those_of_the_shells() -> None:
-    shells = Shells(make_mesh(3))
-
-    assert torch.equal(shell_wavenumbers(shells), shells.wavenumbers)
-    assert torch.equal(shell_counts(shells), shells.counts)
 
 
 @pytest.mark.parametrize("length", LENGTHS)

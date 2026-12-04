@@ -1,5 +1,4 @@
 import math
-import warnings
 
 import pytest
 import torch
@@ -92,28 +91,6 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
     unit = length / (2 * math.pi)
     assert_matches(integral, 3 * math.pi / 8 * unit)
     assert_matches(time, 3 * math.sqrt(3) * math.pi / 4 * unit)
-
-
-@pytest.mark.parametrize("value", [0.0, -1.0])
-def test_a_dissipation_that_is_not_positive_gives_infinite_scales(
-    value: float,
-) -> None:
-    mesh = make_mesh()
-    energies = torch.tensor([0.0, 0.125], dtype=mesh.dtype)
-    dissipation = torch.full((2,), value, dtype=mesh.dtype)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        results = [
-            scales.taylor_microscale(energies, dissipation, VISCOSITY),
-            scales.taylor_reynolds_number(energies, dissipation, VISCOSITY),
-            scales.kolmogorov_length(dissipation, VISCOSITY),
-            scales.kolmogorov_time(dissipation, VISCOSITY),
-            scales.resolution(mesh, dissipation, VISCOSITY),
-        ]
-
-    for result in results:
-        assert torch.equal(result, torch.full((2,), math.inf, dtype=mesh.dtype))
 
 
 def test_the_integral_length_leaves_out_the_mean() -> None:

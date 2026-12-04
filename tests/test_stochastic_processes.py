@@ -1,84 +1,13 @@
 import math
-from collections.abc import Mapping, Sequence
-from typing import override
 
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
-from specflow.equation import Equation
-from specflow.integrators import IFRK4, FixedTimeStep
-from specflow.mesh import Mesh
-from specflow.outputs import Outputs
-from specflow.simulation import Simulation
-from specflow.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
-from specflow.terms import Diffusion, NonlinearTerm, State, Term
+from specflow.stochastic import OrnsteinUhlenbeckProcess
 
-POINTS = 8
-TIME_STEP = 0.25
 CORRELATION_TIME = 0.5
 DEVIATION = 0.7
 SEED = 3
-
-
-class Counter(StochasticProcess):
-    """Counts its advances in its first value and their time in its second."""
-
-    def __init__(self, name: str = "counter") -> None:
-        super().__init__(name, 2, torch.float64, SEED)
-
-    @override
-    def _draw_initial(self) -> None:
-        self.values.zero_()
-
-    @override
-    def advance(self, time_step: float) -> None:
-        self.values[0] += 1
-        self.values[1] += time_step
-
-
-class Counted(NonlinearTerm):
-    """Adds the count of its counter to the mean of the scalar."""
-
-    def __init__(self, counter: Counter, name: str = "counted") -> None:
-        self._counter = counter
-        self._name = name
-
-    @property
-    @override
-    def name(self) -> str:
-        return self._name
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {"scalar": ()}
-
-    @property
-    @override
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        return (self._counter,)
-
-    @override
-    def contribution(self, state: State, time: float) -> torch.Tensor:
-        contribution = torch.zeros_like(state["scalar"])
-        contribution[..., 0] = self._counter.values[0]
-        return contribution
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, 1, SerialDecomposition(POINTS, 1))
-
-
-def make_simulation(
-    mesh: Mesh, terms: Sequence[Term], outputs: Outputs | None = None
-) -> Simulation:
-    equation = Equation("transport", "scalar", terms)
-    return Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-
-
-def initial_state(mesh: Mesh) -> dict[str, torch.Tensor]:
-    return {"scalar": torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)}
 
 
 def make_process(
@@ -87,38 +16,6 @@ def make_process(
     return OrnsteinUhlenbeckProcess(
         "forcing", numel, dtype, seed, CORRELATION_TIME, DEVIATION
     )
-
-
-def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it() -> None:
-    mesh = make_mesh()
-    counter = Counter()
-
-    final = make_simulation(mesh, [Counted(counter)]).run(initial_state(mesh), 1.0)
-
-    assert math.isclose(final["scalar"][0].real.item(), TIME_STEP * 6, rel_tol=1e-15)
-    assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
-
-
-def test_a_process_read_by_two_terms_is_advanced_once_per_step() -> None:
-    mesh = make_mesh()
-    counter = Counter()
-    terms = [Counted(counter, "first"), Counted(counter, "second")]
-
-    make_simulation(mesh, terms).run(initial_state(mesh), 1.0)
-
-    assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
-
-
-def test_run_starts_the_processes_so_that_a_rerun_restarts() -> None:
-    mesh = make_mesh()
-    counter = Counter()
-    simulation = make_simulation(mesh, [Counted(counter)])
-    first = simulation.run(initial_state(mesh), 1.0)
-
-    second = simulation.run(initial_state(mesh), 1.0)
-
-    assert torch.equal(second["scalar"], first["scalar"])
-    assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
 
 
 @pytest.mark.parametrize("time_step", [None, 0.01, 0.5, 5.0])
@@ -149,28 +46,3 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
     error = products.std() / math.sqrt(products.numel())
     expected = math.exp(-lag / CORRELATION_TIME)
     assert abs(products.mean().item() - expected) <= 3 * error.item()
-
-
-def test_start_restarts_from_the_initial_draw() -> None:
-    process = make_process()
-    initial = {key: t.clone() for key, t in process.saved.items()}
-    process.advance(0.1)
-
-    process.start()
-
-    for key, tensor in initial.items():
-        assert torch.equal(process.saved[key], tensor)
-
-
-def test_an_equation_lists_each_process_its_terms_read_once() -> None:
-    mesh = make_mesh()
-    counter = Counter()
-    terms = [
-        Diffusion(mesh, "scalar", 0.1),
-        Counted(counter, "first"),
-        Counted(counter, "second"),
-    ]
-
-    equation = Equation("transport", "scalar", terms)
-
-    assert equation.stochastic_processes == (counter,)

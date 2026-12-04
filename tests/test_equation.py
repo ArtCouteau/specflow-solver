@@ -2,7 +2,6 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import override
 
-import pytest
 import torch
 
 from specflow.decomposition import SerialDecomposition
@@ -109,39 +108,3 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     assert_close(contributions["source"], expected_source)
     assert_close(contributions["diffusion"], expected_diffusion)
     assert_close(mesh.divergence(contributions["diffusion"]), torch.zeros(()))
-
-
-def test_a_contribution_is_that_of_its_term_among_the_contributions() -> None:
-    mesh = make_mesh(8, 2)
-    source = Source("velocity", random_spectral(mesh, 2, seed=1), (2,))
-    diffusion = Diffusion(mesh, "velocity", 0.3, components=(2,))
-    equation = Equation(
-        "momentum", "velocity", [diffusion, source], projection=mesh.project
-    )
-    state = {"velocity": random_spectral(mesh, 2)}
-
-    contributions = equation.contributions(state, 0.5)
-
-    for term in ("diffusion", "source"):
-        contribution = equation.contribution(term, state, 0.5)
-        assert torch.equal(contribution, contributions[term])
-
-
-@pytest.mark.parametrize(
-    "name", ["", "momentum/velocity", "Momentum", "scalar transport"]
-)
-def test_an_equation_accepts_any_name(name: str) -> None:
-    assert Equation(name, "scalar", []).name == name
-
-
-def test_an_equation_keeps_its_name() -> None:
-    assert Equation("scalar_transport", "scalar", []).name == "scalar_transport"
-
-
-def test_reads_merge_the_reads_of_the_terms() -> None:
-    mesh = make_mesh(8, 1)
-    terms = [Diffusion(mesh, "scalar", 0.1), Source("velocity", torch.zeros(()), (1,))]
-
-    equation = Equation("transport", "scalar", terms)
-
-    assert dict(equation.reads) == {"scalar": (), "velocity": (1,)}

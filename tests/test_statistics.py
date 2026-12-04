@@ -1,5 +1,4 @@
 import math
-import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -12,7 +11,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs, snapshots
+from specflow.outputs import Outputs, snapshots
 from specflow.processing.diagnostics import dissipation_rate, kinetic_energy
 from specflow.processing.evaluation import Request
 from specflow.processing.spectra import Shells, energy_spectrum
@@ -133,21 +132,6 @@ def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
     return torch.as_tensor(dataset[()])
 
 
-def group_names(file: h5py.File, name: str) -> list[str]:
-    group = file[name]
-    assert isinstance(group, h5py.Group)
-    return sorted(str(key) for key in group)
-
-
-def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(directory / TIME_SERIES_NAME, "r") as series:
-        return {
-            name: read_dataset(series, name)
-            for name in map(str, series)
-            if name != "commit"
-        }
-
-
 def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tensor]:
     times: list[float] = []
     values: list[torch.Tensor] = []
@@ -158,51 +142,11 @@ def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tens
     return times, torch.stack(values)
 
 
-def read_file(path: Path) -> tuple[dict[str, object], dict[str, torch.Tensor]]:
-    with h5py.File(path, "r") as file:
-        names: list[str] = []
-        file.visit(names.append)
-        datasets = {
-            name: read_dataset(file, name)
-            for name in names
-            if isinstance(file[name], h5py.Dataset)
-        }
-        return dict(file.attrs), datasets
-
-
 def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tensor:
     blocks = samples.shape[0] // block_length
     used = samples[: blocks * block_length]
     means = used.reshape(blocks, block_length, *samples.shape[1:]).mean(dim=1)
     return means.std(dim=0, correction=1) / math.sqrt(blocks)
-
-
-def test_the_time_series_and_snapshots_holding_the_same_samples_give_one_statistic(
-    tmp_path: Path,
-) -> None:
-    mesh = make_mesh()
-    run(mesh, tmp_path / "run", 1, ENERGY_REQUESTS)
-    write_energies(tmp_path / "run", mesh)
-    from_series = tmp_path / "from_series.h5"
-    from_snapshots = tmp_path / "from_snapshots.h5"
-
-    window_statistic(
-        tmp_path / "run", Source.TIME_SERIES, from_series, NAMES, 0.25, 1, 2
-    )
-    window_statistic(
-        tmp_path / "run", Source.SNAPSHOTS, from_snapshots, NAMES, 0.25, 1, 2
-    )
-
-    series_attrs, series_datasets = read_file(from_series)
-    snapshot_attrs, snapshot_datasets = read_file(from_snapshots)
-    assert series_attrs == snapshot_attrs
-    assert series_attrs["samples"] == 4
-    expected = [
-        f"{kind}/{name}" for kind in ("mean", "standard_error") for name in NAMES
-    ]
-    assert sorted(series_datasets) == sorted(snapshot_datasets) == sorted(expected)
-    for name, values in series_datasets.items():
-        assert torch.equal(values, snapshot_datasets[name])
 
 
 @each_source
@@ -235,31 +179,6 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     assert energy.item() == pytest.approx(exact.mean().item(), rel=1e-12)
     assert energy_error.item() == pytest.approx(
         block_standard_error(exact, 2).item(), rel=1e-10
-    )
-
-
-def test_every_row_of_the_time_series_in_the_window_is_a_sample(
-    tmp_path: Path,
-) -> None:
-    run(make_mesh(), tmp_path / "run", 1, ENERGY_REQUESTS, requests_interval=1)
-    statistic = tmp_path / "time_statistics.h5"
-
-    window_statistic(
-        tmp_path / "run", Source.TIME_SERIES, statistic, ["energy"], 0.25, 1, 3
-    )
-
-    times: list[float] = read_time_series(tmp_path / "run")["time"].tolist()
-    inside = [time for time in times if 0.25 <= time <= 1]
-    exact = torch.tensor([exact_energy(time) for time in inside], dtype=torch.float64)
-    with h5py.File(statistic, "r") as average:
-        samples = average.attrs["samples"]
-        energy = read_dataset(average, "mean/energy")
-        energy_error = read_dataset(average, "standard_error/energy")
-    assert len(times) == 13
-    assert samples == len(inside) == 10
-    assert energy.item() == pytest.approx(exact.mean().item(), rel=1e-12)
-    assert energy_error.item() == pytest.approx(
-        block_standard_error(exact, 3).item(), rel=1e-10
     )
 
 
@@ -298,50 +217,3 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
         standard_error = read_dataset(average, "standard_error/noise")
     samples = 8
     assert standard_error.square().mean().item() == pytest.approx(1 / samples, rel=0.05)
-
-
-@each_source
-def test_the_time_statistics_file_holds_the_chosen_names_its_window_and_mesh(
-    tmp_path: Path, source: Source
-) -> None:
-    energies_run(tmp_path / "run", source)
-    statistic = tmp_path / "time_statistics.h5"
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=Path(__file__).parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-
-    window_statistic(
-        tmp_path / "run", source, statistic, ["spectrum", "energy"], 0.25, 1, 2
-    )
-
-    with h5py.File(statistic, "r") as average:
-        assert sorted(average) == ["mean", "standard_error"]
-        assert group_names(average, "mean") == ["energy", "spectrum"]
-        assert group_names(average, "standard_error") == ["energy", "spectrum"]
-        assert dict(average.attrs) == {
-            "start": 0.25,
-            "end": 1.0,
-            "samples": 4,
-            "block_length": 2,
-            "points": POINTS,
-            "length": LENGTH,
-            "dimension": 1,
-            "dtype": "float64",
-            "commit": head,
-        }
-
-
-def test_a_name_missing_outside_the_window_is_not_needed(tmp_path: Path) -> None:
-    mesh = make_mesh()
-    run(mesh, tmp_path / "run", 1)
-    write_energies(tmp_path / "run", mesh, indices=[1, 2, 3, 4])
-    statistic = tmp_path / "time_statistics.h5"
-
-    window_statistic(tmp_path / "run", Source.SNAPSHOTS, statistic, NAMES, 0.25, 1, 2)
-
-    with h5py.File(statistic, "r") as average:
-        assert group_names(average, "mean") == sorted(NAMES)

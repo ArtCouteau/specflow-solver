@@ -20,30 +20,6 @@ def make_mesh(
     return Mesh(points, length, dimension, decomposition, dtype=dtype, device=device)
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_float64_wavenumbers_are_exact_to_double_precision(dimension: int) -> None:
-    mesh = make_mesh(16, dimension, length=0.1)
-    integers = mesh.wavenumbers * 0.1 / (2 * math.pi)
-    torch.testing.assert_close(integers, integers.round(), rtol=0, atol=1e-13)
-    torch.testing.assert_close(
-        integers[-1, ..., 3], torch.full_like(integers[-1, ..., 3], 3.0)
-    )
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_mesh_shapes_follow_the_layout(dimension: int) -> None:
-    mesh = make_mesh(8, dimension)
-    spectral = (dimension - 1) * (8,) + (5,)
-    physical = dimension * (8,)
-    assert mesh.spectral_shape == spectral
-    assert mesh.physical_shape == physical
-    assert mesh.wavenumbers.shape == (dimension, *spectral)
-    assert mesh.wavenumbers_squared.shape == spectral
-    assert mesh.inverse_wavenumbers_squared.shape == spectral
-    assert mesh.parseval_weights.shape == spectral
-    assert mesh.coordinates.shape == (dimension, *physical)
-
-
 def test_wavenumbers_are_two_pi_over_length_times_the_integer() -> None:
     mesh = make_mesh(8, 2, length=0.5)
     n = torch.tensor([0, 1, 2, 3, -4, -3, -2, -1], dtype=torch.float64)

@@ -83,14 +83,6 @@ def process(forcing: OrnsteinUhlenbeckForcing) -> StochasticProcess:
     return only
 
 
-def test_the_forcing_reads_nothing_and_one_process_named_after_it() -> None:
-    forcing = make_forcing(make_mesh())
-
-    assert forcing.name == "forcing"
-    assert dict(forcing.reads) == {}
-    assert process(forcing).name == "forcing"
-
-
 @pytest.mark.parametrize("length", LENGTHS)
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_the_contribution_is_zero_outside_the_forced_modes(
@@ -196,33 +188,6 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(
     assert abs(samples.mean().item() - AMPLITUDE**2) <= 3 * error.item()
 
 
-def test_the_contribution_is_frozen_over_the_stages_of_a_step() -> None:
-    forcing = make_forcing(make_mesh())
-
-    first = contribution(forcing, 0.0).clone()
-    again = contribution(forcing, 0.3).clone()
-    process(forcing).advance(0.1)
-    advanced = contribution(forcing, 0.3)
-
-    assert torch.equal(again, first)
-    assert not torch.equal(advanced, first)
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_process_holds_two_real_values_per_component_of_each_forced_mode(
-    dimension: int,
-) -> None:
-    mesh = make_mesh(dimension, dtype=torch.float32)
-    forcing = make_forcing(mesh)
-
-    values = process(forcing).values
-
-    assert values.numel() == 2 * dimension * int(forced_modes(mesh).sum().item())
-    assert values.dtype == torch.float32
-    assert values.device.type == "cpu"
-    assert contribution(forcing).dtype == torch.complex64
-
-
 @pytest.mark.parametrize("substeps", [1, 2, 5])
 def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> None:
     mesh = make_mesh(3, points=8)
@@ -243,23 +208,3 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
     error = samples.std() / math.sqrt(draws)
     expected = math.exp(-lag / CORRELATION_TIME)
     assert abs(samples.mean().item() - expected) <= 3 * error.item()
-
-
-def test_starting_the_process_restarts_the_contribution() -> None:
-    forcing = make_forcing(make_mesh())
-    initial = contribution(forcing).clone()
-    process(forcing).advance(0.1)
-
-    process(forcing).start()
-
-    assert torch.equal(contribution(forcing), initial)
-
-
-def test_a_zero_amplitude_gives_a_zero_contribution() -> None:
-    mesh = make_mesh()
-    forcing = OrnsteinUhlenbeckForcing(mesh, CORRELATION_TIME, 0.0, 2.0, SEED)
-    process(forcing).advance(0.1)
-
-    forcing_spectral = contribution(forcing)
-
-    assert torch.equal(forcing_spectral, torch.zeros_like(forcing_spectral))

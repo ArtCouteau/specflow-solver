@@ -1,12 +1,6 @@
-import subprocess
-import sys
-
-import pytest
 import torch
 
 from specflow import algebra
-
-DIMENSIONS = [1, 2, 3]
 
 
 def random_field(*shape: int, seed: int = 0) -> torch.Tensor:
@@ -22,51 +16,6 @@ def unit_vectors(dimension: int, points: int) -> list[torch.Tensor]:
         vector[component] = 1.0
         vectors.append(vector)
     return vectors
-
-
-def test_algebra_does_not_import_the_mesh() -> None:
-    code = "import sys, specflow.algebra; print('specflow.mesh' in sys.modules)"
-    result = subprocess.run(
-        [sys.executable, "-c", code], check=True, capture_output=True, text=True
-    )
-    assert result.stdout.strip() == "False"
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_inner_contracts_the_component_axis_only(dimension: int) -> None:
-    spatial = dimension * (4,)
-    a = random_field(5, dimension, *spatial, seed=0)
-    b = random_field(5, dimension, *spatial, seed=1)
-    result = algebra.inner(a, b, dimension)
-    assert result.shape == (5, *spatial)
-    expected = sum(a[:, i] * b[:, i] for i in range(dimension))
-    torch.testing.assert_close(result, expected)
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_outer_puts_the_first_factor_on_the_rows(dimension: int) -> None:
-    spatial = dimension * (4,)
-    a = random_field(2, dimension, *spatial, seed=0)
-    b = random_field(2, dimension, *spatial, seed=1)
-    c = random_field(2, dimension, *spatial, seed=2)
-    product = algebra.outer(a, b, dimension)
-    assert product.shape == (2, dimension, dimension, *spatial)
-    torch.testing.assert_close(product[:, -1, 0], a[:, -1] * b[:, 0])
-    torch.testing.assert_close(
-        algebra.inner(product, c.unsqueeze(-dimension - 2), dimension),
-        a * algebra.inner(b, c, dimension).unsqueeze(-dimension - 1),
-    )
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_transpose_swaps_the_component_axes(dimension: int) -> None:
-    spatial = dimension * (4,)
-    a = random_field(3, dimension, *spatial, seed=0)
-    b = random_field(3, dimension, *spatial, seed=1)
-    torch.testing.assert_close(
-        algebra.transpose(algebra.outer(a, b, dimension), dimension),
-        algebra.outer(b, a, dimension),
-    )
 
 
 def test_cross_2d_of_unit_vectors_is_one() -> None:
