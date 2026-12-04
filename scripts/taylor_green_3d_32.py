@@ -25,7 +25,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Outputs, code_commit
+from specflow.outputs import Outputs, TimeSeries, code_commit
 from specflow.processing import diagnostics
 from specflow.processing.evaluation import Request
 from specflow.simulation import Simulation
@@ -39,6 +39,7 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 END = 1.0
 REQUESTS_INTERVAL = 0.05
+TIME_SERIES = "time_series"
 COLUMNS = ("step", "time", "energy", "enstrophy", "dissipation_rate")
 
 
@@ -56,14 +57,15 @@ def run(directory: Path) -> np.ndarray:
         "dissipation_rate": diagnostics.dissipation_rate,
     }
     constants = {"mesh": mesh, "viscosity": VISCOSITY}
-    outputs = Outputs(directory, END, requests, REQUESTS_INTERVAL, constants)
+    time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
+    outputs = Outputs(directory, END, time_series, constants)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)
 
     simulation.run({"velocity": mesh.decomposition.to_spectral(velocity_physical)}, END)
 
-    with h5py.File(directory / TIME_SERIES_NAME, "r") as series:
+    with h5py.File(directory / f"{TIME_SERIES}.h5", "r") as series:
         columns = [np.asarray(series[name], dtype=np.float64) for name in COLUMNS]
     return np.stack(columns, axis=1)
 

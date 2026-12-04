@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class _Stop:
     time: float
     snapshot: bool
-    sample: bool
+    samples: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -39,16 +39,16 @@ class Simulation:
 
     ``run`` starts fresh at time 0 from a given initial state and ``resume`` continues
     the latest snapshot of the outputs. With outputs, the stops are the output times of
-    the snapshots and of the requests, each an index times its interval from time 0,
-    those within the landing tolerance of the smaller interval merged into one, and the
-    end of each run; the integrator lands on them exactly, so that a resumed run lands
-    on the times of the uninterrupted one. A snapshot is written at each of its output
-    times and at the end, and stores the time step the integrator proposed from its
-    state; the online pass evaluates the requests at their output times only, the end
-    included only when it is one. Each stochastic process the terms read is advanced
-    once after every step, and every snapshot stores it. A fresh run with outputs
-    writes a snapshot and evaluates its requests at time 0; a resumed run does neither
-    at its starting time.
+    the snapshots and of every time series, each an index times its interval from time
+    0, those within the landing tolerance of the smallest interval merged into one, and
+    the end of each run; the integrator lands on them exactly, so that a resumed run
+    lands on the times of the uninterrupted one. A snapshot is written at each of its
+    output times and at the end, and stores the time step the integrator proposed from
+    its state; the online pass evaluates each time series at its own output times only,
+    the end included only when it is one. Each stochastic process the terms read is
+    advanced once after every step, and every snapshot stores it. A fresh run with
+    outputs writes a snapshot and evaluates every time series at time 0; a resumed run
+    does neither at its starting time.
     """
 
     def __init__(
@@ -94,8 +94,8 @@ class Simulation:
                 snapshot's time, a variable is stored under another equation's name,
                 a stochastic process is missing from the snapshot, the snapshot
                 holds a stochastic process that no term reads, a request of the
-                outputs is invalid, or the time series holds other requests or rows
-                of other shapes.
+                outputs is invalid, or a time series holds other requests or rows of
+                other shapes.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -215,13 +215,13 @@ class Simulation:
         state = {key: tensor.clone() for key, tensor in start.state.items()}
         time, step = start.time, start.step
         writer: OutputWriter | None = None
-        stops = [_Stop(end, False, False)]
+        stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
             writer = outputs.open(self.mesh, self.equations, state, time, resumed)
-            requests_interval = outputs.requests_interval if outputs.requests else None
-            stops = _stops(
-                time, end, outputs.snapshot_interval, requests_interval, resumed
-            )
+            intervals = {
+                name: series.interval for name, series in outputs.time_series.items()
+            }
+            stops = _stops(time, end, outputs.snapshot_interval, intervals, resumed)
         integrator.setup(self.equations, state, start.time_step, time=time, step=step)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
@@ -232,8 +232,8 @@ class Simulation:
                     process.advance(taken)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
-            if writer is not None and stop.sample:
-                writer.sample(state, time, step)
+            if writer is not None:
+                writer.sample(stop.samples, state, time, step)
             if writer is not None and stop.snapshot:
                 proposed = integrator.time_step
                 writer.write(state, self._saved(), time, step, proposed)
@@ -258,37 +258,37 @@ def _stops(
     time: float,
     end: float,
     snapshot_interval: float,
-    requests_interval: float | None,
+    intervals: Mapping[str, float],
     resumed: bool,
 ) -> list[_Stop]:
-    sampled = requests_interval is not None
-    smallest = min(snapshot_interval, requests_interval or snapshot_interval)
-    tolerance = LANDING_TOLERANCE * smallest
+    tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
     stops = [
-        _Stop(output_time, True, False)
+        _Stop(output_time, True, frozenset())
         for output_time in _output_times(time, end, snapshot_interval, tolerance)
     ]
-    if requests_interval is not None:
+    for name, interval in intervals.items():
         stops += [
-            _Stop(output_time, False, True)
-            for output_time in _output_times(time, end, requests_interval, tolerance)
+            _Stop(output_time, False, frozenset({name}))
+            for output_time in _output_times(time, end, interval, tolerance)
         ]
     stops.sort(key=lambda stop: stop.time)
     merged: list[_Stop] = []
     if not resumed:
-        merged.append(_Stop(time, True, sampled))
+        merged.append(_Stop(time, True, frozenset(intervals)))
     for stop in stops:
         if merged and stop.time - merged[-1].time <= tolerance:
             last = merged.pop()
             stop = _Stop(
-                last.time, last.snapshot or stop.snapshot, last.sample or stop.sample
+                last.time, last.snapshot or stop.snapshot, last.samples | stop.samples
             )
         merged.append(stop)
     if end > time:
-        sample = requests_interval is not None and _is_output_time(
-            end, requests_interval, tolerance
+        samples = frozenset(
+            name
+            for name, interval in intervals.items()
+            if _is_output_time(end, interval, tolerance)
         )
-        merged.append(_Stop(end, True, sample))
+        merged.append(_Stop(end, True, samples))
     return merged
 
 

@@ -10,7 +10,7 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, snapshots
+from specflow.outputs import Outputs, TimeSeries, snapshots
 from specflow.processing.diagnostics import contribution_spectral, kinetic_energy
 from specflow.processing.evaluation import Request, apply, evaluate
 from specflow.processing.spectra import Shells, budget_spectrum
@@ -71,7 +71,8 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         "kinetic_energy": kinetic_energy,
         "forcing_budget_spectrum": apply(budget_spectrum, forcing),
     }
-    outputs = Outputs(tmp_path, 0.1, requests, 0.05, constants)
+    time_series = {"time_series": TimeSeries(requests, 0.05)}
+    outputs = Outputs(tmp_path, 0.1, time_series, constants)
     forced_run(mesh, make_forcing(mesh), outputs)
     online = read_time_series(tmp_path)
     offline_forcing = make_forcing(mesh)
