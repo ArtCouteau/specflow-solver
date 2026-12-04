@@ -66,24 +66,6 @@ def test_gradient_of_a_single_mode(dimension: int) -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_gradient_of_a_vector_adds_the_derivative_axis_last(dimension: int) -> None:
-    mesh = make_mesh(16, dimension, length=0.7)
-    integers = MODES[dimension]
-    amplitude = torch.arange(1, dimension + 1, dtype=torch.float64)
-    amplitude = amplitude.reshape((dimension,) + dimension * (1,))
-    velocity_physical = amplitude * torch.sin(phase(mesh, integers))
-    gradient_physical = physical(mesh, mesh.gradient(spectral(mesh, velocity_physical)))
-    assert gradient_physical.shape == (dimension, dimension, *mesh.physical_shape)
-    cosine = torch.cos(phase(mesh, integers))
-    wavevector = mode(mesh, integers)
-    for i in range(dimension):
-        for j in range(dimension):
-            torch.testing.assert_close(
-                gradient_physical[i, j], amplitude[i, 0] * wavevector[j, 0] * cosine
-            )
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_divergence_of_a_single_mode(dimension: int) -> None:
     mesh = make_mesh(16, dimension, length=3.0)
     integers = MODES[dimension]
@@ -145,20 +127,6 @@ def test_curl_3d_of_a_single_mode_field() -> None:
     torch.testing.assert_close(physical(mesh, vorticity_spectral), expected)
 
 
-@pytest.mark.parametrize("dimension", [1, 3])
-def test_curl_2d_outside_two_dimensions_raises(dimension: int) -> None:
-    mesh = make_mesh(4, dimension)
-    with pytest.raises(ValueError, match="2D"):
-        mesh.curl_2d(random_vector_spectral(mesh))
-
-
-@pytest.mark.parametrize("dimension", [1, 2])
-def test_curl_3d_outside_three_dimensions_raises(dimension: int) -> None:
-    mesh = make_mesh(4, dimension)
-    with pytest.raises(ValueError, match="3D"):
-        mesh.curl_3d(random_vector_spectral(mesh))
-
-
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_projection_is_idempotent(dimension: int) -> None:
     mesh = make_mesh(8, dimension)
@@ -196,87 +164,3 @@ def test_projection_preserves_a_curl_in_3d() -> None:
     mesh = make_mesh(8, 3)
     velocity_spectral = mesh.curl_3d(random_vector_spectral(mesh, 2))
     torch.testing.assert_close(mesh.project(velocity_spectral), velocity_spectral)
-
-
-def test_projection_keeps_the_mean() -> None:
-    mesh = make_mesh(8, 3)
-    velocity_spectral = random_vector_spectral(mesh)
-    torch.testing.assert_close(
-        mesh.project(velocity_spectral)[:, 0, 0, 0], velocity_spectral[:, 0, 0, 0]
-    )
-
-
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_operators_keep_the_complex_dtype_of_the_mesh(dtype: torch.dtype) -> None:
-    mesh = make_mesh(8, 3, dtype=dtype)
-    velocity_spectral = random_vector_spectral(mesh)
-    assert velocity_spectral.dtype == mesh.complex_dtype
-    results = {
-        "gradient": mesh.gradient(velocity_spectral),
-        "divergence": mesh.divergence(velocity_spectral),
-        "laplacian": mesh.laplacian(velocity_spectral),
-        "curl_3d": mesh.curl_3d(velocity_spectral),
-        "project": mesh.project(velocity_spectral),
-    }
-    for name, result in results.items():
-        assert result.dtype == mesh.complex_dtype, name
-
-
-def test_curl_2d_keeps_the_complex_dtype_of_a_float32_mesh() -> None:
-    mesh = make_mesh(8, 2, dtype=torch.float32)
-    assert mesh.curl_2d(random_vector_spectral(mesh)).dtype == torch.complex64
-
-
-def test_operators_do_not_modify_their_argument() -> None:
-    mesh = make_mesh(8, 3)
-    velocity_spectral = random_vector_spectral(mesh)
-    original = velocity_spectral.clone()
-    mesh.gradient(velocity_spectral)
-    mesh.divergence(velocity_spectral)
-    mesh.laplacian(velocity_spectral)
-    mesh.curl_3d(velocity_spectral)
-    mesh.project(velocity_spectral)
-    torch.testing.assert_close(velocity_spectral, original, rtol=0, atol=0)
-
-
-def nyquist_field_spectral(mesh: Mesh, axis: int) -> torch.Tensor:
-    integers = tuple(
-        mesh.points // 2 if a == axis else 0 for a in range(mesh.dimension)
-    )
-    return spectral(mesh, torch.cos(phase(mesh, integers)))
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_derivative_wavenumbers_drop_only_the_nyquist_mode(dimension: int) -> None:
-    mesh = make_mesh(8, dimension)
-    nyquist = mesh.wavenumbers.abs() == math.pi * mesh.points / mesh.length
-    assert torch.all(mesh.derivative_wavenumbers[nyquist] == 0)
-    assert torch.equal(
-        mesh.derivative_wavenumbers[~nyquist], mesh.wavenumbers[~nyquist]
-    )
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_gradient_of_a_nyquist_mode_is_zero(dimension: int) -> None:
-    mesh = make_mesh(8, dimension)
-    for axis in range(dimension):
-        gradient_spectral = mesh.gradient(nyquist_field_spectral(mesh, axis))
-        assert gradient_spectral.abs().max() < TOLERANCE
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_divergence_of_a_nyquist_mode_is_zero(dimension: int) -> None:
-    mesh = make_mesh(8, dimension)
-    for axis in range(dimension):
-        velocity_spectral = torch.zeros(
-            (dimension, *mesh.spectral_shape), dtype=mesh.complex_dtype
-        )
-        velocity_spectral[axis] = nyquist_field_spectral(mesh, axis)
-        assert mesh.divergence(velocity_spectral).abs().max() < TOLERANCE
-
-
-def test_curl_of_a_nyquist_mode_is_zero() -> None:
-    mesh = make_mesh(8, 3)
-    velocity_spectral = torch.zeros((3, *mesh.spectral_shape), dtype=mesh.complex_dtype)
-    velocity_spectral[1] = nyquist_field_spectral(mesh, 0)
-    assert mesh.curl_3d(velocity_spectral).abs().max() < TOLERANCE

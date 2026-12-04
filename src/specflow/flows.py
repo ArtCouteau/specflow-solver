@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import torch
 
 from specflow.mesh import Mesh
-from specflow.spectra import Shells, energy_spectrum
+from specflow.processing.spectra import Shells, energy_spectrum
 
 
 def diffusion_1d_physical(
@@ -79,6 +79,7 @@ def random_velocity_spectral(
     """
     shells = Shells(mesh)
     count = len(shells.wavenumbers)
+    spectrum = spectrum.to(device=mesh.device, dtype=mesh.dtype)
     if spectrum.shape != (count,):
         raise ValueError(
             f"spectrum has shape {tuple(spectrum.shape)}, expected one value on "

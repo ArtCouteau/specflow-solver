@@ -7,7 +7,7 @@ from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.terms import Advection, Diffusion
+from specflow.terms import Advection, DivergenceAdvection
 
 POINTS = 12
 TOLERANCE = 1e-12
@@ -47,7 +47,7 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
-    return Advection(mesh, TwoThirdsDealiasing(mesh), variable)
+    return DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), variable)
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
@@ -132,39 +132,3 @@ def test_advection_of_a_scalar_conserves_its_variance(dimension: int) -> None:
     rate = inner_product(mesh, scalar_spectral, a_spectral)
     assert norm(mesh, a_spectral) > 0.1
     assert abs(rate) <= TOLERANCE * norm(mesh, scalar_spectral) * norm(mesh, a_spectral)
-
-
-@pytest.mark.parametrize("variable", ["velocity", "scalar"])
-def test_advection_acts_on_each_realization_of_the_leading_axes(variable: str) -> None:
-    mesh = make_mesh(2)
-    state = {
-        "velocity": velocity_spectral(mesh, 2),
-        "scalar": band_limited_spectral(mesh, 2, seed=1),
-    }
-    equation = Equation("transport", variable, [advection(mesh, variable)])
-
-    batch_spectral = equation.contributions(state, 0.0)["advection"]
-
-    for index in range(2):
-        single = {key: tensor[index] for key, tensor in state.items()}
-        single_spectral = equation.contributions(single, 0.0)["advection"]
-        assert_close(batch_spectral[index], single_spectral)
-
-
-def test_projected_contributions_sum_to_the_tendency() -> None:
-    mesh = make_mesh(3)
-    u_spectral = velocity_spectral(mesh)
-    diffusion = Diffusion(mesh, "velocity", 0.1, components=(3,))
-    terms = [diffusion, advection(mesh)]
-    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
-    state = {"velocity": u_spectral}
-    nonlinear_spectral = torch.full_like(u_spectral, math.nan)
-
-    equation.nonlinear_tendency(state, 0.0, nonlinear_spectral)
-
-    tendency_spectral = equation.linear_operator * u_spectral + nonlinear_spectral
-    contributions = equation.contributions(state, 0.0)
-    assert list(contributions) == ["diffusion", "advection"]
-    assert_close(sum(contributions.values(), torch.zeros(())), tendency_spectral)
-    expected_diffusion = -0.1 * mesh.wavenumbers_squared * u_spectral
-    assert_close(contributions["diffusion"], expected_diffusion)

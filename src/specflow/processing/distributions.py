@@ -11,7 +11,7 @@ from specflow.mesh import Mesh
 
 
 def raw_moments(
-    mesh: Mesh, field_physical: torch.Tensor, order: int = 4
+    mesh: Mesh, field_physical: torch.Tensor, *, order: int = 4
 ) -> torch.Tensor:
     r"""Return the raw moments $\langle f^p \rangle$ for $p = 1, \dots, P$.
 
@@ -27,20 +27,27 @@ def raw_moments(
     return moments.div_(mesh.points**mesh.dimension)
 
 
+def histogram_edges(mesh: Mesh, *, bound: float, bins: int) -> torch.Tensor:
+    """Return the edges of ``bins`` equal bins from ``-bound`` to ``bound``.
+
+    They are those of the counts of ``histogram``, for their densities.
+    """
+    return torch.linspace(-bound, bound, bins + 1, dtype=mesh.dtype, device=mesh.device)
+
+
 def histogram(
-    mesh: Mesh, field_physical: torch.Tensor, edges: torch.Tensor
+    mesh: Mesh, field_physical: torch.Tensor, *, bound: float, bins: int
 ) -> torch.Tensor:
-    """Return the integer counts of a field over the bins between increasing edges.
+    """Return the integer counts of a field over the bins of ``histogram_edges``.
 
     The bins $[e_i, e_{i+1})$ are half-open and form a last axis, after an underflow
-    count of the values below the first edge and before an overflow count of the
-    values at or above the last edge.
+    count of the values below ``-bound`` and before an overflow count of the values
+    at or above ``bound``.
     """
-    bins_physical = torch.bucketize(field_physical, edges, right=True)
-    ones_physical = bins_physical.new_ones(()).expand_as(bins_physical)
-    return mesh.decomposition.binned_sum(
-        ones_physical, bins_physical, edges.numel() + 1
-    )
+    edges = histogram_edges(mesh, bound=bound, bins=bins)
+    indices_physical = torch.bucketize(field_physical, edges, right=True)
+    ones_physical = indices_physical.new_ones(()).expand_as(indices_physical)
+    return mesh.decomposition.binned_sum(ones_physical, indices_physical, bins + 2)
 
 
 def standardized_moments(

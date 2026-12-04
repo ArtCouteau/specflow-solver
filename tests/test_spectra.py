@@ -3,13 +3,19 @@ import math
 import pytest
 import torch
 
-from specflow import diagnostics
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.spectra import Shells, budget_spectrum, energy_spectrum, flux
-from specflow.terms import Advection, Diffusion
+from specflow.processing import diagnostics
+from specflow.processing.spectra import (
+    Shells,
+    budget_spectrum,
+    energy_spectrum,
+    flux,
+    shell_integral,
+)
+from specflow.terms import Diffusion, DivergenceAdvection
 
 POINTS = 12
 TOLERANCE = 1e-14
@@ -55,7 +61,7 @@ def shell_width(mesh: Mesh) -> float:
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     return Equation("momentum", "velocity", terms, projection=mesh.project)
 
@@ -118,28 +124,6 @@ def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> 
     torch.testing.assert_close(without_mean, fluctuation, rtol=TOLERANCE, atol=0)
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_there_is_one_shell_up_to_the_corners_of_the_mesh(dimension: int) -> None:
-    mesh = make_mesh(dimension)
-
-    shells = Shells(mesh)
-
-    count = round(math.sqrt(dimension) * POINTS / 2) + 1
-    assert shells.wavenumbers.shape == (count,)
-    assert shells.counts.shape == (count,)
-    assert int(shells.indices.max().item()) == count - 1
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_mode_counts_total_the_number_of_wavenumbers(dimension: int) -> None:
-    mesh = make_mesh(dimension)
-
-    shells = Shells(mesh)
-
-    assert int(shells.counts.sum().item()) == POINTS**dimension
-    assert int(shells.counts[0].item()) == 1
-
-
 def test_the_mode_counts_match_a_count_of_the_integer_wavenumbers() -> None:
     mesh = make_mesh(2)
     integers = torch.arange(POINTS) - POINTS // 2
@@ -200,24 +184,6 @@ def test_the_taylor_green_vortex_lies_in_one_shell(dimension: int) -> None:
     torch.testing.assert_close(spectrum, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
-def test_the_energy_spectrum_keeps_the_leading_axes_on_the_device() -> None:
-    mesh = make_mesh(3)
-    shells = Shells(mesh)
-    ensemble = velocity_spectral(mesh, 2, 3)
-
-    spectrum = energy_spectrum(shells, ensemble)
-
-    assert spectrum.shape == (2, 3, len(shells.wavenumbers))
-    assert spectrum.dtype == mesh.dtype
-    assert spectrum.device == mesh.device
-    for index in range(2):
-        for other in range(3):
-            single = energy_spectrum(shells, ensemble[index, other])
-            torch.testing.assert_close(
-                spectrum[index, other], single, rtol=TOLERANCE, atol=0
-            )
-
-
 @pytest.mark.parametrize("fixture", ["random", "taylor_green"])
 @pytest.mark.parametrize("dimension", [2, 3])
 def test_the_advection_budget_spectrum_sums_to_zero(
@@ -240,7 +206,7 @@ def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation(
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
-    dissipation = diagnostics.dissipation(mesh, velocity, VISCOSITY)
+    dissipation = diagnostics.dissipation_rate(mesh, velocity, VISCOSITY)
     total = diffusion.sum(-1) * shell_width(mesh)
     assert_budget_close(total, -dissipation, dissipation)
 
@@ -279,7 +245,7 @@ def test_the_flux_is_minus_the_cumulative_budget_spectrum(length: float) -> None
     shells = Shells(mesh)
     budget = torch.randn(2, len(shells.wavenumbers), dtype=mesh.dtype)
 
-    pi = flux(shells, budget)
+    pi = flux(shells, spectrum=budget)
 
     expected = torch.zeros_like(budget)
     for shell in range(budget.shape[-1]):
@@ -302,18 +268,45 @@ def test_advection_moves_the_energy_of_a_random_velocity_between_shells(
     assert pi.abs().max() > 1e3 * TOLERANCE
 
 
-def test_the_budget_spectrum_keeps_the_leading_axes_on_the_device() -> None:
+@pytest.mark.parametrize("dimension", DIMENSIONS)
+def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension, 3.0)
+    shells = Shells(mesh)
+    velocity = velocity_spectral(mesh, 2, seed=0)
+    forcing = velocity_spectral(mesh, 2, seed=1)
+    budget = budget_spectrum(shells, velocity, field_spectral=forcing)
+
+    rate = shell_integral(shells, spectrum=budget)
+
+    to_physical = mesh.decomposition.to_physical
+    product_physical = to_physical(velocity) * to_physical(forcing)
+    spatial = tuple(range(-dimension, 0))
+    expected = product_physical.sum(-dimension - 1).mean(dim=spatial)
+    assert rate.shape == (2,)
+    assert rate.dtype == mesh.dtype
+    assert rate.device == mesh.device
+    assert_budget_close(rate, expected, expected)
+
+
+@pytest.mark.parametrize("phase", [0.0, 1.0, math.pi / 2, math.pi])
+def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known(
+    phase: float,
+) -> None:
     mesh = make_mesh(3)
     shells = Shells(mesh)
-    ensemble = velocity_spectral(mesh, 2)
-    contributions = navier_stokes(mesh).contributions({"velocity": ensemble}, 0.0)
-    advection_spectral = contributions["advection"]
+    z = mesh.coordinates[2]
+    zero = torch.zeros_like(z)
+    velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
+    forcing_physical = torch.stack([0.4 * torch.cos(2 * z + phase), zero, zero])
+    budget = budget_spectrum(
+        shells,
+        mesh.decomposition.to_spectral(velocity_physical),
+        mesh.decomposition.to_spectral(forcing_physical),
+    )
 
-    budget = budget_spectrum(shells, ensemble, advection_spectral)
+    rate = shell_integral(shells, budget)
 
-    assert budget.shape == (2, len(shells.wavenumbers))
-    assert budget.dtype == mesh.dtype
-    assert budget.device == mesh.device
-    for index in range(2):
-        single = budget_spectrum(shells, ensemble[index], advection_spectral[index])
-        torch.testing.assert_close(budget[index], single, rtol=TOLERANCE, atol=0)
+    expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
+    assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)

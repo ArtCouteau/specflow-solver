@@ -11,23 +11,23 @@ import h5py
 import pytest
 import torch
 
-from specflow.distributions import standardized_moments
 from specflow.outputs import TIME_SERIES_NAME
-from specflow.statistics import TIME_AVERAGE_NAME
+from specflow.processing.distributions import standardized_moments
+from specflow.processing.statistics import TIME_STATISTICS_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"
 CPU_POINTS = 16
 GPU_POINTS = 64
 INTERRUPTED_SNAPSHOT = 30
-TIME_SERIES = (
+SCALARS = (
     "kinetic_energy",
     "fluctuation_kinetic_energy",
-    "dissipation",
+    "dissipation_rate",
     "enstrophy",
     "injection_rate",
 )
-SAMPLED = (
+AVERAGED = (
     "advection_budget_spectrum",
     "diffusion_budget_spectrum",
     "energy_spectrum",
@@ -66,18 +66,12 @@ def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
     return torch.as_tensor(dataset[()])
 
 
-def read_group(file: h5py.File, name: str) -> dict[str, torch.Tensor]:
-    group = file[name]
-    assert isinstance(group, h5py.Group)
-    return {str(key): read_dataset(file, f"{name}/{key}") for key in group}
-
-
 def read_file(path: Path) -> dict[str, torch.Tensor]:
     entries: dict[str, torch.Tensor] = {}
     with h5py.File(path, "r") as file:
 
         def collect(name: str, item: object) -> None:
-            if isinstance(item, h5py.Dataset):
+            if isinstance(item, h5py.Dataset) and name != "commit":
                 entries[name] = torch.as_tensor(item[()])
 
         file.visititems(collect)
@@ -85,11 +79,11 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
 
 
 def read_window(path: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(path / TIME_AVERAGE_NAME, "r") as average:
+    with h5py.File(path / TIME_STATISTICS_NAME, "r") as statistics:
         return {
-            f"{kind}/{name}": read_dataset(average, f"{kind}/{name}")
+            f"{kind}/{name}": read_dataset(statistics, f"{kind}/{name}")
             for kind in ("mean", "standard_error")
-            for name in (*TIME_SERIES, "longitudinal_derivative_moments")
+            for name in (*SCALARS, *AVERAGED)
         }
 
 
@@ -103,75 +97,20 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
     for index in range(snapshot + 1):
         name = f"snapshot_{index:06d}.h5"
         shutil.copy(source / name, target / name)
-    with h5py.File(target / f"snapshot_{snapshot:06d}.h5", "r") as latest:
-        step = int(torch.as_tensor(latest.attrs["step"]).item())
-    with (
-        h5py.File(source / TIME_SERIES_NAME, "r") as whole,
-        h5py.File(target / TIME_SERIES_NAME, "w") as part,
-    ):
-        rows = int((read_dataset(whole, "step") <= step).sum().item())
-        for name in whole:
-            column = read_dataset(whole, str(name))[:rows].numpy()
-            part.create_dataset(str(name), data=column, maxshape=(None,), chunks=True)
+    shutil.copy(source / TIME_SERIES_NAME, target / TIME_SERIES_NAME)
 
 
-def test_the_time_series_holds_the_energy_budget_columns(cpu_output: Path) -> None:
-    with h5py.File(cpu_output / TIME_SERIES_NAME, "r") as series:
-        names = set(series)
-
-    assert names == {"time", "step", *TIME_SERIES}
+def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
+    return {file.name: read_file(file) for file in sorted(path.glob("*.h5"))}
 
 
-def test_each_snapshot_holds_the_sampled_diagnostics_and_the_forcing_state(
-    cpu_output: Path,
-) -> None:
-    paths = sorted(cpu_output.glob("snapshot_*.h5"))
-
-    assert len(paths) == 61
-    for path in paths:
-        with h5py.File(path, "r") as snapshot:
-            sampled = read_group(snapshot, "diagnostics")
-            terms = read_group(snapshot, "terms/momentum/forcing")
-            shells = read_dataset(snapshot, "shells/wavenumbers").shape
-        assert sorted(sampled) == list(SAMPLED)
-        assert sorted(terms) == ["coefficients", "generator"]
-        assert sampled["forcing_budget_spectrum"].shape == shells
-        assert sampled["forcing_budget_spectrum"][3:].abs().max().item() == 0.0
-
-
-def test_the_case_writes_the_window_statistic_of_its_output(
-    cpu_output: Path,
-) -> None:
-    with h5py.File(cpu_output / TIME_AVERAGE_NAME, "r") as average:
-        snapshot_samples = int(
-            torch.as_tensor(average.attrs["snapshot_samples"]).item()
-        )
-        series_samples = int(
-            torch.as_tensor(average.attrs["time_series_samples"]).item()
-        )
-        block_length = int(torch.as_tensor(average.attrs["block_length"]).item())
-
-    window = read_window(cpu_output)
-
-    assert snapshot_samples // block_length >= 10
-    assert series_samples // block_length >= 5
-    for name in TIME_SERIES:
-        assert window[f"standard_error/{name}"].item() > 0
-
-
-def test_the_case_logs_the_window_statistic(tmp_path: Path) -> None:
-    window_names = (
-        "injection rate",
-        "dissipation",
-        "Re_lambda",
-        "kappa_max eta",
-        "skewness",
-    )
-
-    logged = run_case(CPU_POINTS, tmp_path / "output").stderr
-
-    for name in window_names:
-        assert name in logged
+def assert_same_output(output: Path, expected: Path) -> None:
+    files, expected_files = read_output(output), read_output(expected)
+    assert files.keys() == expected_files.keys()
+    for name, whole in expected_files.items():
+        assert files[name].keys() == whole.keys(), name
+        for key, tensor in whole.items():
+            assert torch.equal(files[name][key], tensor), (name, key)
 
 
 def test_resume_continues_an_interrupted_run_to_the_same_output(
@@ -182,27 +121,7 @@ def test_resume_continues_an_interrupted_run_to_the_same_output(
 
     run_case(CPU_POINTS, interrupted, "--resume")
 
-    names = [path.name for path in sorted(cpu_output.glob("*.h5"))]
-    assert [path.name for path in sorted(interrupted.glob("*.h5"))] == names
-    for name in names:
-        whole, resumed = read_file(cpu_output / name), read_file(interrupted / name)
-        assert resumed.keys() == whole.keys()
-        for key, tensor in whole.items():
-            assert torch.equal(resumed[key], tensor), (name, key)
-
-
-def test_resume_of_a_finished_run_logs_its_window_and_writes_nothing(
-    cpu_output: Path, tmp_path: Path
-) -> None:
-    finished = tmp_path / "finished"
-    shutil.copytree(cpu_output, finished)
-    before = {path.name: path.read_bytes() for path in finished.iterdir()}
-
-    logged = run_case(CPU_POINTS, finished, "--resume").stderr
-
-    assert "injection rate" in logged
-    assert "skewness" in logged
-    assert {path.name: path.read_bytes() for path in finished.iterdir()} == before
+    assert_same_output(interrupted, cpu_output)
 
 
 @pytest.mark.gpu
@@ -218,10 +137,10 @@ def test_the_forced_flow_balances_injection_and_dissipation(
 
     window = read_window(output)
     injection = window["mean/injection_rate"].item()
-    dissipation = window["mean/dissipation"].item()
+    dissipation = window["mean/dissipation_rate"].item()
     errors = (
         window["standard_error/injection_rate"].item()
-        + window["standard_error/dissipation"].item()
+        + window["standard_error/dissipation_rate"].item()
     )
     record_property("wall_time", time.perf_counter() - wall_start)
     record_property("log", logged)

@@ -1,13 +1,14 @@
 """The 3D Taylor-Green vortex at Re 1600, compared with the Incompact3d reference.
 
 The reference is the $512^3$ DNS of Dairay, Lamballais, Laizet and Vassilicos,
-J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The run writes
-the kinetic energy, dissipation and enstrophy at every step to the time series of
-its output directory, ``taylor_green_3d_<N>`` by default, and logs its peak
-dissipation against the reference's at the end. Each snapshot also holds the
-energy spectrum, the budget spectra of advection and diffusion, and the raw
-moments and histogram counts of the longitudinal derivatives; the flow decays, so
-their window statistic only shows the wiring.
+J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The online pass
+writes every 10 steps, to the time series of the output directory,
+``taylor_green_3d_<N>`` by default, the kinetic energy, dissipation rate and enstrophy,
+the energy spectrum, the budget spectra of advection and diffusion, the raw moments and
+histogram counts of the longitudinal derivatives, and the shell wavenumbers and counts.
+The case logs the peak dissipation of the time series, its largest row, against the
+reference's at the end. The flow decays, so the window statistic of the spectra, moments
+and counts only shows the wiring.
 
 Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
 """
@@ -15,23 +16,36 @@ Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
 import argparse
 import logging
 import math
-from collections.abc import Callable
 from pathlib import Path
 
 import h5py
 import torch
 
-from specflow import diagnostics, distributions, flows, spectra
+from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4
+from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import TIME_SERIES_NAME, Diagnostic, Outputs
+from specflow.outputs import TIME_SERIES_NAME, Outputs
+from specflow.processing.diagnostics import (
+    contribution_spectral,
+    dissipation_rate,
+    enstrophy,
+    kinetic_energy,
+    longitudinal_derivatives_physical,
+)
+from specflow.processing.distributions import histogram, raw_moments
+from specflow.processing.evaluation import Expression, Request, apply
+from specflow.processing.spectra import (
+    Shells,
+    budget_spectrum,
+    energy_spectrum,
+    shell_counts,
+    shell_wavenumbers,
+)
 from specflow.simulation import Simulation
-from specflow.spectra import Shells
-from specflow.terms import Advection, Diffusion, State
-from specflow.time_step import CFLTimeStep
+from specflow.terms import Diffusion, DivergenceAdvection
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
 LENGTH = 2 * math.pi
@@ -39,6 +53,7 @@ VISCOSITY = 1 / 1600
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
+REQUESTS_INTERVAL = 10
 END = 20.0
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
@@ -78,61 +93,32 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
     return torch.from_numpy(dataset[()])
 
 
-def per_sample_time[T](
-    compute: Callable[[State, float], T],
-) -> Callable[[State, float], T]:
-    """Return ``compute``, evaluated once per sample time and reused within it."""
-    latest: dict[float, T] = {}
-
-    def reused(state: State, time: float) -> T:
-        if time not in latest:
-            latest.clear()
-            latest[time] = compute(state, time)
-        return latest[time]
-
-    return reused
+def momentum(term: str) -> Expression:
+    """Return the contribution of one term of the momentum equation."""
+    return apply(contribution_spectral, equation="momentum", term=term)
 
 
-def sampled_diagnostics(mesh: Mesh, equation: Equation) -> dict[str, Diagnostic]:
-    """Return the diagnostics written into each snapshot, by name."""
-    shells = Shells(mesh)
-    edges = torch.linspace(
-        -DERIVATIVE_BOUND,
-        DERIVATIVE_BOUND,
-        DERIVATIVE_BINS + 1,
-        dtype=mesh.dtype,
-        device=mesh.device,
+def requests() -> dict[str, Request]:
+    """Return the requests of the online pass, by dataset name."""
+    counts = apply(
+        histogram,
+        longitudinal_derivatives_physical,
+        bound=DERIVATIVE_BOUND,
+        bins=DERIVATIVE_BINS,
     )
-    contributions = per_sample_time(equation.contributions)
-
-    @per_sample_time
-    def derivatives_physical(state: State, time: float) -> torch.Tensor:
-        return diagnostics.longitudinal_derivatives(mesh, state["velocity"])
-
-    def energy_spectrum(state: State, time: float) -> torch.Tensor:
-        return spectra.energy_spectrum(shells, state["velocity"])
-
-    def budget_spectrum(term: str) -> Diagnostic:
-        def budget(state: State, time: float) -> torch.Tensor:
-            contribution_spectral = contributions(state, time)[term]
-            return spectra.budget_spectrum(
-                shells, state["velocity"], contribution_spectral
-            )
-
-        return budget
-
-    def derivative_moments(state: State, time: float) -> torch.Tensor:
-        return distributions.raw_moments(mesh, derivatives_physical(state, time))
-
-    def derivative_counts(state: State, time: float) -> torch.Tensor:
-        return distributions.histogram(mesh, derivatives_physical(state, time), edges)
-
     return {
+        "energy": kinetic_energy,
+        "dissipation_rate": dissipation_rate,
+        "enstrophy": enstrophy,
         "energy_spectrum": energy_spectrum,
-        "advection_budget_spectrum": budget_spectrum("advection"),
-        "diffusion_budget_spectrum": budget_spectrum("diffusion"),
-        "longitudinal_derivative_moments": derivative_moments,
-        "longitudinal_derivative_counts": derivative_counts,
+        "advection_budget_spectrum": apply(budget_spectrum, momentum("advection")),
+        "diffusion_budget_spectrum": apply(budget_spectrum, momentum("diffusion")),
+        "longitudinal_derivative_moments": apply(
+            raw_moments, longitudinal_derivatives_physical
+        ),
+        "longitudinal_derivative_counts": counts,
+        "shell_wavenumbers": shell_wavenumbers,
+        "shell_counts": shell_counts,
     }
 
 
@@ -151,36 +137,24 @@ def main() -> None:
     mesh = Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 
-    def energy(state: State, time: float) -> torch.Tensor:
-        return diagnostics.kinetic_energy(mesh, state["velocity"])
-
-    def dissipation(state: State, time: float) -> torch.Tensor:
-        return diagnostics.dissipation(mesh, state["velocity"], VISCOSITY)
-
-    def enstrophy(state: State, time: float) -> torch.Tensor:
-        return diagnostics.enstrophy(mesh, state["velocity"])
-
-    named = {"energy": energy, "dissipation": dissipation, "enstrophy": enstrophy}
+    constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
     outputs = Outputs(
-        output,
-        SNAPSHOT_INTERVAL,
-        named,
-        sampled=sampled_diagnostics(mesh, equation),
+        output, SNAPSHOT_INTERVAL, requests(), REQUESTS_INTERVAL, constants
     )
-    time_step = CFLTimeStep("velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(), time_step, outputs)
+    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
+    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
         simulation.resume(END)
     else:
         velocity_physical = flows.taylor_green_3d_physical(mesh)
         state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
-        simulation.run(state, 0.0, END)
+        simulation.run(state, END)
 
-    peak_time, peak_dissipation = series_peak(output, "dissipation")
+    peak_time, peak_dissipation = series_peak(output, "dissipation_rate")
     reference_time, reference_dissipation = reference_peak()
     logger.info(
         f"peak dissipation {peak_dissipation:.5g} at t = {peak_time:.4g}; "

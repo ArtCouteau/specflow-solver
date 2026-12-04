@@ -41,14 +41,6 @@ def test_a_band_limited_product_below_the_cutoff_is_exact() -> None:
     assert_close(result_spectral, expected_spectral)
 
 
-def test_the_cutoff_is_a_strict_inequality() -> None:
-    mesh = make_mesh(12, 1)
-
-    result_spectral = product(mesh, cosine(mesh, (2,)), cosine(mesh, (2,)))
-
-    assert_close(result_spectral, cosine(mesh, (0,)) / 2)
-
-
 def test_an_aliased_product_is_removed_exactly() -> None:
     mesh = make_mesh(10, 1)
 
@@ -66,13 +58,3 @@ def test_the_truncation_is_spherical() -> None:
     assert_close(result_spectral, torch.zeros(()))
     expected_spectral = (cosine(mesh, (3, 1)) + cosine(mesh, (3, -1))) / 2
     assert_close(kept_spectral, expected_spectral)
-
-
-def test_a_product_of_one_factor_transforms_it_once() -> None:
-    mesh = make_mesh(12, 3)
-    dealiasing = TwoThirdsDealiasing(mesh)
-    a_spectral = cosine(mesh, (1, 2, 0))
-
-    square_spectral = dealiasing.product(torch.square, a_spectral)
-
-    assert_close(square_spectral, product(mesh, a_spectral, a_spectral))

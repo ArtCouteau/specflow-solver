@@ -1,67 +1,46 @@
 """Fourth-order Runge-Kutta integrators over a sequence of equations.
 
-An integrator starts a stepper on a state; the stepper owns the state's tensors and
-three stage buffers per variable, allocated once, and advances the state in place.
+Each holds three stage buffers per variable, allocated once at ``setup``, and
+advances the bound state in place.
 """
 
 from collections.abc import Sequence
-from typing import Protocol, override
+from typing import override
 
 import torch
 
 from specflow.equation import Equation
-
-
-class Stepper(Protocol):
-    """Advances the state it owns, in place."""
-
-    def step(self, time: float, time_step: float) -> None:
-        """Advance the state from ``time`` to ``time + time_step``."""
-        ...
-
-
-class Integrator(Protocol):
-    """The interface every integrator provides to the simulation."""
-
-    def start(
-        self, equations: Sequence[Equation], state: dict[str, torch.Tensor]
-    ) -> Stepper:
-        """Return a stepper that advances ``state``'s tensors in place."""
-        ...
+from specflow.integrators.base import Integrator
+from specflow.integrators.controllers import TimeStepController
 
 
 class RK4(Integrator):
     """The classical RK4, applying the linear operator explicitly."""
 
+    def __init__(self, controller: TimeStepController) -> None:
+        super().__init__(controller)
+        self._equations: tuple[Equation, ...] = ()
+        self._state: dict[str, torch.Tensor] = {}
+        self._stage: dict[str, torch.Tensor] = {}
+        self._slope: dict[str, torch.Tensor] = {}
+        self._total: dict[str, torch.Tensor] = {}
+        self._operators: dict[str, torch.Tensor] = {}
+        self._half_factors: dict[str, torch.Tensor] = {}
+        self._full_factors: dict[str, torch.Tensor] = {}
+
     @override
-    def start(
-        self, equations: Sequence[Equation], state: dict[str, torch.Tensor]
-    ) -> Stepper:
-        return _RungeKutta4Stepper(equations, state, integrating_factor=False)
-
-
-class IFRK4(Integrator):
-    """The Lawson integrating-factor RK4, applying the linear operator exactly."""
-
-    @override
-    def start(
-        self, equations: Sequence[Equation], state: dict[str, torch.Tensor]
-    ) -> Stepper:
-        return _RungeKutta4Stepper(equations, state, integrating_factor=True)
-
-
-class _RungeKutta4Stepper(Stepper):
-    def __init__(
+    def setup(
         self,
         equations: Sequence[Equation],
         state: dict[str, torch.Tensor],
-        integrating_factor: bool,
+        initial_time_step: float | None = None,
+        *,
+        time: float = 0.0,
+        step: int = 0,
     ) -> None:
         self._equations = tuple(equations)
         self._state = state
-        self._integrating_factor = integrating_factor
         variables = [equation.variable for equation in self._equations]
-        self._variables = variables
         self._stage = {v: torch.empty_like(state[v]) for v in variables}
         self._slope = {v: torch.empty_like(state[v]) for v in variables}
         self._total = {v: torch.empty_like(state[v]) for v in variables}
@@ -71,14 +50,15 @@ class _RungeKutta4Stepper(Stepper):
         ones = {v: state[v].new_ones(()) for v in variables}
         self._half_factors = ones
         self._full_factors = ones
-        self._factor_time_step: float | None = None
+        self._start(state, initial_time_step, time, step)
 
     @override
-    def step(self, time: float, time_step: float) -> None:
+    def step(self, time: float, stop: float) -> float:
+        time_step, reached = self._landing(time, stop)
         self._update_factors(time_step)
         state, stage, slope, total = self._state, self._stage, self._slope, self._total
         half, full = self._half_factors, self._full_factors
-        variables = self._variables
+        variables = self._stage.keys()
 
         self._evaluate(state, time)
         for v in variables:
@@ -98,16 +78,60 @@ class _RungeKutta4Stepper(Stepper):
             total[v].add_(slope[v])
             state[v].mul_(full[v]).add_(total[v], alpha=time_step / 6)
 
+        self._finish(state, reached)
+        return time_step
+
     def _evaluate(self, state: dict[str, torch.Tensor], time: float) -> None:
         for equation in self._equations:
             variable = equation.variable
             slope = self._slope[variable]
             equation.nonlinear_tendency(state, time, slope)
-            if not self._integrating_factor:
-                slope.addcmul_(self._operators[variable], state[variable])
+            self._add_linear(variable, state[variable], slope)
+
+    def _add_linear(
+        self,
+        variable: str,
+        field_spectral: torch.Tensor,
+        out_slope_spectral: torch.Tensor,
+    ) -> None:
+        out_slope_spectral.addcmul_(self._operators[variable], field_spectral)
 
     def _update_factors(self, time_step: float) -> None:
-        if not self._integrating_factor or time_step == self._factor_time_step:
+        pass
+
+
+class IFRK4(RK4):
+    """The Lawson integrating-factor RK4, applying the linear operator exactly."""
+
+    def __init__(self, controller: TimeStepController) -> None:
+        super().__init__(controller)
+        self._factor_time_step: float | None = None
+
+    @override
+    def setup(
+        self,
+        equations: Sequence[Equation],
+        state: dict[str, torch.Tensor],
+        initial_time_step: float | None = None,
+        *,
+        time: float = 0.0,
+        step: int = 0,
+    ) -> None:
+        self._factor_time_step = None
+        super().setup(equations, state, initial_time_step, time=time, step=step)
+
+    @override
+    def _add_linear(
+        self,
+        variable: str,
+        field_spectral: torch.Tensor,
+        out_slope_spectral: torch.Tensor,
+    ) -> None:
+        pass
+
+    @override
+    def _update_factors(self, time_step: float) -> None:
+        if time_step == self._factor_time_step:
             return
         self._half_factors = {
             v: operator.mul(time_step / 2).exp_()

@@ -6,11 +6,10 @@ from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, RK4, Integrator
+from specflow.integrators import IFRK4, RK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.simulation import Simulation
-from specflow.terms import Advection, Diffusion
-from specflow.time_step import FixedTimeStep
+from specflow.terms import Diffusion, DivergenceAdvection
 
 POINTS = 16
 LENGTH = 1.0
@@ -31,19 +30,17 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
     return math.sqrt(mesh.decomposition.sum(squares).sum().item())
 
 
-def run(
-    integrator: Integrator, time_step: float, start: float, end: float
-) -> tuple[float, float]:
+def run(scheme: type[RK4], time_step: float, end: float) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        Advection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
-    simulation = Simulation(mesh, [equation], integrator, FixedTimeStep(time_step))
-    state = {"velocity": exact_spectral(mesh, start)}
+    simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
+    state = {"velocity": exact_spectral(mesh, 0.0)}
 
-    final = simulation.run(state, start, end)
+    final = simulation.run(state, end)
 
     expected_spectral = exact_spectral(mesh, end)
     error = norm(mesh, final["velocity"] - expected_spectral)
@@ -52,15 +49,15 @@ def run(
 
 
 def test_ifrk4_is_exact_to_round_off() -> None:
-    error, divergence = run(IFRK4(), 0.03, 0.2, 1.0)
+    error, divergence = run(IFRK4, 0.03, 0.8)
 
     assert error <= 1e-12
     assert divergence <= 1e-12
 
 
 def test_rk4_converges_at_fourth_order() -> None:
-    coarse, _ = run(RK4(), 0.02, 0.0, 0.6)
-    fine, divergence = run(RK4(), 0.01, 0.0, 0.6)
+    coarse, _ = run(RK4, 0.02, 0.6)
+    fine, divergence = run(RK4, 0.01, 0.6)
 
     assert abs(math.log2(coarse / fine) - 4) <= 0.1
     assert divergence <= 1e-12

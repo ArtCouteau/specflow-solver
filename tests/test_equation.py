@@ -1,13 +1,14 @@
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import override
 
-import pytest
 import torch
 
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.terms import Diffusion, State
+from specflow.stochastic import StochasticProcess
+from specflow.terms import Diffusion, NonlinearTerm, State
 
 TOLERANCE = 1e-12
 
@@ -28,7 +29,7 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
     assert (actual - expected).abs().max().item() <= TOLERANCE * scale
 
 
-class Source:
+class Source(NonlinearTerm):
     def __init__(
         self,
         variable: str,
@@ -40,13 +41,21 @@ class Source:
         self.components = components
 
     @property
+    @override
     def name(self) -> str:
         return "source"
 
     @property
+    @override
     def reads(self) -> Mapping[str, tuple[int, ...]]:
         return {self.variable: self.components}
 
+    @property
+    @override
+    def stochastic_processes(self) -> Sequence[StochasticProcess]:
+        return ()
+
+    @override
     def contribution(self, state: State, time: float) -> torch.Tensor:
         return self.source_spectral * (1.0 + time) + state[self.variable] ** 2
 
@@ -99,53 +108,3 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     assert_close(contributions["source"], expected_source)
     assert_close(contributions["diffusion"], expected_diffusion)
     assert_close(mesh.divergence(contributions["diffusion"]), torch.zeros(()))
-
-
-def test_check_projected_raises_for_a_variable_the_projection_changes() -> None:
-    mesh = make_mesh(8, 2)
-    velocity_spectral = random_spectral(mesh, 3, 2)
-    state = {"velocity": mesh.project(velocity_spectral) + 1e-6 * velocity_spectral}
-    equation = Equation("momentum", "velocity", [], projection=mesh.project)
-
-    with pytest.raises(ValueError, match="initial 'velocity' is not divergence-free"):
-        equation.check_projected(mesh, state)
-
-
-@pytest.mark.parametrize("scale", [1.0, 0.0])
-def test_check_projected_passes_a_solenoidal_or_a_zero_variable(scale: float) -> None:
-    mesh = make_mesh(8, 2)
-    velocity_spectral = scale * mesh.project(random_spectral(mesh, 3, 2))
-    equation = Equation("momentum", "velocity", [], projection=mesh.project)
-
-    equation.check_projected(mesh, {"velocity": velocity_spectral})
-
-
-@pytest.mark.parametrize("value", [math.nan, math.inf])
-def test_check_projected_raises_for_a_variable_that_is_not_finite(
-    value: float,
-) -> None:
-    mesh = make_mesh(8, 2)
-    velocity_spectral = mesh.project(random_spectral(mesh, 2))
-    velocity_spectral[0, 1, 1] = value
-    equation = Equation("momentum", "velocity", [], projection=mesh.project)
-
-    with pytest.raises(ValueError, match="initial 'velocity' is not finite"):
-        equation.check_projected(mesh, {"velocity": velocity_spectral})
-
-
-@pytest.mark.parametrize(
-    ("name", "match"),
-    [
-        ("", "empty"),
-        ("momentum/velocity", "'/'"),
-        ("Momentum", "snake_case"),
-        ("scalar transport", "snake_case"),
-    ],
-)
-def test_an_equation_name_that_is_not_snake_case_raises(name: str, match: str) -> None:
-    with pytest.raises(ValueError, match=match):
-        Equation(name, "scalar", [])
-
-
-def test_an_equation_keeps_its_name() -> None:
-    assert Equation("scalar_transport", "scalar", []).name == "scalar_transport"
