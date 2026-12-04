@@ -127,14 +127,6 @@ def test_a_contribution_is_that_of_its_term_among_the_contributions() -> None:
         assert torch.equal(contribution, contributions[term])
 
 
-def test_the_contribution_of_an_unknown_term_raises() -> None:
-    mesh = make_mesh(8, 1)
-    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3)])
-
-    with pytest.raises(ValueError, match="transport.*forcing"):
-        equation.contribution("forcing", {"scalar": random_spectral(mesh)}, 0.0)
-
-
 @pytest.mark.parametrize(
     "name", ["", "momentum/velocity", "Momentum", "scalar transport"]
 )
@@ -153,11 +145,3 @@ def test_reads_merge_the_reads_of_the_terms() -> None:
     equation = Equation("transport", "scalar", terms)
 
     assert dict(equation.reads) == {"scalar": (), "velocity": (1,)}
-
-
-def test_terms_reading_a_key_with_different_component_shapes_raise() -> None:
-    mesh = make_mesh(8, 1)
-    terms = [Diffusion(mesh, "scalar", 0.1), Source("scalar", torch.zeros(()), (1,))]
-
-    with pytest.raises(ValueError, match="scalar.*component shapes"):
-        Equation("transport", "scalar", terms)

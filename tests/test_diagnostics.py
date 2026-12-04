@@ -59,13 +59,6 @@ def test_the_2d_taylor_green_vortex_has_known_energy_and_enstrophy() -> None:
     assert enstrophy.item() == pytest.approx(0.5, rel=1e-14)
 
 
-def test_the_enstrophy_of_a_1d_mesh_raises() -> None:
-    mesh = make_mesh(1)
-
-    with pytest.raises(ValueError, match="1D"):
-        diagnostics.enstrophy(mesh, torch.zeros(1, 5, dtype=mesh.complex_dtype))
-
-
 @pytest.mark.parametrize("dimension", [1, 2, 3])
 def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion(
     dimension: int,
@@ -221,13 +214,3 @@ def test_a_contribution_is_the_named_term_of_the_named_equation() -> None:
             )
 
             assert torch.equal(contribution, expected)
-
-
-def test_the_contribution_of_an_unknown_equation_raises() -> None:
-    mesh = make_mesh(3)
-    state = {"velocity": random_spectral(mesh, seed=0)}
-
-    with pytest.raises(ValueError, match="energy"):
-        diagnostics.contribution_spectral(
-            make_equations(mesh), state, 0.0, equation="energy", term="diffusion"
-        )

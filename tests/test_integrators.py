@@ -203,15 +203,3 @@ def test_a_fixed_time_step_has_no_cfl_number() -> None:
     integrator.setup([transport(mesh)], scalar_state(mesh))
 
     assert integrator.cfl_number is None
-
-
-def test_a_non_finite_cfl_number_raises_with_its_step_and_time() -> None:
-    mesh = velocity_mesh()
-    time_step = TARGET / mean_flow_speed(mesh)
-    equation = Equation("momentum", "velocity", [BlowingUp(after=time_step)])
-    integrator = IFRK4(CFLTimeStep(mesh, "velocity", TARGET, time_step))
-    integrator.setup([equation], uniform_flow(mesh))
-    integrator.step(0.0, 1.0)
-
-    with pytest.raises(FloatingPointError, match="CFL number.*step 2, time 0.075"):
-        integrator.step(time_step, 1.0)

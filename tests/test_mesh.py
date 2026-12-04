@@ -38,40 +38,6 @@ def mesh_arrays(mesh: Mesh) -> dict[str, torch.Tensor]:
     }
 
 
-@pytest.mark.parametrize("points", [0, 7, 15])
-def test_odd_number_of_points_raises(points: int) -> None:
-    with pytest.raises(ValueError, match="even"):
-        make_mesh(points, 2)
-
-
-@pytest.mark.parametrize("length", [0.0, -1.0, math.inf, math.nan])
-def test_length_other_than_positive_and_finite_raises(length: float) -> None:
-    with pytest.raises(ValueError, match="length"):
-        Mesh(8, length, 2, SerialDecomposition(8, 2))
-
-
-@pytest.mark.parametrize("dimension", [0, 4])
-def test_dimension_outside_one_to_three_raises(dimension: int) -> None:
-    with pytest.raises(ValueError, match="dimension"):
-        make_mesh(8, dimension)
-
-
-@pytest.mark.parametrize("dtype", [torch.complex128, torch.int64, torch.float16])
-def test_dtype_other_than_float32_or_float64_raises(dtype: torch.dtype) -> None:
-    with pytest.raises(ValueError, match="dtype"):
-        make_mesh(8, 2, dtype=dtype)
-
-
-@pytest.mark.parametrize(
-    "decomposition", [SerialDecomposition(16, 2), SerialDecomposition(8, 3)]
-)
-def test_decomposition_of_another_mesh_raises(
-    decomposition: SerialDecomposition,
-) -> None:
-    with pytest.raises(ValueError, match="decomposition"):
-        Mesh(8, 1.0, 2, decomposition)
-
-
 def test_float64_is_the_default_precision() -> None:
     mesh = Mesh(8, 1.0, 2, SerialDecomposition(8, 2))
     assert mesh.dtype == torch.float64

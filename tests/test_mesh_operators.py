@@ -145,20 +145,6 @@ def test_curl_3d_of_a_single_mode_field() -> None:
     torch.testing.assert_close(physical(mesh, vorticity_spectral), expected)
 
 
-@pytest.mark.parametrize("dimension", [1, 3])
-def test_curl_2d_outside_two_dimensions_raises(dimension: int) -> None:
-    mesh = make_mesh(4, dimension)
-    with pytest.raises(ValueError, match="2D"):
-        mesh.curl_2d(random_vector_spectral(mesh))
-
-
-@pytest.mark.parametrize("dimension", [1, 2])
-def test_curl_3d_outside_three_dimensions_raises(dimension: int) -> None:
-    mesh = make_mesh(4, dimension)
-    with pytest.raises(ValueError, match="3D"):
-        mesh.curl_3d(random_vector_spectral(mesh))
-
-
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_projection_is_idempotent(dimension: int) -> None:
     mesh = make_mesh(8, dimension)

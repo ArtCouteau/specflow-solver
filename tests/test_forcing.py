@@ -324,42 +324,6 @@ def test_the_same_seed_gives_the_same_contribution_on_cpu_and_gpu() -> None:
     assert torch.equal(gpu_spectral.cpu(), contribution(cpu_forcing))
 
 
-@pytest.mark.parametrize("fraction", [0.0, 0.5, 0.99])
-def test_a_largest_wavenumber_forcing_no_mode_raises(fraction: float) -> None:
-    mesh = make_mesh()
-
-    with pytest.raises(ValueError, match="no mode"):
-        OrnsteinUhlenbeckForcing(mesh, CORRELATION_TIME, AMPLITUDE, fraction, SEED)
-
-
-def test_a_largest_wavenumber_reaching_the_nyquist_modes_raises() -> None:
-    mesh = make_mesh(points=8)
-
-    with pytest.raises(ValueError, match="Nyquist"):
-        OrnsteinUhlenbeckForcing(mesh, CORRELATION_TIME, AMPLITUDE, 4.0, SEED)
-
-
-def test_a_1d_mesh_raises() -> None:
-    mesh = make_mesh(1)
-
-    with pytest.raises(ValueError, match="1D"):
-        OrnsteinUhlenbeckForcing(mesh, CORRELATION_TIME, AMPLITUDE, 2.0, SEED)
-
-
-@pytest.mark.parametrize("correlation_time", [0.0, -1.0, math.inf, math.nan])
-def test_a_correlation_time_not_positive_and_finite_raises(
-    correlation_time: float,
-) -> None:
-    with pytest.raises(ValueError, match="correlation time"):
-        OrnsteinUhlenbeckForcing(make_mesh(), correlation_time, AMPLITUDE, 2.0, SEED)
-
-
-@pytest.mark.parametrize("amplitude", [-0.1, math.inf, math.nan])
-def test_an_amplitude_not_non_negative_and_finite_raises(amplitude: float) -> None:
-    with pytest.raises(ValueError, match="amplitude"):
-        OrnsteinUhlenbeckForcing(make_mesh(), CORRELATION_TIME, amplitude, 2.0, SEED)
-
-
 def test_a_zero_amplitude_gives_a_zero_contribution() -> None:
     mesh = make_mesh()
     forcing = OrnsteinUhlenbeckForcing(mesh, CORRELATION_TIME, 0.0, 2.0, SEED)

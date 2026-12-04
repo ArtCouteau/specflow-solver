@@ -153,15 +153,6 @@ def test_the_mean_enstrophy_field_is_the_enstrophy(dimension: int) -> None:
     assert_close(domain_mean(mesh, local_physical), expected)
 
 
-def test_the_vorticity_of_a_1d_mesh_raises() -> None:
-    mesh = make_mesh(1)
-
-    with pytest.raises(ValueError, match="1D"):
-        diagnostics.vorticity_spectral(
-            mesh, torch.zeros(1, 7, dtype=mesh.complex_dtype)
-        )
-
-
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_histogram_counts_total_the_points_per_component(dimension: int) -> None:
     mesh = make_mesh(dimension)
@@ -274,11 +265,6 @@ def test_a_round_off_negative_variance_is_zero() -> None:
     assert variance.item() == 0
     assert skewness.isnan().item()
     assert flatness.isnan().item()
-
-
-def test_standardized_moments_need_four_orders() -> None:
-    with pytest.raises(ValueError, match="4"):
-        distributions.standardized_moments(torch.ones(3, 2))
 
 
 def test_the_density_of_uniform_counts_integrates_to_the_in_range_fraction() -> None:

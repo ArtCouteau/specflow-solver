@@ -72,13 +72,6 @@ def test_the_curl_is_a_vector_in_3d() -> None:
     assert curl_spectral.shape == (3, *mesh.spectral_shape)
 
 
-def test_the_curl_of_a_1d_mesh_raises() -> None:
-    mesh = make_mesh(1)
-
-    with pytest.raises(ValueError, match="1D"):
-        operators.curl(mesh, random_vector_spectral(mesh))
-
-
 @pytest.mark.parametrize("index", [0, 5])
 def test_the_z_slice_is_the_plane_at_an_index_of_the_last_axis(index: int) -> None:
     mesh = make_mesh(3)

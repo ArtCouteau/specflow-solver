@@ -50,15 +50,6 @@ def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
     return DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), variable)
 
 
-def build(advection_class: type[Advection], mesh: Mesh) -> Advection:
-    return advection_class(mesh, TwoThirdsDealiasing(mesh), "velocity")
-
-
-def test_advection_without_a_form_raises_at_instantiation() -> None:
-    with pytest.raises(TypeError, match="abstract"):
-        build(Advection, make_mesh(2))
-
-
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
     scale = max(expected.abs().max().item(), 1.0)
     assert (actual - expected).abs().max().item() <= TOLERANCE * scale

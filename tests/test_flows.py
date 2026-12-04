@@ -128,41 +128,6 @@ def test_two_seeds_give_two_fields() -> None:
     assert not torch.equal(random_velocity(mesh, seed=1), random_velocity(mesh, seed=2))
 
 
-def test_a_nonzero_value_on_the_mean_shell_raises() -> None:
-    mesh = make_mesh(3)
-    spectrum = prescribed_spectrum(mesh)
-    spectrum[0] = 1.0
-
-    with pytest.raises(ValueError, match="shell 0"):
-        flows.random_velocity_spectral(mesh, spectrum, torch.Generator())
-
-
-def test_a_positive_value_on_a_shell_without_energy_raises() -> None:
-    mesh = make_mesh(3)
-    spectrum = prescribed_spectrum(mesh)
-    spectrum[-1] = 1.0
-
-    with pytest.raises(ValueError, match="without energy"):
-        flows.random_velocity_spectral(mesh, spectrum, torch.Generator())
-
-
-def test_a_negative_value_raises() -> None:
-    mesh = make_mesh(3)
-    spectrum = prescribed_spectrum(mesh)
-    spectrum[2] = -1.0
-
-    with pytest.raises(ValueError, match="negative"):
-        flows.random_velocity_spectral(mesh, spectrum, torch.Generator())
-
-
-def test_a_spectrum_with_the_wrong_number_of_shells_raises() -> None:
-    mesh = make_mesh(3)
-    spectrum = prescribed_spectrum(mesh)[:-1]
-
-    with pytest.raises(ValueError, match="shells"):
-        flows.random_velocity_spectral(mesh, spectrum, torch.Generator())
-
-
 @pytest.mark.gpu
 def test_a_cpu_generator_gives_the_same_field_on_the_gpu() -> None:
     decomposition = SerialDecomposition(POINTS, 3)

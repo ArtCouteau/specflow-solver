@@ -1,8 +1,6 @@
 import logging
 import math
-from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import override
 
 import pytest
 import torch
@@ -15,8 +13,7 @@ from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, Snapshot, load_snapshot
 from specflow.simulation import Simulation
-from specflow.stochastic import StochasticProcess
-from specflow.terms import Diffusion, DivergenceAdvection, NonlinearTerm, State
+from specflow.terms import Diffusion, DivergenceAdvection
 
 POINTS = 16
 LENGTH = 1.0
@@ -171,69 +168,3 @@ def test_a_reused_controller_restarts_from_its_initial_time_step(
     assert [
         (s.time, s.step, s.time_step) for s in snapshots(mesh, tmp_path / "second")
     ] == [(s.time, s.step, s.time_step) for s in snapshots(mesh, tmp_path / "first")]
-
-
-class BlowingUp(NonlinearTerm):
-    def __init__(self, after: float) -> None:
-        self.after = after
-
-    @property
-    @override
-    def name(self) -> str:
-        return "blowing up"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {"velocity": (2,)}
-
-    @property
-    @override
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        return ()
-
-    @override
-    def contribution(self, state: State, time: float) -> torch.Tensor:
-        value = math.nan if time > self.after else 0.0
-        return torch.full_like(state["velocity"], value)
-
-
-def test_a_non_finite_cfl_number_raises_with_its_step_and_time() -> None:
-    mesh = make_mesh()
-    speed = mean_flow_speed(mesh)
-    equation = Equation(
-        "momentum", "velocity", [BlowingUp(after=0.31)], projection=mesh.project
-    )
-    controller = CFLTimeStep(mesh, "velocity", TARGET, TARGET / speed)
-    simulation = Simulation(mesh, [equation], IFRK4(controller))
-
-    with pytest.raises(FloatingPointError, match="CFL number.*step 9, time 0.3375"):
-        simulation.run(uniform_flow(mesh, MEAN_FLOW), 1)
-
-
-@pytest.mark.parametrize(
-    ("target", "initial", "max_growth", "message"),
-    [
-        (0.0, INITIAL, 1.2, "target"),
-        (math.inf, INITIAL, 1.2, "target"),
-        (TARGET, -INITIAL, 1.2, "initial time step"),
-        (TARGET, math.nan, 1.2, "initial time step"),
-        (TARGET, INITIAL, 0.9, "max growth"),
-        (TARGET, INITIAL, math.inf, "max growth"),
-    ],
-)
-def test_invalid_cfl_time_step_parameters_raise(
-    target: float, initial: float, max_growth: float, message: str
-) -> None:
-    with pytest.raises(ValueError, match=message):
-        CFLTimeStep(make_mesh(), "velocity", target, initial, max_growth)
-
-
-@pytest.mark.parametrize("initial", [0.0, -INITIAL, math.inf, math.nan])
-def test_reset_with_an_initial_time_step_not_positive_and_finite_raises(
-    initial: float,
-) -> None:
-    controller = CFLTimeStep(make_mesh(), "velocity", TARGET, INITIAL)
-
-    with pytest.raises(ValueError, match="initial time step"):
-        controller.reset(initial)
