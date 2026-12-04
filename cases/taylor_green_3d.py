@@ -5,10 +5,12 @@ J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The online pass
 writes every 0.02, to the time series ``time_series.h5`` of the output directory,
 ``taylor_green_3d_<N>`` by default, the kinetic energy, dissipation rate and enstrophy,
 the energy spectrum, the budget spectra of advection and diffusion, the raw moments and
-histogram counts of the longitudinal derivatives, and the shell wavenumbers and counts.
-The case logs the peak dissipation of the time series, its largest row, against the
-reference's at the end. The flow decays, so the window statistic of the spectra, moments
-and counts only shows the wiring.
+histogram counts of the longitudinal derivatives, and the shell wavenumbers and counts,
+and every 0.1, to the time series ``planes.h5``, the velocity, the vorticity, the local
+dissipation and the local enstrophy in the plane $x_3 = 0$. The case logs the peak
+dissipation of ``time_series.h5``, its largest row, against the reference's at the end.
+The flow decays, so the window statistic of the spectra, moments and counts only shows
+the wiring.
 
 Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
 """
@@ -30,13 +32,17 @@ from specflow.mesh import Mesh
 from specflow.outputs import Outputs, TimeSeries
 from specflow.processing.diagnostics import (
     contribution_spectral,
+    dissipation_physical,
     dissipation_rate,
     enstrophy,
+    enstrophy_physical,
     kinetic_energy,
     longitudinal_derivatives_physical,
+    vorticity_spectral,
 )
 from specflow.processing.distributions import histogram, raw_moments
-from specflow.processing.evaluation import Expression, Request, apply
+from specflow.processing.evaluation import Expression, Request, apply, variable
+from specflow.processing.operators import plane, to_physical
 from specflow.processing.spectra import (
     Shells,
     budget_spectrum,
@@ -55,6 +61,8 @@ INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
 REQUESTS_INTERVAL = 0.02
 TIME_SERIES = "time_series"
+PLANES = "planes"
+PLANES_INTERVAL = 0.1
 END = 20.0
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
@@ -100,7 +108,7 @@ def momentum(term: str) -> Expression:
 
 
 def requests() -> dict[str, Request]:
-    """Return the requests of the online pass, by dataset name."""
+    """Return the requests of the scalars time series, by dataset name."""
     counts = apply(
         histogram,
         longitudinal_derivatives_physical,
@@ -121,6 +129,17 @@ def requests() -> dict[str, Request]:
         "shell_wavenumbers": shell_wavenumbers,
         "shell_counts": shell_counts,
     }
+
+
+def planes() -> dict[str, Request]:
+    """Return the requests of the planes time series, by dataset name."""
+    fields: dict[str, Request] = {
+        "velocity": apply(to_physical, variable("velocity")),
+        "vorticity": apply(to_physical, vorticity_spectral),
+        "dissipation": dissipation_physical,
+        "enstrophy": enstrophy_physical,
+    }
+    return {f"{name}_plane": apply(plane, field) for name, field in fields.items()}
 
 
 def main() -> None:
@@ -146,7 +165,10 @@ def main() -> None:
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
-        {TIME_SERIES: TimeSeries(requests(), REQUESTS_INTERVAL)},
+        {
+            TIME_SERIES: TimeSeries(requests(), REQUESTS_INTERVAL),
+            PLANES: TimeSeries(planes(), PLANES_INTERVAL),
+        },
         constants,
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)

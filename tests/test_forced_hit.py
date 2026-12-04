@@ -19,7 +19,7 @@ CASE = ROOT / "cases" / "forced_hit.py"
 CPU_POINTS = 16
 GPU_POINTS = 64
 INTERRUPTED_SNAPSHOT = 30
-TIME_SERIES = "time_series.h5"
+TIME_SERIES_FILES = ("time_series.h5", "planes.h5")
 SCALARS = (
     "kinetic_energy",
     "fluctuation_kinetic_energy",
@@ -97,7 +97,8 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
     for index in range(snapshot + 1):
         name = f"snapshot_{index:06d}.h5"
         shutil.copy(source / name, target / name)
-    shutil.copy(source / TIME_SERIES, target / TIME_SERIES)
+    for name in TIME_SERIES_FILES:
+        shutil.copy(source / name, target / name)
 
 
 def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
