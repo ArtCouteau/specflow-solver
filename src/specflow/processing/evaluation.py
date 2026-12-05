@@ -9,7 +9,8 @@ space, ``x_physical`` from ``x_spectral`` or the reverse. The operator input,
 
 A node is an input's name or a function with its operator input and its options, sorted
 and with the defaults filled in; its canonical form reads like
-``z_slice(to_physical(velocity_spectral), index=0)``, and equal forms are one node.
+``plane(to_physical(velocity_spectral), axis=-1, index=0)``, and equal forms are one
+node.
 """
 
 import inspect

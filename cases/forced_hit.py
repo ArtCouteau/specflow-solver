@@ -1,22 +1,23 @@
 r"""Homogeneous isotropic turbulence forced at its largest scales.
 
 An Ornstein-Uhlenbeck forcing drives the modes with $0 < |\kappa| \le 2 \cdot 2\pi / L$
-of a random velocity with a prescribed energy spectrum. The viscosity is derived
-from $N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. For
-a fixed correlation time, the amplitude of the forcing, the large-eddy time and
-the steady maximum of $\sum_i |u_i|$ were calibrated once, at $N = 128$, where
-$Re_\lambda \approx 60$. The run writes a snapshot every half large-eddy time into the
-output directory, ``forced_hit_<N>`` by default. Its online pass writes into the time
-series, about once per snapshot interval in the steady state, the kinetic energy and
-that of the fluctuation, the dissipation rate, the enstrophy, the injection rate, the
-shells, the energy spectrum, the budget spectra of advection, diffusion and forcing,
-the flux of advection, the raw moments and histogram counts of the longitudinal
-derivatives, and the velocity in the plane $z = 0$. The window starts after 10
-large-eddy times and lasts 20; at the end, the case writes the window statistic of the
-time series but the shells, the flux and the slice into the output directory and logs
-it, the scales and the derivative skewness formed from the window means, the skewness
-from the raw moments taken over the components; resuming a finished run logs the
-window statistic it already wrote.
+of a random velocity with a prescribed energy spectrum. The viscosity is derived from
+$N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. For a fixed
+correlation time, the amplitude of the forcing and the large-eddy time were calibrated
+once, at $N = 128$, where $Re_\lambda \approx 60$. The run writes a snapshot every half
+large-eddy time into the output directory, ``forced_hit_<N>`` by default. Its online
+pass writes into the time series ``time_series.h5``, at every snapshot interval, the
+kinetic energy and that of the fluctuation, the dissipation rate, the enstrophy, the
+injection rate, the shells, the energy spectrum, the budget spectra of advection,
+diffusion and forcing, the flux of advection, the raw moments and histogram counts of
+the longitudinal derivatives. It writes into the time series ``planes.h5``, every
+large-eddy time, the velocity, the vorticity, the local dissipation and the local
+enstrophy in the plane $x_3 = 0$. The window starts after 10 large-eddy times and lasts
+20; at the end, the case writes the window statistic of ``time_series.h5`` but the
+shells and the flux into the output directory and logs it, the scales and the
+derivative skewness formed from the window means, the skewness from the raw moments
+taken over the components; resuming a finished run logs the window statistic it already
+wrote.
 
 Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 """
@@ -35,15 +36,11 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs
+from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
 from specflow.processing import diagnostics, distributions, operators, scales, spectra
 from specflow.processing.evaluation import Expression, Request, apply, variable
 from specflow.processing.spectra import Shells
-from specflow.processing.statistics import (
-    TIME_STATISTICS_NAME,
-    Source,
-    window_statistic,
-)
+from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
     Diffusion,
@@ -61,13 +58,15 @@ FORCING_SEED = 0
 INITIAL_ENERGY = 0.5
 VELOCITY_SEED = 1
 LARGE_EDDY_TIME = 2.25
-STEADY_SPEED = 4.1
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = LARGE_EDDY_TIME / 2
 WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
+TIME_SERIES = "time_series"
+PLANES = "planes"
+PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
@@ -96,12 +95,6 @@ def derived_viscosity(mesh: Mesh) -> float:
     return (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
 
 
-def requests_interval(mesh: Mesh) -> int:
-    """Return the number of steps in a snapshot interval of the steady state."""
-    time_step = CFL_TARGET * mesh.spacing / STEADY_SPEED
-    return max(1, round(SNAPSHOT_INTERVAL / time_step))
-
-
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     r"""Return the random initial velocity, seeded, holding the initial energy.
 
@@ -125,12 +118,11 @@ def momentum(term: str) -> Expression:
 
 
 def requests() -> dict[str, Request]:
-    """Return the requests of the online pass, by dataset name."""
+    """Return the requests of the scalars time series, by dataset name."""
     budgets = {
         term: apply(spectra.budget_spectrum, momentum(term)) for term in BUDGET_TERMS
     }
     derivatives = diagnostics.longitudinal_derivatives_physical
-    velocity_physical = apply(operators.to_physical, variable("velocity"))
     return {
         "kinetic_energy": diagnostics.kinetic_energy,
         "fluctuation_kinetic_energy": diagnostics.fluctuation_kinetic_energy,
@@ -151,7 +143,19 @@ def requests() -> dict[str, Request]:
             bound=DERIVATIVE_BOUND,
             bins=DERIVATIVE_BINS,
         ),
-        "velocity_slice": apply(operators.z_slice, velocity_physical, index=0),
+    }
+
+
+def planes() -> dict[str, Request]:
+    """Return the requests of the planes time series, by dataset name."""
+    fields: dict[str, Request] = {
+        "velocity": apply(operators.to_physical, variable("velocity")),
+        "vorticity": apply(operators.to_physical, diagnostics.vorticity_spectral),
+        "dissipation": diagnostics.dissipation_physical,
+        "enstrophy": diagnostics.enstrophy_physical,
+    }
+    return {
+        f"{name}_plane": apply(operators.plane, field) for name, field in fields.items()
     }
 
 
@@ -218,8 +222,10 @@ def main() -> None:
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
-        requests(),
-        requests_interval(mesh),
+        {
+            TIME_SERIES: TimeSeries(requests(), SNAPSHOT_INTERVAL),
+            PLANES: TimeSeries(planes(), PLANES_INTERVAL),
+        },
         {"mesh": mesh, "viscosity": viscosity, "shells": Shells(mesh)},
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
@@ -234,7 +240,7 @@ def main() -> None:
     if not statistics.exists():
         window_statistic(
             output,
-            Source.TIME_SERIES,
+            TIME_SERIES,
             statistics,
             WINDOW,
             WINDOW_START,

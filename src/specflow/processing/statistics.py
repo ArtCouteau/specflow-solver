@@ -1,7 +1,7 @@
 r"""Statistics over a window of a run's samples, written to a time-statistics file.
 
-The samples come from one source of the run: the rows of its time series, which the
-online pass wrote, or its snapshots, each holding the diagnostics the offline pass
+The samples come from one source of the run: the rows of one of its time series, which
+the online pass wrote, or its snapshots, each holding the diagnostics the offline pass
 wrote into it. The window $[t_0, t_1]$ takes the samples with $t_0 \le t \le t_1$. The
 time-statistics file, ``time_statistics.h5`` by convention, holds ``mean/<name>`` and
 ``standard_error/<name>`` for every chosen name, read as stored from ``<name>`` of the
@@ -18,7 +18,6 @@ its denominator.
 
 import math
 from collections.abc import Iterable
-from enum import Enum, auto
 from pathlib import Path
 
 import h5py
@@ -27,25 +26,16 @@ import torch
 
 from specflow.outputs import (
     RESERVED_NAMES,
-    TIME_SERIES_NAME,
     code_commit,
     snapshot_paths,
 )
 
-TIME_STATISTICS_NAME = "time_statistics.h5"
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
-
-
-class Source(Enum):
-    """The samples of a run that a window statistic reads."""
-
-    TIME_SERIES = auto()
-    SNAPSHOTS = auto()
 
 
 def window_statistic(
     directory: Path | str,
-    source: Source,
+    source: str | None,
     path: Path | str,
     names: Iterable[str],
     start: float,
@@ -56,7 +46,8 @@ def window_statistic(
 
     Args:
         directory: The output directory of a run.
-        source: Where the samples are read: the run's time series or its snapshots.
+        source: The time series of the run whose rows are read, by file name, or
+            ``None`` to read its snapshots.
         path: The time-statistics file, never overwritten.
         names: The diagnostics to average, by name.
         start: The start of the window.
@@ -65,8 +56,8 @@ def window_statistic(
 
     Raises:
         FileExistsError: The time-statistics file exists.
-        FileNotFoundError: The directory holds no snapshot, or no time series when
-            it is the source.
+        FileNotFoundError: The directory holds no snapshot, or no time series of
+            that name when it is the source.
         ValueError: No name is chosen, the block length is below 1, the time series
             lacks a chosen diagnostic, a snapshot of the window lacks one or holds it
             in another shape than the first snapshot of the window, or the window
@@ -85,10 +76,10 @@ def window_statistic(
         raise FileNotFoundError(f"{directory} holds no snapshot")
     with h5py.File(paths[0], "r") as first:
         mesh = {name: first.attrs[name] for name in MESH_ATTRIBUTES}
-    if source is Source.TIME_SERIES:
-        samples = _time_series_samples(directory / TIME_SERIES_NAME, names, start, end)
-    else:
+    if source is None:
         samples = _snapshot_samples(paths, names, start, end)
+    else:
+        samples = _time_series_samples(directory / f"{source}.h5", names, start, end)
     count = len(next(iter(samples.values())))
     if count // block_length < 2:
         raise ValueError(

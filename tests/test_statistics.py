@@ -11,11 +11,11 @@ from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, snapshots
+from specflow.outputs import Outputs, TimeSeries, snapshots
 from specflow.processing.diagnostics import dissipation_rate, kinetic_energy
 from specflow.processing.evaluation import Request
 from specflow.processing.spectra import Shells, energy_spectrum
-from specflow.processing.statistics import Source, window_statistic
+from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
@@ -25,7 +25,6 @@ VISCOSITY = 0.5
 AMPLITUDES = {1: 1.0, 2: -0.5, 3: 0.25}
 TIME_STEP = 0.1
 INTERVAL = 0.25
-STEPS_PER_INTERVAL = 3
 COMPONENTS = 4096
 NAMES = ("energy", "spectrum", "dissipation")
 ENERGY_REQUESTS: dict[str, Request] = {
@@ -34,7 +33,9 @@ ENERGY_REQUESTS: dict[str, Request] = {
     "dissipation": dissipation_rate,
 }
 
-each_source = pytest.mark.parametrize("source", list(Source))
+TIME_SERIES = "energies"
+
+each_source = pytest.mark.parametrize("source", [TIME_SERIES, None])
 
 
 def make_mesh() -> Mesh:
@@ -76,8 +77,7 @@ def run(
     mesh: Mesh,
     directory: Path,
     end: float,
-    requests: dict[str, Request] | None = None,
-    requests_interval: int = STEPS_PER_INTERVAL,
+    time_series: dict[str, TimeSeries] | None = None,
 ) -> None:
     equation = Equation(
         "momentum",
@@ -85,7 +85,7 @@ def run(
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
     constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
-    outputs = Outputs(directory, INTERVAL, requests, requests_interval, constants)
+    outputs = Outputs(directory, INTERVAL, time_series, constants)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
 
@@ -111,10 +111,10 @@ def write_noise(directory: Path, mesh: Mesh) -> None:
         )
 
 
-def energies_run(directory: Path, source: Source, end: float = 1) -> None:
+def energies_run(directory: Path, source: str | None, end: float = 1) -> None:
     mesh = make_mesh()
-    if source is Source.TIME_SERIES:
-        run(mesh, directory, end, ENERGY_REQUESTS)
+    if source is not None:
+        run(mesh, directory, end, {source: TimeSeries(ENERGY_REQUESTS, INTERVAL)})
         return
     run(mesh, directory, end)
     write_energies(directory, mesh)
@@ -151,7 +151,7 @@ def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tens
 
 @each_source
 def test_the_window_means_of_diagnostics_match_their_analytic_values(
-    tmp_path: Path, source: Source
+    tmp_path: Path, source: str | None
 ) -> None:
     energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
@@ -188,9 +188,7 @@ def test_a_trailing_partial_block_is_left_out_of_the_standard_error_only(
     noise_run(tmp_path / "run", 2.25)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(
-        tmp_path / "run", Source.SNAPSHOTS, statistic, ["noise"], 0, 2.25, 3
-    )
+    window_statistic(tmp_path / "run", None, statistic, ["noise"], 0, 2.25, 3)
 
     times, samples = read_diagnostic(tmp_path / "run", "noise")
     assert len(times) == 10
@@ -209,9 +207,7 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
     noise_run(tmp_path / "run", 2)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(
-        tmp_path / "run", Source.SNAPSHOTS, statistic, ["noise"], 0.25, 2, 2
-    )
+    window_statistic(tmp_path / "run", None, statistic, ["noise"], 0.25, 2, 2)
 
     with h5py.File(statistic, "r") as average:
         standard_error = read_dataset(average, "standard_error/noise")

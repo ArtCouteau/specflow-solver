@@ -15,8 +15,8 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.outputs import (
-    TIME_SERIES_NAME,
     Outputs,
+    TimeSeries,
 )
 from specflow.processing import diagnostics
 from specflow.processing.evaluation import Request
@@ -34,6 +34,8 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 DIAGNOSTICS = ("energy", "dissipation_rate", "enstrophy")
 END = 10.0
+REQUESTS_INTERVAL = 0.02
+TIME_SERIES = "time_series"
 PEAK_DISSIPATION = 1.28486e-2
 PEAK_DISSIPATION_TOLERANCE = 0.03
 PEAK_TIME = 8.98
@@ -90,7 +92,8 @@ def run_taylor_green_3d(
         "enstrophy": diagnostics.enstrophy,
     }
     constants = {"mesh": mesh, "viscosity": VISCOSITY}
-    outputs = Outputs(path, END, requests, constants=constants)
+    time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
+    outputs = Outputs(path, END, time_series, constants)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [make_equation(mesh)], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)
@@ -98,7 +101,7 @@ def run_taylor_green_3d(
 
     simulation.run(state, end)
 
-    with h5py.File(path / TIME_SERIES_NAME, "r") as series:
+    with h5py.File(path / f"{TIME_SERIES}.h5", "r") as series:
         names = ("time", "step", *DIAGNOSTICS)
         return {name: read_dataset(series, name) for name in names}
 
@@ -150,7 +153,9 @@ def assert_matches_reference_peak(
     assert peak_time == pytest.approx(PEAK_TIME, abs=PEAK_TIME_TOLERANCE)
 
 
-def test_the_32_run_reproduces_our_own_benchmark_at_every_step(tmp_path: Path) -> None:
+def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
+    tmp_path: Path,
+) -> None:
     output = tmp_path / OWN_BENCHMARK.name
 
     subprocess.run([sys.executable, str(REGENERATE), str(output)], check=True)

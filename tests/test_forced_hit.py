@@ -11,15 +11,15 @@ import h5py
 import pytest
 import torch
 
-from specflow.outputs import TIME_SERIES_NAME
+from specflow.outputs import TIME_STATISTICS_NAME
 from specflow.processing.distributions import standardized_moments
-from specflow.processing.statistics import TIME_STATISTICS_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"
 CPU_POINTS = 16
 GPU_POINTS = 64
 INTERRUPTED_SNAPSHOT = 30
+TIME_SERIES_FILES = ("time_series.h5", "planes.h5")
 SCALARS = (
     "kinetic_energy",
     "fluctuation_kinetic_energy",
@@ -97,7 +97,8 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
     for index in range(snapshot + 1):
         name = f"snapshot_{index:06d}.h5"
         shutil.copy(source / name, target / name)
-    shutil.copy(source / TIME_SERIES_NAME, target / TIME_SERIES_NAME)
+    for name in TIME_SERIES_FILES:
+        shutil.copy(source / name, target / name)
 
 
 def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:

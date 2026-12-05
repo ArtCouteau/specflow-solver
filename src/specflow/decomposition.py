@@ -72,6 +72,15 @@ class Decomposition(ABC):
         """Return the full field on rank 0, from the local part on each rank."""
 
     @abstractmethod
+    def gather_plane(
+        self, field_physical: torch.Tensor, *, axis: int, index: int
+    ) -> torch.Tensor:
+        """Return a copy of the full plane at ``index`` along a spatial axis, on rank 0.
+
+        ``axis`` counts the spatial axes; the leading and component axes are kept.
+        """
+
+    @abstractmethod
     def scatter(self, field_spectral: torch.Tensor) -> torch.Tensor:
         """Return each rank's local part of a full field held on rank 0."""
 
@@ -139,6 +148,12 @@ class SerialDecomposition(Decomposition):
     @override
     def gather(self, field_spectral: torch.Tensor) -> torch.Tensor:
         return field_spectral
+
+    @override
+    def gather_plane(
+        self, field_physical: torch.Tensor, *, axis: int, index: int
+    ) -> torch.Tensor:
+        return field_physical.select(self._axes[axis], index).clone()
 
     @override
     def scatter(self, field_spectral: torch.Tensor) -> torch.Tensor:

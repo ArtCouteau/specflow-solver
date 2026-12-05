@@ -1,15 +1,17 @@
 import math
 from pathlib import Path
 
+import h5py
 import torch
 
 from specflow import flows
 from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, Snapshot, load_snapshot
+from specflow.outputs import Outputs, Snapshot, TimeSeries, load_snapshot
+from specflow.processing.diagnostics import enstrophy, kinetic_energy
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion, DivergenceAdvection
 
@@ -20,6 +22,7 @@ MEAN_FLOW = (0.5, 0.25)
 TARGET = 0.45
 INITIAL = 1e-3
 INTERVAL = 0.25
+INTERVALS = {"energies": 0.1, "enstrophies": 0.15}
 
 
 def make_mesh() -> Mesh:
@@ -65,3 +68,34 @@ def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         assert math.isclose(cfl_number(mesh, snapshot), TARGET, rel_tol=1e-12)
+
+
+def read_times(path: Path) -> torch.Tensor:
+    with h5py.File(path, "r") as series:
+        dataset = series["time"]
+        assert isinstance(dataset, h5py.Dataset)
+        return torch.as_tensor(dataset[()])
+
+
+def test_each_time_series_lands_on_the_multiples_of_its_interval(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    time_series = {
+        "energies": TimeSeries(
+            {"kinetic_energy": kinetic_energy}, INTERVALS["energies"]
+        ),
+        "enstrophies": TimeSeries({"enstrophy": enstrophy}, INTERVALS["enstrophies"]),
+    }
+    outputs = Outputs(tmp_path, INTERVAL, time_series, {"mesh": mesh})
+
+    make_simulation(mesh, outputs).run(taylor_green_with_mean_flow(mesh), 1)
+
+    rows = {"energies": 11, "enstrophies": 7}
+    for name, interval in INTERVALS.items():
+        times = read_times(tmp_path / f"{name}.h5")
+        expected = torch.arange(len(times), dtype=torch.float64) * interval
+        assert len(times) == rows[name]
+        torch.testing.assert_close(
+            times, expected, rtol=0, atol=LANDING_TOLERANCE * interval
+        )

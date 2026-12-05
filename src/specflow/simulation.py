@@ -3,7 +3,7 @@
 import logging
 import math
 import time as clock
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 import torch
@@ -19,6 +19,13 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class _Stop:
+    time: float
+    snapshot: bool
+    samples: frozenset[str]
+
+
+@dataclass(frozen=True)
 class _StartingPoint:
     state: State
     time: float
@@ -31,14 +38,17 @@ class Simulation:
     """Equations advanced by an integrator, which owns its time-step controller.
 
     ``run`` starts fresh at time 0 from a given initial state and ``resume`` continues
-    the latest snapshot of the outputs. With outputs, the output times are the multiples
-    of the snapshot interval and the end of each run; the integrator lands on them
-    exactly, so that a resumed run lands on the times of the uninterrupted one. A
-    snapshot stores the time step the integrator proposed from its state.
-    Each stochastic process the terms read is advanced once after every step, before
-    the online pass evaluates the requests of the outputs at the step's end, and every
-    snapshot stores it. A fresh run with outputs always writes a snapshot at time 0,
-    and evaluates its requests at step 0.
+    the latest snapshot of the outputs. With outputs, the stops are the output times of
+    the snapshots and of every time series, each an index times its interval from time
+    0, those within the landing tolerance of the smallest interval merged into one, and
+    the end of each run; the integrator lands on them exactly, so that a resumed run
+    lands on the times of the uninterrupted one. A snapshot is written at each of its
+    output times and at the end, and stores the time step the integrator proposed from
+    its state; the online pass evaluates each time series at its own output times only,
+    the end included only when it is one. Each stochastic process the terms read is
+    advanced once after every step, and every snapshot stores it. A fresh run with
+    outputs writes a snapshot and evaluates every time series at time 0; a resumed run
+    does neither at its starting time.
     """
 
     def __init__(
@@ -84,8 +94,8 @@ class Simulation:
                 snapshot's time, a variable is stored under another equation's name,
                 a stochastic process is missing from the snapshot, the snapshot
                 holds a stochastic process that no term reads, a request of the
-                outputs is invalid, or the time series holds other requests or rows
-                of other shapes.
+                outputs is invalid, or a time series has another interval or holds
+                other requests or rows of other shapes.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -205,26 +215,27 @@ class Simulation:
         state = {key: tensor.clone() for key, tensor in start.state.items()}
         time, step = start.time, start.step
         writer: OutputWriter | None = None
-        stops: Iterable[float] = [end]
+        stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
-            writer = outputs.open(self.mesh, self.equations, state, time, resumed)
-            interval = outputs.snapshot_interval
-            stops = _output_times(time, end, interval, resumed)
+            intervals = {
+                name: series.interval for name, series in outputs.time_series.items()
+            }
+            stops = _stops(time, end, outputs.snapshot_interval, intervals, resumed)
+            due = {stop.samples for stop in stops}
+            writer = outputs.open(self.mesh, self.equations, state, time, due, resumed)
         integrator.setup(self.equations, state, start.time_step, time=time, step=step)
         wall_start, step_start = clock.perf_counter(), step
-        if writer is not None and not resumed:
-            writer.sample(state, time, step)
         for stop in stops:
-            while time < stop:
-                taken = integrator.step(time, stop)
-                time = stop if taken == stop - time else time + taken
+            while time < stop.time:
+                taken = integrator.step(time, stop.time)
+                time = stop.time if taken == stop.time - time else time + taken
                 for process in self._processes:
                     process.advance(taken)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
-                if writer is not None:
-                    writer.sample(state, time, step)
             if writer is not None:
+                writer.sample(stop.samples, state, time, step)
+            if writer is not None and stop.snapshot:
                 proposed = integrator.time_step
                 writer.write(state, self._saved(), time, step, proposed)
                 wall = clock.perf_counter()
@@ -244,16 +255,54 @@ def _check_end(time: float, end: float) -> None:
         raise ValueError(f"end {end} is before {time:g}")
 
 
-def _output_times(
-    time: float, end: float, interval: float, resumed: bool
-) -> Iterator[float]:
+def _stops(
+    time: float,
+    end: float,
+    snapshot_interval: float,
+    intervals: Mapping[str, float],
+    resumed: bool,
+) -> list[_Stop]:
+    tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
+    stops = [
+        _Stop(output_time, True, frozenset())
+        for output_time in _output_times(time, end, snapshot_interval, tolerance)
+    ]
+    for name, interval in intervals.items():
+        stops += [
+            _Stop(output_time, False, frozenset({name}))
+            for output_time in _output_times(time, end, interval, tolerance)
+        ]
+    stops.sort(key=lambda stop: stop.time)
+    merged: list[_Stop] = []
     if not resumed:
-        yield time
+        merged.append(_Stop(time, True, frozenset(intervals)))
+    for stop in stops:
+        if merged and stop.time - merged[-1].time <= tolerance:
+            last = merged.pop()
+            stop = _Stop(
+                last.time, last.snapshot or stop.snapshot, last.samples | stop.samples
+            )
+        merged.append(stop)
+    if end > time:
+        samples = frozenset(
+            name
+            for name, interval in intervals.items()
+            if _is_output_time(end, interval, tolerance)
+        )
+        merged.append(_Stop(end, True, samples))
+    return merged
+
+
+def _output_times(
+    time: float, end: float, interval: float, tolerance: float
+) -> Iterator[float]:
     index = math.floor(time / interval) + 1
-    while index * interval - time <= LANDING_TOLERANCE * interval:
+    while index * interval - time <= tolerance:
         index += 1
-    while end - index * interval > LANDING_TOLERANCE * interval:
+    while end - index * interval > tolerance:
         yield index * interval
         index += 1
-    if end > time:
-        yield end
+
+
+def _is_output_time(time: float, interval: float, tolerance: float) -> bool:
+    return abs(round(time / interval) * interval - time) <= tolerance
