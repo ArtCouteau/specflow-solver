@@ -11,8 +11,11 @@ import h5py
 import pytest
 import torch
 
+from specflow.expressions import Input, evaluate
+from specflow.mesh import Mesh
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.distributions import StandardizedMoments
 from specflow.outputs import TIME_STATISTICS_NAME
-from specflow.processing.distributions import standardized_moments
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"
@@ -87,9 +90,13 @@ def read_window(path: Path) -> dict[str, torch.Tensor]:
         }
 
 
-def skewness(window: dict[str, torch.Tensor]) -> float:
+def skewness(window: dict[str, torch.Tensor], points: int) -> float:
+    mesh = Mesh(points, 2 * math.pi, 3, SerialDecomposition(points, 3))
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    return standardized_moments(moments)[2].item()
+    standardized = evaluate(
+        StandardizedMoments(Input("moments")), mesh, moments=moments
+    )
+    return standardized[2].item()
 
 
 def interrupt(source: Path, target: Path, snapshot: int) -> None:
@@ -147,4 +154,4 @@ def test_the_forced_flow_balances_injection_and_dissipation(
     record_property("log", logged)
     assert math.isfinite(injection)
     assert abs(injection - dissipation) <= 2 * errors
-    assert SKEWNESS_RANGE[0] <= skewness(window) <= SKEWNESS_RANGE[1]
+    assert SKEWNESS_RANGE[0] <= skewness(window, GPU_POINTS) <= SKEWNESS_RANGE[1]

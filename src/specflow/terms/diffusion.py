@@ -3,9 +3,9 @@
 from collections.abc import Mapping
 from typing import override
 
-import torch
-
+from specflow.expressions import Expression
 from specflow.mesh import Mesh
+from specflow.numerics.operations import WavenumbersSquared
 from specflow.terms.base import LinearTerm
 
 
@@ -21,7 +21,7 @@ class Diffusion(LinearTerm):
     ) -> None:
         self._variable = variable
         self._components = components
-        self._multiplier = mesh.wavenumbers_squared * -diffusivity
+        self._multiplier = -diffusivity * WavenumbersSquared()
 
     @property
     @override
@@ -35,5 +35,5 @@ class Diffusion(LinearTerm):
 
     @property
     @override
-    def multiplier(self) -> torch.Tensor:
+    def multiplier(self) -> Expression:
         return self._multiplier

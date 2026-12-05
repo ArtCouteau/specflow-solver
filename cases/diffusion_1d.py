@@ -1,8 +1,9 @@
 """Multi-mode 1D diffusion, integrated exactly by IFRK4 and checked at the end.
 
 The run has no requests, so it writes snapshots and no time series. The error against
-the exact solution depends on more than the state, so after the run a loop over the
-snapshots writes the relative error into each and logs it.
+the exact solution depends on more than the state, so after the run one plan reads
+the exact solution as the input ``exact`` beside each snapshot's inputs, and a loop
+over the snapshots writes the relative error into each and logs it.
 
 Usage: ``python cases/diffusion_1d.py [--output DIRECTORY]``.
 """
@@ -14,13 +15,14 @@ from pathlib import Path
 
 import torch
 
-from specflow import flows
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
+from specflow.expressions import Input, Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.averages import RelativeError
+from specflow.numerics.decomposition import SerialDecomposition
 from specflow.outputs import Outputs, snapshots
-from specflow.processing import averages
+from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 
@@ -55,9 +57,12 @@ def main() -> None:
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"scalar": exact_spectral(0.0)}, END)
 
+    plan = Plan(
+        {"error": RelativeError(Input("scalar"), Input("exact"))}, mesh, name="error"
+    )
     for snapshot in snapshots(arguments.output, mesh):
         exact = exact_spectral(snapshot.time)
-        error = averages.relative_error(mesh, snapshot.state["scalar"], exact)
+        error = plan.evaluate(**snapshot.inputs, exact=exact)["error"]
         snapshot.write("error", error)
         logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
 

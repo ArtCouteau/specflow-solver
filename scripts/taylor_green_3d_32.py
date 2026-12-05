@@ -19,17 +19,18 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
+from specflow.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Project
 from specflow.outputs import Outputs, TimeSeries, code_commit
-from specflow.processing import diagnostics
-from specflow.processing.evaluation import Request
+from specflow.physics import flows
+from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "taylor_green_3d_32.dat"
 POINTS = 32
@@ -48,17 +49,17 @@ def run(directory: Path) -> np.ndarray:
     mesh = Mesh(POINTS, LENGTH, 3, SerialDecomposition(POINTS, 3))
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
-    requests: dict[str, Request] = {
-        "energy": diagnostics.kinetic_energy,
-        "enstrophy": diagnostics.enstrophy,
-        "dissipation_rate": diagnostics.dissipation_rate,
+    equation = Equation("momentum", "velocity", terms, projection=Project)
+    velocity = Input("velocity")
+    requests: dict[str, Expression] = {
+        "energy": KineticEnergy(velocity),
+        "enstrophy": Enstrophy(velocity),
+        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
     }
-    constants = {"mesh": mesh, "viscosity": VISCOSITY}
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
-    outputs = Outputs(directory, END, time_series, constants)
+    outputs = Outputs(directory, END, time_series)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)

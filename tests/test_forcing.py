@@ -3,19 +3,17 @@ import math
 import pytest
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
+from specflow.expressions import Input, Plan, evaluate
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics
-from specflow.processing.spectra import (
-    Shells,
-    budget_spectrum,
-    energy_spectrum,
-    shell_integral,
-)
-from specflow.stochastic import StochasticProcess
-from specflow.terms import Diffusion, DivergenceAdvection, OrnsteinUhlenbeckForcing
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Project
+from specflow.numerics.shells import Shells, ShellIntegral
+from specflow.physics.energetics import KineticEnergy
+from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.physics.stochastic import StochasticProcess
+from specflow.terms import AdvectionDivergenceForm, Diffusion, ForcingOrnsteinUhlenbeck
 
 POINTS = 16
 TOLERANCE = 1e-14
@@ -43,8 +41,8 @@ def largest_wavenumber(mesh: Mesh) -> float:
     return FORCED_SHELLS * 2 * math.pi / mesh.length
 
 
-def make_forcing(mesh: Mesh, seed: int = SEED) -> OrnsteinUhlenbeckForcing:
-    return OrnsteinUhlenbeckForcing(
+def make_forcing(mesh: Mesh, seed: int = SEED) -> ForcingOrnsteinUhlenbeck:
+    return ForcingOrnsteinUhlenbeck(
         mesh, CORRELATION_TIME, AMPLITUDE, largest_wavenumber(mesh), seed
     )
 
@@ -65,20 +63,21 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
     return mesh.project(field_spectral)
 
 
-def forced_navier_stokes(mesh: Mesh, forcing: OrnsteinUhlenbeckForcing) -> Equation:
+def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
         forcing,
     ]
-    return Equation("momentum", "velocity", terms, projection=mesh.project)
+    return Equation("momentum", "velocity", terms, projection=Project)
 
 
-def contribution(forcing: OrnsteinUhlenbeckForcing, time: float = 0.0) -> torch.Tensor:
-    return forcing.contribution({}, time)
+def contribution(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> torch.Tensor:
+    expression = forcing.contribution({}, Input("time"))
+    return evaluate(expression, mesh, forcing=process(forcing).values)
 
 
-def process(forcing: OrnsteinUhlenbeckForcing) -> StochasticProcess:
+def process(forcing: ForcingOrnsteinUhlenbeck) -> StochasticProcess:
     (only,) = forcing.stochastic_processes
     return only
 
@@ -91,7 +90,7 @@ def test_the_contribution_is_zero_outside_the_forced_modes(
     mesh = make_mesh(dimension, length)
     forced = forced_modes(mesh)
 
-    forcing_spectral = contribution(make_forcing(mesh))
+    forcing_spectral = contribution(mesh, make_forcing(mesh))
 
     assert forcing_spectral.shape == (dimension, *mesh.spectral_shape)
     assert forcing_spectral.dtype == mesh.complex_dtype
@@ -107,7 +106,7 @@ def test_the_contribution_is_solenoidal_and_real(dimension: int, length: float) 
     forcing = make_forcing(mesh)
     process(forcing).advance(0.1)
 
-    forcing_spectral = contribution(forcing)
+    forcing_spectral = contribution(mesh, forcing)
 
     scale = float(forcing_spectral.abs().max().item())
     divergence_spectral = mesh.divergence(forcing_spectral)
@@ -130,8 +129,11 @@ def test_the_budget_spectrum_is_zero_on_every_shell_without_a_forced_mode(
     shells = Shells(mesh)
     velocity_spectral = random_velocity_spectral(mesh)
 
-    budget = budget_spectrum(
-        shells, velocity_spectral, contribution(make_forcing(mesh))
+    budget = evaluate(
+        BudgetSpectrum(Input("velocity"), Input("forcing"), shells),
+        mesh,
+        velocity=velocity_spectral,
+        forcing=contribution(mesh, make_forcing(mesh)),
     )
 
     forced = forced_modes(mesh)
@@ -150,19 +152,22 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     forcing = make_forcing(mesh)
     process(forcing).advance(0.1)
     equation = forced_navier_stokes(mesh, forcing)
-    state = {"velocity": velocity_spectral}
-    tendency_spectral = torch.full_like(velocity_spectral, math.nan)
-    equation.nonlinear_tendency(state, 0.0, tendency_spectral)
-    tendency_spectral.add_(equation.linear_operator * velocity_spectral)
+    velocity = Input("velocity")
+    state, time = {"velocity": velocity}, Input("time")
+    nonlinear = equation.nonlinear_tendency(state, time)
+    tendency = nonlinear + equation.linear_operator() * velocity
+    inputs = {"velocity": velocity_spectral, "forcing": process(forcing).values}
 
-    spectra = [
-        budget_spectrum(shells, velocity_spectral, contribution_spectral)
-        for contribution_spectral in equation.contributions(state, 0.0).values()
-    ]
+    budgets = {
+        name: BudgetSpectrum(velocity, contribution_expression, shells)
+        for name, contribution_expression in equation.contributions(state, time).items()
+    }
+    results = Plan(budgets, mesh, name="budget spectra").evaluate(**inputs)
+    spectra = list(results.values())
 
-    forward = energy_spectrum(shells, velocity_spectral + tendency_spectral)
-    backward = energy_spectrum(shells, velocity_spectral - tendency_spectral)
-    rate = (forward - backward) / 2
+    forward = EnergySpectrum(velocity + tendency, shells)
+    backward = EnergySpectrum(velocity - tendency, shells)
+    rate = evaluate((forward - backward) / 2, mesh, **inputs)
     total = torch.stack(spectra).sum(dim=0)
     atol = TOLERANCE * float(rate.abs().max().item())
     torch.testing.assert_close(total, rate, rtol=0, atol=atol)
@@ -182,7 +187,9 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(
         forcing = make_forcing(mesh, seed)
         if time_step is not None:
             process(forcing).advance(time_step)
-        samples[seed] = 2 * diagnostics.kinetic_energy(mesh, contribution(forcing))
+        force = Input("force")
+        energy = evaluate(KineticEnergy(force), mesh, force=contribution(mesh, forcing))
+        samples[seed] = 2 * energy
 
     error = samples.std() / math.sqrt(draws)
     assert abs(samples.mean().item() - AMPLITUDE**2) <= 3 * error.item()
@@ -198,12 +205,13 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
 
     for seed in range(draws):
         forcing = make_forcing(mesh, seed)
-        before = contribution(forcing).clone()
+        before = contribution(mesh, forcing)
         for _ in range(substeps):
             process(forcing).advance(lag / substeps)
-        after = contribution(forcing)
-        budget = budget_spectrum(shells, before, after)
-        samples[seed] = shell_integral(shells, budget) / AMPLITUDE**2
+        after = contribution(mesh, forcing)
+        budget = BudgetSpectrum(Input("before"), Input("after"), shells)
+        rate = evaluate(ShellIntegral(budget, shells), mesh, before=before, after=after)
+        samples[seed] = rate / AMPLITUDE**2
 
     error = samples.std() / math.sqrt(draws)
     expected = math.exp(-lag / CORRELATION_TIME)

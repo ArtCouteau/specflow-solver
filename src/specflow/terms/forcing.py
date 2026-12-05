@@ -2,22 +2,25 @@
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import override
 
 import torch
 
+from specflow.expressions import Expression, Input, Operation
 from specflow.mesh import Mesh
-from specflow.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
-from specflow.terms.base import NonlinearTerm, State
+from specflow.physics.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
+from specflow.terms.base import NonlinearTerm
 
 
-class OrnsteinUhlenbeckForcing(NonlinearTerm):
+class ForcingOrnsteinUhlenbeck(NonlinearTerm):
     r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$.
 
     The forcing builds its own Ornstein-Uhlenbeck process, named ``forcing``, with
     the real and imaginary parts of each component of each forced mode as values,
     and shapes them into a solenoidal force, Hermitian on the plane
-    $\kappa_z = 0$, at every call of ``contribution``. The term reads no state key.
+    $\kappa_z = 0$, wherever its contribution is evaluated. The contribution reads the
+    values as the input ``forcing`` and no state key.
 
     Args:
         mesh: A 2D or 3D mesh.
@@ -83,28 +86,46 @@ class OrnsteinUhlenbeckForcing(NonlinearTerm):
         return (self._process,)
 
     @override
-    def contribution(self, state: State, time: float) -> torch.Tensor:
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
+        return ShapedForcing(Input(self._process.name), self)
+
+    def force_spectral(self, values: torch.Tensor) -> torch.Tensor:
+        """Return the force in spectral space, shaped from its process's values."""
         mesh = self._mesh
-        coefficients = self._shaped()[:, self._local_modes]
-        contribution_spectral = torch.zeros(
+        coefficients = self._shaped(values)[:, self._local_modes]
+        force_spectral = torch.zeros(
             (mesh.dimension, *mesh.spectral_shape),
             dtype=mesh.complex_dtype,
             device=mesh.device,
         )
         index = (slice(None), *self._local_indices)
-        contribution_spectral[index] = coefficients.to(mesh.device)
-        return contribution_spectral
+        force_spectral[index] = coefficients.to(mesh.device)
+        return force_spectral
 
-    def _shaped(self) -> torch.Tensor:
+    def _shaped(self, values: torch.Tensor) -> torch.Tensor:
         directions = self._directions
-        values = self._process.values.view(*directions.shape, 2)
-        coefficients = torch.view_as_complex(values).clone()
+        pairs = values.view(*directions.shape, 2)
+        coefficients = torch.view_as_complex(pairs).clone()
         along = (directions * coefficients).sum(dim=0)
         coefficients.sub_(directions * along)
         symmetric = coefficients[:, self._partners].conj_physical_()
         symmetric.add_(coefficients[:, self._plane]).mul_(math.sqrt(0.5))
         coefficients[:, self._plane] = symmetric
         return coefficients
+
+
+@dataclass(frozen=True)
+class ShapedForcing(Operation):
+    """The force of an Ornstein-Uhlenbeck forcing, from its process's values."""
+
+    values: Expression
+    forcing: ForcingOrnsteinUhlenbeck
+
+    @override
+    def compute(self, mesh: Mesh, values: torch.Tensor) -> torch.Tensor:
+        return self.forcing.force_spectral(values)
 
 
 def _global_integers(mesh: Mesh) -> torch.Tensor:

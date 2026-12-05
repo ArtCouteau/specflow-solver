@@ -2,14 +2,15 @@ import math
 
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Project
+from specflow.physics import flows
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 POINTS = 16
 LENGTH = 1.0
@@ -34,9 +35,9 @@ def run(scheme: type[RK4], time_step: float, end: float) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
+    equation = Equation("momentum", "velocity", terms, projection=Project)
     simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
     state = {"velocity": exact_spectral(mesh, 0.0)}
 

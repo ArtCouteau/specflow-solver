@@ -2,9 +2,10 @@ import math
 
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
+from specflow.expressions import Input, Multiply, evaluate
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
 
 TOLERANCE = 1e-14
 
@@ -25,7 +26,8 @@ def product(
     mesh: Mesh, a_spectral: torch.Tensor, b_spectral: torch.Tensor
 ) -> torch.Tensor:
     dealiasing = TwoThirdsDealiasing(mesh)
-    return dealiasing.product(torch.mul, a_spectral, b_spectral)
+    expression = dealiasing.product(Multiply, Input("a"), Input("b"))
+    return evaluate(expression, mesh, a=a_spectral, b=b_spectral)
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:

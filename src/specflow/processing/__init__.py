@@ -1,1 +1,1 @@
-"""Diagnostics, evaluated online and offline, and statistics over a window."""
+"""Physics-free analysis: statistics over a window of a time series."""

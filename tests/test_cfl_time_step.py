@@ -4,16 +4,18 @@ from pathlib import Path
 import h5py
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
+from specflow.expressions import Input
 from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Project
 from specflow.outputs import Outputs, Snapshot, TimeSeries, load_snapshot
-from specflow.processing.diagnostics import enstrophy, kinetic_energy
+from specflow.physics import flows
+from specflow.physics.energetics import Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 POINTS = 16
 LENGTH = 1.0
@@ -34,9 +36,9 @@ def make_simulation(
 ) -> Simulation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
+    equation = Equation("momentum", "velocity", terms, projection=Project)
     controller = CFLTimeStep(mesh, "velocity", TARGET, initial)
     return Simulation(mesh, [equation], IFRK4(controller), outputs)
 
@@ -81,13 +83,16 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
+    velocity = Input("velocity")
     time_series = {
         "energies": TimeSeries(
-            {"kinetic_energy": kinetic_energy}, INTERVALS["energies"]
+            {"kinetic_energy": KineticEnergy(velocity)}, INTERVALS["energies"]
         ),
-        "enstrophies": TimeSeries({"enstrophy": enstrophy}, INTERVALS["enstrophies"]),
+        "enstrophies": TimeSeries(
+            {"enstrophy": Enstrophy(velocity)}, INTERVALS["enstrophies"]
+        ),
     }
-    outputs = Outputs(tmp_path, INTERVAL, time_series, {"mesh": mesh})
+    outputs = Outputs(tmp_path, INTERVAL, time_series)
 
     make_simulation(mesh, outputs).run(taylor_green_with_mean_flow(mesh), 1)
 
