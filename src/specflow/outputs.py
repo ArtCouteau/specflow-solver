@@ -38,8 +38,8 @@ import numpy.typing as npt
 import torch
 
 from specflow.equation import Equation
+from specflow.expressions import Expression, Plan
 from specflow.mesh import Mesh
-from specflow.processing.evaluation import Plan, Request
 from specflow.terms import State
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
@@ -71,15 +71,12 @@ class Snapshot:
 class TimeSeries:
     """The requests of one time series, by dataset name, and its interval in time.
 
-    A time series holds at least one request.
-
-    Each request is evaluated from the constants of the outputs and the inputs the
-    run provides: ``state``, ``time``, ``equations`` and each variable as
-    ``<name>_spectral``. Each result must be complete on rank 0, which writes its own
-    with no gather: a scalar replicated on every rank, or a plane gathered onto rank 0.
+    A time series holds at least one request, an expression of the inputs the run
+    binds. Each result must be complete on rank 0, which writes its own with no
+    gather: a scalar replicated on every rank, or a plane gathered onto rank 0.
     """
 
-    requests: Mapping[str, Request]
+    requests: Mapping[str, Expression]
     interval: float
 
 
@@ -94,7 +91,6 @@ class Outputs:
             ``commit`` or holds a ``/``, no file is named like a snapshot or the
             time-statistics file, and a request name appears in at most one time
             series.
-        constants: The inputs the case gives once, by name, such as ``mesh``.
 
     Raises:
         ValueError: An interval is not positive and finite, a time series holds no
@@ -106,12 +102,10 @@ class Outputs:
         path: Path | str,
         snapshot_interval: float,
         time_series: Mapping[str, TimeSeries] | None = None,
-        constants: Mapping[str, object] | None = None,
     ) -> None:
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
         self.time_series = dict(time_series or {})
-        self.constants = dict(constants or {})
         _check_interval("snapshot", snapshot_interval)
         seen: set[str] = set()
         for name, series in self.time_series.items():
@@ -140,37 +134,36 @@ class Outputs:
         self,
         mesh: Mesh,
         equations: Sequence[Equation],
-        state: State,
-        time: float,
+        inputs: Mapping[str, torch.Tensor],
         due: Iterable[Collection[str]],
         resumed: bool = False,
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory and every request.
 
-        ``due`` holds each set of time series, by name, due together at an output
-        time of the run; one plan is built for each, over the union of their
-        requests, from ``equations``, those of the run. A fresh run refuses a
-        directory that holds snapshots or any of the time series; a resumed run
-        continues the numbering after the latest snapshot, and each time series from
-        the latest snapshot's step once its interval matches the stored one and its
-        requests, evaluated on ``state`` and ``time``, those it starts from, match
-        the shapes of its rows.
+        ``inputs`` are those the run binds at its start, by name; ``due`` holds each
+        set of time series, by name, due together at an output time of the run, and
+        one plan is built for each, over the union of their requests, on the mesh.
+        ``equations`` are those of the run. A fresh run refuses a directory that holds
+        snapshots or any of the time series; a resumed run continues the numbering
+        after the latest snapshot, and each time series from the latest snapshot's
+        step once its interval matches the stored one and its requests, evaluated on
+        ``inputs``, match the shapes of its rows.
 
         Raises:
             FileExistsError: A fresh run's directory holds snapshots or one of the
                 time series.
-            ValueError: A request is invalid, a constant is named like an input the
-                run provides, or a resumed run's time series has another interval or
-                holds other requests or rows of other shapes; nothing is written.
+            ValueError: A request reads an input the run does not bind, or a resumed
+                run's time series has another interval or holds other requests or
+                rows of other shapes; nothing is written.
         """
-        return OutputWriter(self, mesh, equations, state, time, due, resumed)
+        return OutputWriter(self, mesh, equations, inputs, due, resumed)
 
 
 class OutputWriter:
     """The outputs of one run: snapshot numbering and buffered request results.
 
-    ``state`` and ``time`` are those the run starts from, ``due`` holds each set of
-    time series due together at an output time, and ``resumed`` is whether the run
+    ``inputs`` are those the run binds at its start, ``due`` holds each set of time
+    series due together at an output time, and ``resumed`` is whether the run
     continues from the latest snapshot, already written at its start time.
     """
 
@@ -179,18 +172,15 @@ class OutputWriter:
         outputs: Outputs,
         mesh: Mesh,
         equations: Sequence[Equation],
-        state: State,
-        time: float,
+        inputs: Mapping[str, torch.Tensor],
         due: Iterable[Collection[str]],
         resumed: bool,
     ) -> None:
         self._outputs = outputs
         self._mesh = mesh
-        self._equations = tuple(equations)
-        self._equation_names = {e.variable: e.name for e in self._equations}
+        self._equation_names = {e.variable: e.name for e in equations}
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
-        input_names = self._input_names()
         self._series = {
             name: _SeriesWriter(outputs.path / f"{name}.h5", series)
             for name, series in outputs.time_series.items()
@@ -205,10 +195,18 @@ class OutputWriter:
                     for name in sorted(names)
                     for request, value in outputs.time_series[name].requests.items()
                 },
-                input_names,
+                mesh,
+                name=f"time series {', '.join(sorted(names))}",
             )
             for names in sets
         }
+        for names, plan in self._plans.items():
+            missing = sorted(plan.input_names - inputs.keys())
+            if missing:
+                raise ValueError(
+                    f"the time series {', '.join(sorted(names))} read inputs the run "
+                    f"does not bind: {', '.join(missing)}"
+                )
         self.resumed = resumed
         path = outputs.path
         indices = _snapshot_indices(path)
@@ -217,7 +215,7 @@ class OutputWriter:
             with h5py.File(_latest_snapshot_path(path), "r") as snapshot:
                 latest_step = int(_number(snapshot.attrs, "step"))
             plan = self._plans[frozenset(self._series)]
-            results = plan.evaluate(self._inputs(state, time))
+            results = plan.evaluate(**inputs)
             for series in self._series.values():
                 series.check(results)
             if self._writes:
@@ -237,16 +235,21 @@ class OutputWriter:
                 )
 
     def sample(
-        self, names: Collection[str], state: State, time: float, step: int
+        self,
+        names: Collection[str],
+        inputs: Mapping[str, torch.Tensor],
+        time: float,
+        step: int,
     ) -> None:
         """Buffer the results of chosen time series, at an output time of theirs.
 
         ``names`` are those of the time series, one of the sets given as due, and
-        ``state`` is the live state, which the requests read but never keep.
+        ``inputs`` are those the run binds, holding the live state, which the
+        requests read but never keep.
         """
         if not names:
             return
-        results = self._plans[frozenset(names)].evaluate(self._inputs(state, time))
+        results = self._plans[frozenset(names)].evaluate(**inputs)
         for name in names:
             self._series[name].sample(results, time, step)
 
@@ -300,27 +303,6 @@ class OutputWriter:
         self._index += 1
         for series in self._series.values():
             series.clear()
-
-    def _input_names(self) -> set[str]:
-        provided = {"state", "time", "equations"}
-        provided |= {f"{variable}_spectral" for variable in self._equation_names}
-        constants = self._outputs.constants.keys()
-        clashes = sorted(provided & constants)
-        if clashes:
-            raise ValueError(
-                f"constants named like inputs the run provides: {', '.join(clashes)}"
-            )
-        return provided | constants
-
-    def _inputs(self, state: State, time: float) -> dict[str, object]:
-        inputs: dict[str, object] = {
-            **self._outputs.constants,
-            "state": state,
-            "time": time,
-            "equations": self._equations,
-        }
-        inputs |= {f"{variable}_spectral": t for variable, t in state.items()}
-        return inputs
 
 
 class _SeriesWriter:
@@ -479,18 +461,34 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
 class OfflineSnapshot:
     """A snapshot loaded by the offline pass, to which diagnostics are written.
 
-    ``state``, ``stochastic_processes``, ``time`` and ``step`` are those of the
-    loaded snapshot, and ``path`` is its file.
+    ``state``, ``stochastic_processes``, ``time``, ``step`` and ``time_step``, the time
+    step proposed from the state, are those of the loaded snapshot, and ``path`` is its
+    file. ``inputs`` binds the names a run binds, for a plan: each variable, ``time``
+    and ``time_step`` as 0-D tensors on the mesh's device and in its dtype, and the
+    values of each stochastic process.
     """
 
     def __init__(
-        self, path: Path, snapshot: Snapshot, commit: str, writes: bool
+        self, path: Path, snapshot: Snapshot, mesh: Mesh, commit: str, writes: bool
     ) -> None:
         self.path = path
         self.state = snapshot.state
         self.stochastic_processes = snapshot.stochastic_processes
         self.time = snapshot.time
         self.step = snapshot.step
+        self.time_step = snapshot.time_step
+        scalars = {"time": snapshot.time, "time_step": snapshot.time_step}
+        self.inputs: dict[str, torch.Tensor] = {
+            **snapshot.state,
+            **{
+                name: torch.tensor(value, dtype=mesh.dtype, device=mesh.device)
+                for name, value in scalars.items()
+            },
+            **{
+                name: saved["values"]
+                for name, saved in snapshot.stochastic_processes.items()
+            },
+        }
         self._commit = commit
         self._writes = writes
         self._held = _diagnostic_names(path)
@@ -547,7 +545,7 @@ def snapshots(
     writes = mesh.decomposition.rank == 0
     commit = code_commit()
     for path in paths:
-        yield OfflineSnapshot(path, load_snapshot(path, mesh), commit, writes)
+        yield OfflineSnapshot(path, load_snapshot(path, mesh), mesh, commit, writes)
 
 
 def _diagnostic_names(path: Path) -> set[str]:

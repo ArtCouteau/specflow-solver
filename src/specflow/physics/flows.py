@@ -5,9 +5,10 @@ from collections.abc import Mapping
 
 import torch
 
+from specflow.expressions import Input, evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.shells import Shells
-from specflow.physics.spectra import energy_spectrum
+from specflow.physics.spectra import EnergySpectrum
 
 
 def diffusion_1d_physical(
@@ -99,7 +100,8 @@ def random_velocity_spectral(
     resolved = (mesh.derivative_wavenumbers == mesh.wavenumbers).all(dim=0)
     resolved.logical_and_(mesh.wavenumbers_squared != 0)
     velocity_spectral = mesh.project(noise_spectral.mul_(resolved))
-    current = energy_spectrum(shells, velocity_spectral)
+    spectrum_expression = EnergySpectrum(Input("velocity"), shells)
+    current = evaluate(spectrum_expression, mesh, velocity=velocity_spectral)
     empty = (current == 0).logical_and_(spectrum > 0).cpu()
     starved = [shell for shell in range(count) if bool(empty[shell].item())]
     if starved:

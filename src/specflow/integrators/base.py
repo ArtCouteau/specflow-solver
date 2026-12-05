@@ -9,12 +9,13 @@ never becomes the controller's time step.
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import torch
 
 from specflow.equation import Equation
 from specflow.integrators.controllers import TimeStepController
+from specflow.mesh import Mesh
 from specflow.terms import State
 
 LANDING_TOLERANCE = 1e-10
@@ -35,8 +36,10 @@ class Integrator(ABC):
     @abstractmethod
     def setup(
         self,
+        mesh: Mesh,
         equations: Sequence[Equation],
         state: dict[str, torch.Tensor],
+        stochastic_processes: Mapping[str, torch.Tensor],
         initial_time_step: float | None = None,
         *,
         time: float = 0.0,
@@ -44,11 +47,15 @@ class Integrator(ABC):
     ) -> None:
         """Bind ``state`` and propose the first time step from it.
 
-        Allocates the stage buffers once and resets the controller.
+        Builds the plans of the equations and allocates the stage buffers once, and
+        resets the controller.
 
         Args:
+            mesh: The mesh of the state, given to every plan.
             equations: The equations evolving the state.
             state: The state whose tensors every step advances in place.
+            stochastic_processes: The values of each stochastic process, by name,
+                which every step reads as they are when it starts.
             initial_time_step: The first time step, in place of the controller's.
             time: The time of ``state``, which an error message names.
             step: The index of the step reaching ``state``, which an error message

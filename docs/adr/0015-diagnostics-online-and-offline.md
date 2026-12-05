@@ -1,5 +1,5 @@
 ---
-Status: accepted, supersedes ADR-0008, amended by ADR-0017 and ADR-0019
+Status: superseded by ADR-0018
 ---
 
 # Diagnostics are plain functions, evaluated online and offline

@@ -8,9 +8,11 @@ axes.
 
 import math
 from dataclasses import dataclass, field
+from typing import override
 
 import torch
 
+from specflow.expressions import Expression, Operation
 from specflow.mesh import Mesh
 
 
@@ -46,28 +48,86 @@ class Shells:
         )
 
 
-def shell_wavenumbers(shells: Shells) -> torch.Tensor:
-    r"""Return the shell centres $\kappa_m$."""
-    return shells.wavenumbers
+@dataclass(frozen=True)
+class ShellSum(Operation):
+    r"""The spectrum $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} f(n)$.
+
+    It bins the Parseval sum of one value per wavenumber, which must satisfy
+    $f(-n) = f(n)$, into the shells, so that its shell integral is the Parseval sum.
+    """
+
+    field_spectral: Expression
+    shells: Shells
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        totals = mesh.decomposition.binned_sum(
+            field_spectral * mesh.parseval_weights,
+            self.shells.indices,
+            len(self.shells.wavenumbers),
+        )
+        return totals.div_(self.shells.width)
 
 
-def shell_counts(shells: Shells) -> torch.Tensor:
-    """Return the number of modes in each shell, over the full set of wavenumbers."""
-    return shells.counts
+@dataclass(frozen=True)
+class ShellIntegral(Operation):
+    r"""The shell integral $\sum_m B(\kappa_m) \, \Delta\kappa$ of a spectrum.
+
+    It is the mean the spectrum splits.
+    """
+
+    spectrum: Expression
+    shells: Shells
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum.sum(dim=-1).mul_(self.shells.width)
 
 
-def flux(shells: Shells, spectrum: torch.Tensor) -> torch.Tensor:
-    r"""Return the flux $\Pi(\kappa_m) = -\sum_{m' \le m} B(\kappa_{m'})\,\Delta\kappa$.
+@dataclass(frozen=True)
+class SpectralFlux(Operation):
+    r"""The flux $\Pi(\kappa_m) = -\sum_{m' \le m} B(\kappa_{m'})\,\Delta\kappa$.
 
     $B$ is a budget spectrum. The value of shell $m$ belongs to its upper edge
     $(m + \tfrac12) \, \Delta\kappa$, and is positive outward.
     """
-    return spectrum.cumsum(dim=-1).mul_(-shells.width)
+
+    spectrum: Expression
+    shells: Shells
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum.cumsum(dim=-1).mul_(-self.shells.width)
 
 
-def shell_integral(shells: Shells, spectrum: torch.Tensor) -> torch.Tensor:
-    r"""Return the shell integral $\sum_m B(\kappa_m) \, \Delta\kappa$ of a spectrum.
+@dataclass(frozen=True)
+class WithoutShellZero(Operation):
+    r"""The values of the shells $m \ge 1$ of a spectrum, without the mean's shell 0."""
 
-    It is the mean the spectrum splits.
-    """
-    return spectrum.sum(dim=-1).mul_(shells.width)
+    spectrum: Expression
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum[..., 1:]
+
+
+@dataclass(frozen=True)
+class ShellWavenumbers(Operation):
+    r"""The shell centres $\kappa_m$."""
+
+    shells: Shells
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        return self.shells.wavenumbers
+
+
+@dataclass(frozen=True)
+class ShellCounts(Operation):
+    """The number of modes in each shell, over the full set of wavenumbers."""
+
+    shells: Shells
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        return self.shells.counts

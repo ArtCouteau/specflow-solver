@@ -1,11 +1,14 @@
 """The exact removal of aliasing errors from quadratic products."""
 
-import math
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import override
 
-import torch
-
+from specflow.expressions import Composite, Expression
 from specflow.mesh import Mesh
+from specflow.numerics.operations import SphericalMask, ToPhysical, ToSpectral
+
+type Flux = Callable[[Expression, Expression], Expression]
 
 
 class TwoThirdsDealiasing:
@@ -16,26 +19,36 @@ class TwoThirdsDealiasing:
     """
 
     def __init__(self, mesh: Mesh) -> None:
-        self._decomposition = mesh.decomposition
-        integers = mesh.wavenumbers.mul(mesh.length / (2 * math.pi)).round_()
-        integers_squared = integers.square_().sum(dim=0)
-        self._mask = (9 * integers_squared < mesh.points**2).to(mesh.dtype)
+        self._radius = mesh.points / 3
 
     def product(
-        self,
-        operation: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
-        first_spectral: torch.Tensor,
-        second_spectral: torch.Tensor,
-    ) -> torch.Tensor:
+        self, flux: Flux, first_spectral: Expression, second_spectral: Expression
+    ) -> Expression:
         """Return the dealiased quadratic product of two spectral fields.
 
-        ``operation`` takes the two factors in physical space and returns their
-        product. A tensor passed as both factors is transformed once.
+        ``flux`` builds the product of the two factors in physical space. A field
+        passed as both factors is transformed once, the two transforms being equal
+        expressions.
         """
-        first_physical = self._decomposition.to_physical(first_spectral)
-        if second_spectral is first_spectral:
-            second_physical = first_physical
-        else:
-            second_physical = self._decomposition.to_physical(second_spectral)
-        product_physical = operation(first_physical, second_physical)
-        return self._decomposition.to_spectral(product_physical).mul_(self._mask)
+        return DealiasedProduct(first_spectral, second_spectral, flux, self._radius)
+
+
+@dataclass(frozen=True)
+class DealiasedProduct(Composite):
+    """A quadratic product of two spectral fields, truncated to $|n| < r$.
+
+    ``flux`` builds the product of the factors at the mesh points, and $r$ is
+    ``radius``.
+    """
+
+    first_spectral: Expression
+    second_spectral: Expression
+    flux: Flux
+    radius: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        first_physical = ToPhysical(self.first_spectral)
+        second_physical = ToPhysical(self.second_spectral)
+        product_physical = self.flux(first_physical, second_physical)
+        return ToSpectral(product_physical) * SphericalMask(self.radius)

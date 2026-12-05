@@ -20,13 +20,15 @@ import h5py
 import numpy as np
 
 from specflow.equation import Equation
+from specflow.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Project
 from specflow.outputs import Outputs, TimeSeries, code_commit
-from specflow.physics import energetics, flows
-from specflow.processing.evaluation import Request
+from specflow.physics import flows
+from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
 from specflow.terms import AdvectionDivergenceForm, Diffusion
 
@@ -49,15 +51,15 @@ def run(directory: Path) -> np.ndarray:
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
         AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
-    requests: dict[str, Request] = {
-        "energy": energetics.kinetic_energy,
-        "enstrophy": energetics.enstrophy,
-        "dissipation_rate": energetics.dissipation_rate,
+    equation = Equation("momentum", "velocity", terms, projection=Project)
+    velocity = Input("velocity")
+    requests: dict[str, Expression] = {
+        "energy": KineticEnergy(velocity),
+        "enstrophy": Enstrophy(velocity),
+        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
     }
-    constants = {"mesh": mesh, "viscosity": VISCOSITY}
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
-    outputs = Outputs(directory, END, time_series, constants)
+    outputs = Outputs(directory, END, time_series)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)

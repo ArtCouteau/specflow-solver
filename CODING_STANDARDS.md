@@ -21,7 +21,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 
 ## Tests
 
-- A test compares with a benchmark, or checks an operator, term or diagnostic against a closed form, a conservation law or an identity (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). A new term or operator joins the parameter lists of `tests/test_term_invariants.py`. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
+- A test compares with a benchmark, or checks an operation, composite or term against a closed form, a conservation law or an identity (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). A new term or operation joins the parameter lists of `tests/test_term_invariants.py`. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
 
 ## Docstrings
 

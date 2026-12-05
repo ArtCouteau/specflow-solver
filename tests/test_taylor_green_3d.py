@@ -9,16 +9,18 @@ import pytest
 import torch
 
 from specflow.equation import Equation
+from specflow.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Project
 from specflow.outputs import (
     Outputs,
     TimeSeries,
 )
-from specflow.physics import energetics, flows
-from specflow.processing.evaluation import Request
+from specflow.physics import flows
+from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
 from specflow.terms import AdvectionDivergenceForm, Diffusion
 
@@ -78,21 +80,21 @@ def make_equation(mesh: Mesh) -> Equation:
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
         AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    return Equation("momentum", "velocity", terms, projection=mesh.project)
+    return Equation("momentum", "velocity", terms, projection=Project)
 
 
 def run_taylor_green_3d(
     points: int, end: float, path: Path, device: torch.device
 ) -> dict[str, torch.Tensor]:
     mesh = make_mesh(points, device)
-    requests: dict[str, Request] = {
-        "energy": energetics.kinetic_energy,
-        "dissipation_rate": energetics.dissipation_rate,
-        "enstrophy": energetics.enstrophy,
+    velocity = Input("velocity")
+    requests: dict[str, Expression] = {
+        "energy": KineticEnergy(velocity),
+        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
+        "enstrophy": Enstrophy(velocity),
     }
-    constants = {"mesh": mesh, "viscosity": VISCOSITY}
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
-    outputs = Outputs(path, END, time_series, constants)
+    outputs = Outputs(path, END, time_series)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [make_equation(mesh)], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)

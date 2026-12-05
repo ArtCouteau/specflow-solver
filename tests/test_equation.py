@@ -5,10 +5,12 @@ from typing import override
 import torch
 
 from specflow.equation import Equation
+from specflow.expressions import Expression, Input, evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Project
 from specflow.physics.stochastic import StochasticProcess
-from specflow.terms import Diffusion, NonlinearTerm, State
+from specflow.terms import Diffusion, NonlinearTerm
 
 TOLERANCE = 1e-12
 
@@ -29,15 +31,13 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
     assert (actual - expected).abs().max().item() <= TOLERANCE * scale
 
 
+def time_tensor(mesh: Mesh, time: float) -> torch.Tensor:
+    return torch.tensor(time, dtype=mesh.dtype, device=mesh.device)
+
+
 class Source(NonlinearTerm):
-    def __init__(
-        self,
-        variable: str,
-        source_spectral: torch.Tensor,
-        components: tuple[int, ...] = (),
-    ) -> None:
+    def __init__(self, variable: str, components: tuple[int, ...] = ()) -> None:
         self.variable = variable
-        self.source_spectral = source_spectral
         self.components = components
 
     @property
@@ -56,8 +56,10 @@ class Source(NonlinearTerm):
         return ()
 
     @override
-    def contribution(self, state: State, time: float) -> torch.Tensor:
-        return self.source_spectral * (1.0 + time) + state[self.variable] ** 2
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
+        return Input("source") * (1.0 + time) + state[self.variable] ** 2
 
 
 def test_diffusion_contribution_is_minus_diffusivity_times_k_squared() -> None:
@@ -65,45 +67,64 @@ def test_diffusion_contribution_is_minus_diffusivity_times_k_squared() -> None:
     scalar_spectral = random_spectral(mesh)
     equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3)])
 
-    contributions = equation.contributions({"scalar": scalar_spectral}, 0.0)
+    contributions = equation.contributions({"scalar": Input("scalar")}, Input("time"))
 
     expected = -0.3 * mesh.wavenumbers_squared * scalar_spectral
     assert list(contributions) == ["diffusion"]
-    assert_close(contributions["diffusion"], expected)
+    actual = evaluate(contributions["diffusion"], mesh, scalar=scalar_spectral)
+    assert_close(actual, expected)
 
 
 def test_contributions_sum_to_the_tendency() -> None:
     mesh = make_mesh(16, 1)
-    scalar_spectral = random_spectral(mesh)
-    source = Source("scalar", random_spectral(mesh, seed=1))
+    source = Source("scalar")
     equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3), source])
-    state = {"scalar": scalar_spectral}
-    nonlinear_spectral = torch.full_like(scalar_spectral, math.nan)
+    state, time = {"scalar": Input("scalar")}, Input("time")
+    inputs = {
+        "scalar": random_spectral(mesh),
+        "source": random_spectral(mesh, seed=1),
+        "time": time_tensor(mesh, 0.5),
+    }
 
-    equation.nonlinear_tendency(state, 0.5, nonlinear_spectral)
+    nonlinear = equation.nonlinear_tendency(state, time)
+    contributions = equation.contributions(state, time)
 
-    tendency_spectral = equation.linear_operator * scalar_spectral + nonlinear_spectral
-    contributions = equation.contributions(state, 0.5)
-    assert_close(sum(contributions.values(), torch.zeros(())), tendency_spectral)
-    assert_close(nonlinear_spectral, source.contribution(state, 0.5))
+    tendency = equation.linear_operator() * state["scalar"] + nonlinear
+    total = sum(
+        (evaluate(c, mesh, **inputs) for c in contributions.values()), torch.zeros(())
+    )
+    assert_close(total, evaluate(tendency, mesh, **inputs))
+    assert_close(
+        evaluate(nonlinear, mesh, **inputs),
+        evaluate(source.contribution(state, time), mesh, **inputs),
+    )
 
 
 def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() -> None:
     mesh = make_mesh(8, 2)
     velocity_spectral = random_spectral(mesh, 2)
-    source = Source("velocity", random_spectral(mesh, 2, seed=1), (2,))
+    source = Source("velocity", (2,))
     diffusion = Diffusion(mesh, "velocity", 0.3, components=(2,))
-    equation = Equation(
-        "momentum", "velocity", [diffusion, source], projection=mesh.project
+    equation = Equation("momentum", "velocity", [diffusion, source], projection=Project)
+    state, time = {"velocity": Input("velocity")}, Input("time")
+    inputs = {
+        "velocity": velocity_spectral,
+        "source": random_spectral(mesh, 2, seed=1),
+        "time": time_tensor(mesh, 0.0),
+    }
+
+    nonlinear_spectral = evaluate(
+        equation.nonlinear_tendency(state, time), mesh, **inputs
     )
-    state = {"velocity": velocity_spectral}
-    nonlinear_spectral = torch.empty_like(velocity_spectral)
+    contributions = {
+        name: evaluate(contribution, mesh, **inputs)
+        for name, contribution in equation.contributions(state, time).items()
+    }
 
-    equation.nonlinear_tendency(state, 0.0, nonlinear_spectral)
-    contributions = equation.contributions(state, 0.0)
-
-    expected_source = mesh.project(source.contribution(state, 0.0))
-    expected_diffusion = mesh.project(diffusion.multiplier * velocity_spectral)
+    source_spectral = evaluate(source.contribution(state, time), mesh, **inputs)
+    multiplier = evaluate(diffusion.multiplier, mesh)
+    expected_source = mesh.project(source_spectral)
+    expected_diffusion = mesh.project(multiplier * velocity_spectral)
     assert_close(nonlinear_spectral, expected_source)
     assert_close(contributions["source"], expected_source)
     assert_close(contributions["diffusion"], expected_diffusion)

@@ -1,16 +1,15 @@
 """Transport by the velocity, in each of its forms."""
 
 from collections.abc import Mapping, Sequence
-from functools import partial
 from typing import override
 
-import torch
-
+from specflow.expressions import Expression
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.operations import Divergence
 from specflow.physics.stochastic import StochasticProcess
-from specflow.physics.transport import momentum_flux, scalar_flux
-from specflow.terms.base import NonlinearTerm, State
+from specflow.physics.transport import MomentumFlux, ScalarFlux
+from specflow.terms.base import NonlinearTerm
 
 
 class Advection(NonlinearTerm):
@@ -62,18 +61,16 @@ class AdvectionDivergenceForm(Advection):
     """
 
     @override
-    def contribution(self, state: State, time: float) -> torch.Tensor:
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
         velocity_spectral = state[self._velocity]
         if self._variable == self._velocity:
             flux_spectral = self._dealiasing.product(
-                partial(momentum_flux, self._mesh),
-                velocity_spectral,
-                velocity_spectral,
+                MomentumFlux, velocity_spectral, velocity_spectral
             )
         else:
             flux_spectral = self._dealiasing.product(
-                partial(scalar_flux, self._mesh),
-                state[self._variable],
-                velocity_spectral,
+                ScalarFlux, state[self._variable], velocity_spectral
             )
-        return self._mesh.divergence(flux_spectral).neg_()
+        return -Divergence(flux_spectral)

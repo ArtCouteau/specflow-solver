@@ -2,11 +2,13 @@ import math
 
 import torch
 
+from specflow.expressions import Expression, Input, Plan
 from specflow.mesh import Mesh
-from specflow.numerics import operators
 from specflow.numerics.decomposition import SerialDecomposition
-from specflow.physics import energetics, flows, kinematics
-from specflow.processing.evaluation import Request, apply, evaluate, variable
+from specflow.numerics.operations import Plane, ToPhysical
+from specflow.physics import flows
+from specflow.physics.energetics import DissipationPhysical, EnstrophyPhysical
+from specflow.physics.kinematics import VelocityGradientPhysical, VorticitySpectral
 
 POINTS = 8
 VISCOSITY = 0.01
@@ -17,23 +19,23 @@ INDEX = 3
 def test_the_planes_of_the_3d_taylor_green_vortex_match_their_closed_forms() -> None:
     mesh = Mesh(POINTS, 2 * math.pi, 3, SerialDecomposition(POINTS, 3))
     velocity_physical = flows.taylor_green_3d_physical(mesh)
-    fields: dict[str, Request] = {
-        "velocity": apply(operators.to_physical, variable("velocity")),
-        "vorticity": apply(operators.to_physical, kinematics.vorticity_spectral),
-        "dissipation": energetics.dissipation_physical,
-        "enstrophy": energetics.enstrophy_physical,
+    velocity = Input("velocity")
+    vorticity_physical = ToPhysical(VorticitySpectral(velocity))
+    fields: dict[str, Expression] = {
+        "velocity": ToPhysical(velocity),
+        "vorticity": vorticity_physical,
+        "dissipation": DissipationPhysical(
+            VelocityGradientPhysical(velocity), VISCOSITY
+        ),
+        "enstrophy": EnstrophyPhysical(vorticity_physical),
     }
     requests = {
-        f"{name}_plane": apply(operators.plane, field, axis=AXIS, index=INDEX)
+        f"{name}_plane": Plane(field, axis=AXIS, index=INDEX)
         for name, field in fields.items()
     }
-    inputs = {
-        "mesh": mesh,
-        "viscosity": VISCOSITY,
-        "velocity_spectral": mesh.decomposition.to_spectral(velocity_physical),
-    }
+    plan = Plan(requests, mesh, name="planes")
 
-    planes = evaluate(requests, inputs)
+    planes = plan.evaluate(velocity=mesh.decomposition.to_spectral(velocity_physical))
 
     sin_x, sin_y, sin_z = torch.sin(mesh.coordinates).select(AXIS + 1, INDEX)
     cos_x, cos_y, cos_z = torch.cos(mesh.coordinates).select(AXIS + 1, INDEX)
