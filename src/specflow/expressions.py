@@ -201,10 +201,11 @@ type _Node = Input | Operation
 class Plan:
     """The ordered, merged nodes of named requests, evaluated in one pass.
 
-    The plan expands every composite with the mesh, merges equal nodes and orders the
-    nodes depth first in request order, each just before its first reader. A pass
-    frees each operation after its last reader unless it is requested. The plan logs
-    ``description()`` once, when built, at ``log_level``.
+    The plan expands every composite with the mesh, leaving out any operand its
+    expansion does not read, merges equal nodes and orders the nodes depth first in
+    request order, each just before its first reader. A pass frees each operation
+    after its last reader unless it is requested. The plan logs ``description()``
+    once, when built, at ``log_level``.
 
     Raises:
         TypeError: A request holds an expression that is neither an input, an
@@ -280,16 +281,16 @@ class Plan:
         return "\n".join(lines)
 
     def _visit(self, expression: Expression, label: str | None, scope: "_Scope") -> int:
-        known = scope.known.get(id(expression))
-        if known is not None:
-            return known[1]
+        deferred = scope.operands.get(id(expression))
+        if deferred is not None:
+            return self._visit(*deferred)
         visited = scope.visited.get(id(expression))
         if visited is not None:
             return visited[1]
         if isinstance(expression, Composite):
             inner = _Scope(
                 {
-                    id(operand): (operand, self._visit(operand, label, scope))
+                    id(operand): (operand, label, scope)
                     for _, operand in _operand_fields(expression)
                 },
                 {},
@@ -363,7 +364,7 @@ def evaluate(
 
 @dataclass(frozen=True)
 class _Scope:
-    known: dict[int, tuple[Expression, int]]
+    operands: dict[int, tuple[Expression, str | None, "_Scope"]]
     visited: dict[int, tuple[Expression, int]]
 
 
