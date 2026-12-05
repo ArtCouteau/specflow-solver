@@ -93,9 +93,9 @@ _Avoid_: solver
 One integration of a simulation up to an end time: a fresh run from an initial state at time 0, or a resumed run from the latest snapshot.
 _Avoid_: restart, job
 
-**Time-step controller**:
-The rule that proposes each time step from the state: a fixed time step, or one set by a CFL number.
-_Avoid_: time stepper, step-size control
+**Time-step limiter**:
+A rule that bounds each time step from the state: a fixed time step, or one set by a CFL number or a diffusion number. The integrator takes the smallest bound of its limiters.
+_Avoid_: time-step controller, time stepper, step-size control
 
 **Landing tolerance**:
 The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
