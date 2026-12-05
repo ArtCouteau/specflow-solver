@@ -6,13 +6,14 @@ never reaches the controller, so it never becomes the controller's time step.
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import override
 
-import torch
-
+from specflow.expressions import Expression
 from specflow.mesh import Mesh
-from specflow.terms import State
+from specflow.numerics.averages import Maximum
+from specflow.numerics.operations import Absolute, ComponentSum, ToPhysical
 
 
 class TimeStepController(ABC):
@@ -28,8 +29,19 @@ class TimeStepController(ABC):
         """
 
     @abstractmethod
-    def propose(self, state: State) -> float:
-        """Return the time step of the next step, from the current state."""
+    def quantities(self, state: Mapping[str, Expression]) -> dict[str, Expression]:
+        """Return the expressions the proposals read, by name.
+
+        ``state`` holds the expression of each variable, by name.
+        """
+
+    @abstractmethod
+    def propose(self, quantities: Mapping[str, float]) -> float:
+        """Return the time step of the next step.
+
+        ``quantities`` holds the value at the current state of each expression that
+        ``quantities`` returns, by name.
+        """
 
     @property
     @abstractmethod
@@ -52,7 +64,11 @@ class FixedTimeStep(TimeStepController):
         pass
 
     @override
-    def propose(self, state: State) -> float:
+    def quantities(self, state: Mapping[str, Expression]) -> dict[str, Expression]:
+        return {}
+
+    @override
+    def propose(self, quantities: Mapping[str, float]) -> float:
         return self.value
 
     @property
@@ -113,8 +129,13 @@ class CFLTimeStep(TimeStepController):
         self._cfl_number = None
 
     @override
-    def propose(self, state: State) -> float:
-        speed = self._speed(state[self.variable])
+    def quantities(self, state: Mapping[str, Expression]) -> dict[str, Expression]:
+        speeds_physical = ComponentSum(Absolute(ToPhysical(state[self.variable])))
+        return {"largest_speed": Maximum(speeds_physical)}
+
+    @override
+    def propose(self, quantities: Mapping[str, float]) -> float:
+        speed = quantities["largest_speed"] / self.mesh.spacing
         if self._cfl_number is not None:
             cfl_number = self._time_step * speed
             if cfl_number * self.max_growth > self.target:
@@ -123,12 +144,6 @@ class CFLTimeStep(TimeStepController):
                 self._time_step *= self.max_growth
         self._cfl_number = self._time_step * speed
         return self._time_step
-
-    def _speed(self, velocity_spectral: torch.Tensor) -> float:
-        mesh = self.mesh
-        velocity_physical = mesh.decomposition.to_physical(velocity_spectral)
-        speed_physical = velocity_physical.abs_().sum(dim=-mesh.dimension - 1)
-        return mesh.decomposition.max(speed_physical).max().item() / mesh.spacing
 
 
 def _check_positive(name: str, value: float) -> None:
