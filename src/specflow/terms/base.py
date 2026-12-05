@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 
 import torch
 
-from specflow.stochastic import StochasticProcess
+from specflow.physics.stochastic import StochasticProcess
 
 type State = Mapping[str, torch.Tensor]
 

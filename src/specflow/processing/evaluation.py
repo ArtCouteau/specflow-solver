@@ -1,11 +1,12 @@
-"""The evaluation of named requests of processing functions, in one pass.
+"""The evaluation of named requests of diagnostic functions, in one pass.
 
-A request is a public function of the processing modules, an ``Expression`` built by
-``apply`` or a ``Variable``. Each parameter of a function before ``*`` is filled by its
-name: with an input, then a function, then one conversion between physical and spectral
-space, ``x_physical`` from ``x_spectral`` or the reverse. The operator input,
-``field_physical``, ``field_spectral`` or ``spectrum``, is filled with the argument of
-``apply`` instead, and each parameter after ``*`` is an option, a literal.
+A request is a public function of the diagnostic modules, ``MODULES``, an
+``Expression`` built by ``apply`` or a ``Variable``. Each parameter of a function
+before ``*`` is filled by its name: with an input, then a function, then one conversion
+between physical and spectral space, ``x_physical`` from ``x_spectral`` or the
+reverse. The operator input, ``field_physical``, ``field_spectral`` or ``spectrum``, is
+filled with the argument of ``apply`` instead, and each parameter after ``*`` is an
+option, a literal.
 
 A node is an input's name or a function with its operator input and its options, sorted
 and with the defaults filled in; its canonical form reads like
@@ -22,20 +23,25 @@ from typing import Any, override
 
 import torch
 
-from specflow.processing import (
-    averages,
-    diagnostics,
-    distributions,
-    operators,
-    scales,
-    spectra,
-)
+from specflow.numerics import averages, distributions, operators, shells
+from specflow.physics import energetics, kinematics, scales, spectra
+from specflow.processing import contributions
 
 type Function = Callable[..., torch.Tensor]
 type Option = int | float | str | bool | tuple[Option, ...]
 type Request = Function | Expression | Variable
 
-MODULES = (averages, diagnostics, distributions, spectra, scales, operators)
+MODULES = (
+    averages,
+    kinematics,
+    energetics,
+    contributions,
+    distributions,
+    shells,
+    spectra,
+    scales,
+    operators,
+)
 OPERATOR_INPUTS = frozenset({"field_physical", "field_spectral", "spectrum"})
 CONVERSIONS = {"physical": "spectral", "spectral": "physical"}
 
@@ -108,7 +114,7 @@ class Plan:
 
     Raises:
         ValueError: A request is invalid, a name is defined twice across the
-            processing modules or a function is named like an input. Nothing about
+            diagnostic modules or a function is named like an input. Nothing about
             tensors is checked.
     """
 
@@ -158,7 +164,7 @@ class Plan:
         name = function.__name__
         if self._functions.get(name) is not function:
             raise ValueError(
-                f"{name!r} is not a public function of the processing modules"
+                f"{name!r} is not a public function of the diagnostic modules"
             )
         return name
 

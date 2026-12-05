@@ -3,19 +3,14 @@ import math
 import pytest
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics
-from specflow.processing.spectra import (
-    Shells,
-    budget_spectrum,
-    energy_spectrum,
-    flux,
-    shell_integral,
-)
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.shells import Shells, flux, shell_integral
+from specflow.physics import energetics
+from specflow.physics.spectra import budget_spectrum, energy_spectrum
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 POINTS = 12
 TOLERANCE = 1e-14
@@ -61,7 +56,7 @@ def shell_width(mesh: Mesh) -> float:
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     return Equation("momentum", "velocity", terms, projection=mesh.project)
 
@@ -79,8 +74,8 @@ def tendency_spectral(
 def energy_rate(
     mesh: Mesh, velocity_spectral: torch.Tensor, tendency_spectral: torch.Tensor
 ) -> torch.Tensor:
-    forward = diagnostics.kinetic_energy(mesh, velocity_spectral + tendency_spectral)
-    backward = diagnostics.kinetic_energy(mesh, velocity_spectral - tendency_spectral)
+    forward = energetics.kinetic_energy(mesh, velocity_spectral + tendency_spectral)
+    backward = energetics.kinetic_energy(mesh, velocity_spectral - tendency_spectral)
     return (forward - backward) / 2
 
 
@@ -116,8 +111,8 @@ def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> 
 
     spectrum = energy_spectrum(shells, velocity_spectral)
 
-    energy = diagnostics.kinetic_energy(mesh, velocity_spectral)
-    fluctuation = diagnostics.fluctuation_kinetic_energy(mesh, velocity_spectral)
+    energy = energetics.kinetic_energy(mesh, velocity_spectral)
+    fluctuation = energetics.fluctuation_kinetic_energy(mesh, velocity_spectral)
     total = spectrum.sum(-1) * shell_width(mesh)
     without_mean = spectrum[..., 1:].sum(-1) * shell_width(mesh)
     torch.testing.assert_close(total, energy, rtol=TOLERANCE, atol=0)
@@ -156,8 +151,8 @@ def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(
     mesh = make_mesh(dimension, length)
     velocity = velocity_spectral(mesh)
 
-    assert diagnostics.fluctuation_kinetic_energy(mesh, velocity) < (
-        diagnostics.kinetic_energy(mesh, velocity)
+    assert energetics.fluctuation_kinetic_energy(mesh, velocity) < (
+        energetics.kinetic_energy(mesh, velocity)
     )
     assert_sums_to_the_energies(mesh, velocity)
 
@@ -206,7 +201,7 @@ def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation(
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
-    dissipation = diagnostics.dissipation_rate(mesh, velocity, VISCOSITY)
+    dissipation = energetics.dissipation_rate(mesh, velocity, VISCOSITY)
     total = diffusion.sum(-1) * shell_width(mesh)
     assert_budget_close(total, -dissipation, dissipation)
 

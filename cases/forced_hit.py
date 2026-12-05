@@ -30,22 +30,29 @@ from pathlib import Path
 import h5py
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics import distributions, operators
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.shells import (
+    Shells,
+    flux,
+    shell_counts,
+    shell_integral,
+    shell_wavenumbers,
+)
 from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
-from specflow.processing import diagnostics, distributions, operators, scales, spectra
+from specflow.physics import energetics, flows, kinematics, scales, spectra
+from specflow.processing import contributions
 from specflow.processing.evaluation import Expression, Request, apply, variable
-from specflow.processing.spectra import Shells
 from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
+    AdvectionDivergenceForm,
     Diffusion,
-    DivergenceAdvection,
-    OrnsteinUhlenbeckForcing,
+    ForcingOrnsteinUhlenbeck,
 )
 
 LENGTH = 2 * math.pi
@@ -114,7 +121,7 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 def momentum(term: str) -> Expression:
     """Return the contribution of a term to the momentum equation."""
-    return apply(diagnostics.contribution_spectral, equation="momentum", term=term)
+    return apply(contributions.contribution_spectral, equation="momentum", term=term)
 
 
 def requests() -> dict[str, Request]:
@@ -122,17 +129,17 @@ def requests() -> dict[str, Request]:
     budgets = {
         term: apply(spectra.budget_spectrum, momentum(term)) for term in BUDGET_TERMS
     }
-    derivatives = diagnostics.longitudinal_derivatives_physical
+    derivatives = kinematics.longitudinal_derivatives_physical
     return {
-        "kinetic_energy": diagnostics.kinetic_energy,
-        "fluctuation_kinetic_energy": diagnostics.fluctuation_kinetic_energy,
-        "dissipation_rate": diagnostics.dissipation_rate,
-        "enstrophy": diagnostics.enstrophy,
+        "kinetic_energy": energetics.kinetic_energy,
+        "fluctuation_kinetic_energy": energetics.fluctuation_kinetic_energy,
+        "dissipation_rate": energetics.dissipation_rate,
+        "enstrophy": energetics.enstrophy,
         **{f"{term}_budget_spectrum": budget for term, budget in budgets.items()},
-        "injection_rate": apply(spectra.shell_integral, budgets["forcing"]),
-        "flux": apply(spectra.flux, budgets["advection"]),
-        "shell_wavenumbers": spectra.shell_wavenumbers,
-        "shell_counts": spectra.shell_counts,
+        "injection_rate": apply(shell_integral, budgets["forcing"]),
+        "flux": apply(flux, budgets["advection"]),
+        "shell_wavenumbers": shell_wavenumbers,
+        "shell_counts": shell_counts,
         "energy_spectrum": spectra.energy_spectrum,
         "longitudinal_derivative_moments": apply(
             distributions.raw_moments, derivatives
@@ -150,9 +157,9 @@ def planes() -> dict[str, Request]:
     """Return the requests of the planes time series, by dataset name."""
     fields: dict[str, Request] = {
         "velocity": apply(operators.to_physical, variable("velocity")),
-        "vorticity": apply(operators.to_physical, diagnostics.vorticity_spectral),
-        "dissipation": diagnostics.dissipation_physical,
-        "enstrophy": diagnostics.enstrophy_physical,
+        "vorticity": apply(operators.to_physical, kinematics.vorticity_spectral),
+        "dissipation": energetics.dissipation_physical,
+        "enstrophy": energetics.enstrophy_physical,
     }
     return {
         f"{name}_plane": apply(operators.plane, field) for name, field in fields.items()
@@ -213,8 +220,8 @@ def main() -> None:
     viscosity = derived_viscosity(mesh)
     terms = [
         Diffusion(mesh, "velocity", viscosity, components=(3,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
-        OrnsteinUhlenbeckForcing(
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        ForcingOrnsteinUhlenbeck(
             mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, FORCING_SEED
         ),
     ]

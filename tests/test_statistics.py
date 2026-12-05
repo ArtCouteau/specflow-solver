@@ -6,15 +6,16 @@ import h5py
 import pytest
 import torch
 
-from specflow import flows
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries, snapshots
-from specflow.processing.diagnostics import dissipation_rate, kinetic_energy
+from specflow.physics import flows
+from specflow.physics.energetics import dissipation_rate, kinetic_energy
+from specflow.physics.spectra import energy_spectrum
 from specflow.processing.evaluation import Request
-from specflow.processing.spectra import Shells, energy_spectrum
 from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion

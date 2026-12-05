@@ -7,11 +7,11 @@ from typing import override
 import torch
 
 from specflow.mesh import Mesh
-from specflow.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
+from specflow.physics.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
 from specflow.terms.base import NonlinearTerm, State
 
 
-class OrnsteinUhlenbeckForcing(NonlinearTerm):
+class ForcingOrnsteinUhlenbeck(NonlinearTerm):
     r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$.
 
     The forcing builds its own Ornstein-Uhlenbeck process, named ``forcing``, with

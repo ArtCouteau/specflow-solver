@@ -12,7 +12,7 @@ from specflow.equation import Equation, merge_reads, unique_processes
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, SavedProcesses
-from specflow.stochastic import StochasticProcess
+from specflow.physics.stochastic import StochasticProcess
 from specflow.terms import State
 
 logger = logging.getLogger(__name__)

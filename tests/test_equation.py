@@ -4,10 +4,10 @@ from typing import override
 
 import torch
 
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.stochastic import StochasticProcess
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.physics.stochastic import StochasticProcess
 from specflow.terms import Diffusion, NonlinearTerm, State
 
 TOLERANCE = 1e-12

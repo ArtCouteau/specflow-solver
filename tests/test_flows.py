@@ -4,10 +4,11 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow import flows
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing.spectra import Shells, energy_spectrum
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.shells import Shells
+from specflow.physics import flows
+from specflow.physics.spectra import energy_spectrum
 
 POINTS = 12
 TOLERANCE = 1e-14

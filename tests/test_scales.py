@@ -3,10 +3,11 @@ import math
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics, scales
-from specflow.processing.spectra import Shells, energy_spectrum
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.shells import Shells
+from specflow.physics import energetics, scales
+from specflow.physics.spectra import energy_spectrum
 
 POINTS = 12
 VISCOSITY = 0.01
@@ -29,8 +30,8 @@ def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
 
 def taylor_green_scalars(mesh: Mesh) -> tuple[torch.Tensor, torch.Tensor]:
     velocity = taylor_green_spectral(mesh)
-    energy = diagnostics.fluctuation_kinetic_energy(mesh, velocity)
-    return energy, diagnostics.dissipation_rate(mesh, velocity, VISCOSITY)
+    energy = energetics.fluctuation_kinetic_energy(mesh, velocity)
+    return energy, energetics.dissipation_rate(mesh, velocity, VISCOSITY)
 
 
 def assert_matches(actual: torch.Tensor, expected: float) -> None:

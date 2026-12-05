@@ -2,10 +2,10 @@ import math
 
 import torch
 
-from specflow import flows
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics, operators
+from specflow.numerics import operators
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.physics import energetics, flows, kinematics
 from specflow.processing.evaluation import Request, apply, evaluate, variable
 
 POINTS = 8
@@ -19,9 +19,9 @@ def test_the_planes_of_the_3d_taylor_green_vortex_match_their_closed_forms() -> 
     velocity_physical = flows.taylor_green_3d_physical(mesh)
     fields: dict[str, Request] = {
         "velocity": apply(operators.to_physical, variable("velocity")),
-        "vorticity": apply(operators.to_physical, diagnostics.vorticity_spectral),
-        "dissipation": diagnostics.dissipation_physical,
-        "enstrophy": diagnostics.enstrophy_physical,
+        "vorticity": apply(operators.to_physical, kinematics.vorticity_spectral),
+        "dissipation": energetics.dissipation_physical,
+        "enstrophy": energetics.enstrophy_physical,
     }
     requests = {
         f"{name}_plane": apply(operators.plane, field, axis=AXIS, index=INDEX)

@@ -3,8 +3,8 @@ import math
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
+from specflow.numerics.decomposition import SerialDecomposition
 
 DIMENSIONS = [1, 2, 3]
 

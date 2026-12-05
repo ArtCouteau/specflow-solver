@@ -1,6 +1,6 @@
 import torch
 
-from specflow import algebra
+from specflow.numerics import algebra
 
 
 def random_field(*shape: int, seed: int = 0) -> torch.Tensor:

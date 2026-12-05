@@ -1,14 +1,15 @@
 """Transport by the velocity, in each of its forms."""
 
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import override
 
 import torch
 
-from specflow import algebra
-from specflow.dealiasing import TwoThirdsDealiasing
 from specflow.mesh import Mesh
-from specflow.stochastic import StochasticProcess
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.physics.stochastic import StochasticProcess
+from specflow.physics.transport import momentum_flux, scalar_flux
 from specflow.terms.base import NonlinearTerm, State
 
 
@@ -53,7 +54,7 @@ class Advection(NonlinearTerm):
         return ()
 
 
-class DivergenceAdvection(Advection):
+class AdvectionDivergenceForm(Advection):
     r"""Advection in divergence form.
 
     The velocity advects itself, $-\partial_j (u_i u_j)$, and a scalar is advected as
@@ -65,21 +66,14 @@ class DivergenceAdvection(Advection):
         velocity_spectral = state[self._velocity]
         if self._variable == self._velocity:
             flux_spectral = self._dealiasing.product(
-                self._velocity_flux, velocity_spectral, velocity_spectral
+                partial(momentum_flux, self._mesh),
+                velocity_spectral,
+                velocity_spectral,
             )
         else:
             flux_spectral = self._dealiasing.product(
-                self._scalar_flux, state[self._variable], velocity_spectral
+                partial(scalar_flux, self._mesh),
+                state[self._variable],
+                velocity_spectral,
             )
         return self._mesh.divergence(flux_spectral).neg_()
-
-    def _velocity_flux(
-        self, first_physical: torch.Tensor, second_physical: torch.Tensor
-    ) -> torch.Tensor:
-        return algebra.outer(first_physical, second_physical, self._mesh.dimension)
-
-    def _scalar_flux(
-        self, scalar_physical: torch.Tensor, velocity_physical: torch.Tensor
-    ) -> torch.Tensor:
-        component_axis = -self._mesh.dimension - 1
-        return scalar_physical.unsqueeze(component_axis) * velocity_physical

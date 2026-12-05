@@ -23,35 +23,32 @@ from pathlib import Path
 import h5py
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.distributions import histogram, raw_moments
+from specflow.numerics.operators import plane, to_physical
+from specflow.numerics.shells import Shells, shell_counts, shell_wavenumbers
 from specflow.outputs import Outputs, TimeSeries
-from specflow.processing.diagnostics import (
-    contribution_spectral,
+from specflow.physics import flows
+from specflow.physics.energetics import (
     dissipation_physical,
     dissipation_rate,
     enstrophy,
     enstrophy_physical,
     kinetic_energy,
+)
+from specflow.physics.kinematics import (
     longitudinal_derivatives_physical,
     vorticity_spectral,
 )
-from specflow.processing.distributions import histogram, raw_moments
+from specflow.physics.spectra import budget_spectrum, energy_spectrum
+from specflow.processing.contributions import contribution_spectral
 from specflow.processing.evaluation import Expression, Request, apply, variable
-from specflow.processing.operators import plane, to_physical
-from specflow.processing.spectra import (
-    Shells,
-    budget_spectrum,
-    energy_spectrum,
-    shell_counts,
-    shell_wavenumbers,
-)
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
 LENGTH = 2 * math.pi
@@ -157,7 +154,7 @@ def main() -> None:
     mesh = Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 

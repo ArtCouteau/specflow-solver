@@ -11,8 +11,8 @@ import h5py
 import pytest
 import torch
 
+from specflow.numerics.distributions import standardized_moments
 from specflow.outputs import TIME_STATISTICS_NAME
-from specflow.processing.distributions import standardized_moments
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"

@@ -8,20 +8,19 @@ import h5py
 import pytest
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
 from specflow.outputs import (
     Outputs,
     TimeSeries,
 )
-from specflow.processing import diagnostics
+from specflow.physics import energetics, flows
 from specflow.processing.evaluation import Request
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
@@ -77,7 +76,7 @@ def make_mesh(points: int, device: torch.device) -> Mesh:
 def make_equation(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     return Equation("momentum", "velocity", terms, projection=mesh.project)
 
@@ -87,9 +86,9 @@ def run_taylor_green_3d(
 ) -> dict[str, torch.Tensor]:
     mesh = make_mesh(points, device)
     requests: dict[str, Request] = {
-        "energy": diagnostics.kinetic_energy,
-        "dissipation_rate": diagnostics.dissipation_rate,
-        "enstrophy": diagnostics.enstrophy,
+        "energy": energetics.kinetic_energy,
+        "dissipation_rate": energetics.dissipation_rate,
+        "enstrophy": energetics.enstrophy,
     }
     constants = {"mesh": mesh, "viscosity": VISCOSITY}
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}

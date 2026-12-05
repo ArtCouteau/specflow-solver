@@ -1,1 +1,1 @@
-"""Diagnostics, evaluated online and offline, and statistics over a window."""
+"""Physics-free analysis: the evaluation of requests and statistics over a window."""
