@@ -52,9 +52,11 @@ class Simulation:
     outputs writes a snapshot and evaluates every time series at time 0; a resumed run
     does neither at its starting time.
 
-    The run binds the inputs of every plan by name: each variable, ``time`` and
-    ``time_step`` (the integrator's proposed time step) as 0-D tensors on the mesh's
-    device and in its dtype, and the values of each stochastic process.
+    The run binds the inputs of every plan by name, anew at each evaluation: each
+    variable, ``time`` and ``time_step`` as 0-D tensors on the mesh's device and in its
+    dtype, and the values of each stochastic process. ``time_step`` is the time step
+    taken in the integrator's step plan and the integrator's proposed time step in
+    every other plan.
 
     Raises:
         ValueError: Two equations share a name or a variable, a term reads a key no
@@ -273,7 +275,7 @@ class Simulation:
             }
             stops = _stops(time, end, outputs.snapshot_interval, intervals, resumed)
             due = {stop.samples for stop in stops}
-            inputs = self._inputs(state, time, integrator.time_step)
+            inputs = self._inputs(integrator.state, time, integrator.time_step)
             writer = outputs.open(self.mesh, self.equations, inputs, due, resumed)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
@@ -285,11 +287,11 @@ class Simulation:
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
             if writer is not None and stop.samples:
-                inputs = self._inputs(state, time, integrator.time_step)
+                inputs = self._inputs(integrator.state, time, integrator.time_step)
                 writer.sample(stop.samples, inputs, time, step)
             if writer is not None and stop.snapshot:
                 proposed = integrator.time_step
-                writer.write(state, self._saved(), time, step, proposed)
+                writer.write(integrator.state, self._saved(), time, step, proposed)
                 wall = clock.perf_counter()
                 cfl_number = integrator.cfl_number
                 cfl = "" if cfl_number is None else f"CFL {cfl_number:.3g}, "
@@ -299,7 +301,7 @@ class Simulation:
                     f"{cfl}{per_step:.3g} s per step"
                 )
                 wall_start, step_start = wall, step
-        return state
+        return dict(integrator.state)
 
 
 def _check_end(time: float, end: float) -> None:
