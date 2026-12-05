@@ -55,8 +55,9 @@ class Simulation:
     The run binds the inputs of every plan by name, anew at each evaluation: each
     variable, ``time`` and ``time_step`` as 0-D tensors on the mesh's device and in its
     dtype, and the values of each stochastic process. ``time_step`` is the time step
-    taken in the integrator's step plan and the integrator's proposed time step in
-    every other plan.
+    taken in the integrator's step plan, the previous proposal in its bounds plan,
+    which precedes each proposal, NaN before the first, and the integrator's proposed
+    time step in every other plan.
 
     Raises:
         ValueError: Two equations share a name or a variable, a term reads a key no

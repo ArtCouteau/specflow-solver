@@ -2,12 +2,13 @@
 
 An integrator builds, once at ``setup``, the plan ``step`` of the state after a step,
 from the expressions its scheme returns, and the plan ``bounds`` of the quantities its
-controller reads, when it reads any. Each step evaluates the step plan once and
-replaces the state with its outputs, never modifying a tensor. It takes the time step
-its controller proposed from the current state, or is shortened to land exactly on the
-stop time when that is within the proposal times one plus ``LANDING_TOLERANCE``. A
-shortened step is never handed to the controller, so it never becomes the controller's
-time step.
+controller reads, when it reads any. The bounds plan precedes each proposal and reads
+the previous proposal as ``time_step``, NaN before the first. Each step evaluates the
+step plan once and replaces the state with its outputs, never modifying a tensor. It
+takes the time step its controller proposed from the current state, or is shortened to
+land exactly on the stop time when that is within the proposal times one plus
+``LANDING_TOLERANCE``. A shortened step is never handed to the controller, so it never
+becomes the controller's time step.
 """
 
 import math
