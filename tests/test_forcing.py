@@ -3,19 +3,15 @@ import math
 import pytest
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics
-from specflow.processing.spectra import (
-    Shells,
-    budget_spectrum,
-    energy_spectrum,
-    shell_integral,
-)
-from specflow.stochastic import StochasticProcess
-from specflow.terms import Diffusion, DivergenceAdvection, OrnsteinUhlenbeckForcing
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.shells import Shells, shell_integral
+from specflow.physics import energetics
+from specflow.physics.spectra import budget_spectrum, energy_spectrum
+from specflow.physics.stochastic import StochasticProcess
+from specflow.terms import AdvectionDivergenceForm, Diffusion, ForcingOrnsteinUhlenbeck
 
 POINTS = 16
 TOLERANCE = 1e-14
@@ -43,8 +39,8 @@ def largest_wavenumber(mesh: Mesh) -> float:
     return FORCED_SHELLS * 2 * math.pi / mesh.length
 
 
-def make_forcing(mesh: Mesh, seed: int = SEED) -> OrnsteinUhlenbeckForcing:
-    return OrnsteinUhlenbeckForcing(
+def make_forcing(mesh: Mesh, seed: int = SEED) -> ForcingOrnsteinUhlenbeck:
+    return ForcingOrnsteinUhlenbeck(
         mesh, CORRELATION_TIME, AMPLITUDE, largest_wavenumber(mesh), seed
     )
 
@@ -65,20 +61,20 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
     return mesh.project(field_spectral)
 
 
-def forced_navier_stokes(mesh: Mesh, forcing: OrnsteinUhlenbeckForcing) -> Equation:
+def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
         forcing,
     ]
     return Equation("momentum", "velocity", terms, projection=mesh.project)
 
 
-def contribution(forcing: OrnsteinUhlenbeckForcing, time: float = 0.0) -> torch.Tensor:
+def contribution(forcing: ForcingOrnsteinUhlenbeck, time: float = 0.0) -> torch.Tensor:
     return forcing.contribution({}, time)
 
 
-def process(forcing: OrnsteinUhlenbeckForcing) -> StochasticProcess:
+def process(forcing: ForcingOrnsteinUhlenbeck) -> StochasticProcess:
     (only,) = forcing.stochastic_processes
     return only
 
@@ -182,7 +178,7 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(
         forcing = make_forcing(mesh, seed)
         if time_step is not None:
             process(forcing).advance(time_step)
-        samples[seed] = 2 * diagnostics.kinetic_energy(mesh, contribution(forcing))
+        samples[seed] = 2 * energetics.kinetic_energy(mesh, contribution(forcing))
 
     error = samples.std() / math.sqrt(draws)
     assert abs(samples.mean().item() - AMPLITUDE**2) <= 3 * error.item()

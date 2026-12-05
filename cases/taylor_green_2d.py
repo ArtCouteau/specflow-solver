@@ -15,17 +15,17 @@ from pathlib import Path
 
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics import averages
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
 from specflow.outputs import Outputs, TimeSeries, snapshots
-from specflow.processing import averages
-from specflow.processing.diagnostics import divergence_rms
+from specflow.physics import flows
+from specflow.physics.kinematics import divergence_rms
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 POINTS = 64
 LENGTH = 2 * math.pi
@@ -49,7 +49,7 @@ def main() -> None:
     mesh = Mesh(POINTS, LENGTH, 2, SerialDecomposition(POINTS, 2))
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
 

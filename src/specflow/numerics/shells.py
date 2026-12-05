@@ -1,4 +1,4 @@
-r"""Spectra of spectral fields, binned into shells of integer wavenumbers.
+r"""Shells of integer wavenumbers, and the flux and shell integral of a spectrum.
 
 Shell $m$ holds the wavenumbers with $\mathrm{round}(|n|) = m$, and shell 0 holds the
 mean alone. A spectrum is a density in $\kappa$ on a last axis of shells, so that its
@@ -56,28 +56,6 @@ def shell_counts(shells: Shells) -> torch.Tensor:
     return shells.counts
 
 
-def energy_spectrum(shells: Shells, velocity_spectral: torch.Tensor) -> torch.Tensor:
-    r"""Return the energy spectrum $E(\kappa_m)$, of $\tfrac12 |\hat u_i|^2$."""
-    mesh = shells.mesh
-    density_spectral = velocity_spectral.abs().square_().sum(dim=-mesh.dimension - 1)
-    return _shell_sum(shells, density_spectral.mul_(mesh.parseval_weights).mul_(0.5))
-
-
-def budget_spectrum(
-    shells: Shells, velocity_spectral: torch.Tensor, field_spectral: torch.Tensor
-) -> torch.Tensor:
-    r"""Return the budget spectrum $B(\kappa_m)$ of a contribution $c$.
-
-    $c$ is ``field_spectral``. It splits $\mathrm{Re}(\hat u_i^* \hat c_i)$, so that
-    its shell integral is the contribution's share of the rate of change of the
-    kinetic energy.
-    """
-    mesh = shells.mesh
-    product_spectral = torch.mul(velocity_spectral.conj(), field_spectral)
-    density_spectral = product_spectral.real.sum(dim=-mesh.dimension - 1)
-    return _shell_sum(shells, density_spectral.mul_(mesh.parseval_weights))
-
-
 def flux(shells: Shells, spectrum: torch.Tensor) -> torch.Tensor:
     r"""Return the flux $\Pi(\kappa_m) = -\sum_{m' \le m} B(\kappa_{m'})\,\Delta\kappa$.
 
@@ -93,10 +71,3 @@ def shell_integral(shells: Shells, spectrum: torch.Tensor) -> torch.Tensor:
     It is the mean the spectrum splits.
     """
     return spectrum.sum(dim=-1).mul_(shells.width)
-
-
-def _shell_sum(shells: Shells, density_spectral: torch.Tensor) -> torch.Tensor:
-    totals = shells.mesh.decomposition.binned_sum(
-        density_spectral, shells.indices, len(shells.wavenumbers)
-    )
-    return totals.div_(shells.width)

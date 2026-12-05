@@ -3,9 +3,10 @@ import math
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import averages, diagnostics
+from specflow.numerics import averages
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.physics import energetics, kinematics
 
 POINTS = 8
 VISCOSITY = 1 / 1600
@@ -34,9 +35,9 @@ def test_the_3d_taylor_green_vortex_matches_the_reference_first_row() -> None:
     mesh = make_mesh(3)
     velocity_spectral = taylor_green_spectral(mesh)
 
-    energy = diagnostics.kinetic_energy(mesh, velocity_spectral)
-    dissipation = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
-    enstrophy = diagnostics.enstrophy(mesh, velocity_spectral)
+    energy = energetics.kinetic_energy(mesh, velocity_spectral)
+    dissipation = energetics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
+    enstrophy = energetics.enstrophy(mesh, velocity_spectral)
 
     assert energy.item() == pytest.approx(0.125, rel=1e-14)
     assert dissipation.item() == pytest.approx(0.75 * VISCOSITY, rel=1e-14)
@@ -47,9 +48,9 @@ def test_the_2d_taylor_green_vortex_has_known_energy_and_enstrophy() -> None:
     mesh = make_mesh(2)
     velocity_spectral = taylor_green_spectral(mesh)
 
-    energy = diagnostics.kinetic_energy(mesh, velocity_spectral)
-    dissipation = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
-    enstrophy = diagnostics.enstrophy(mesh, velocity_spectral)
+    energy = energetics.kinetic_energy(mesh, velocity_spectral)
+    dissipation = energetics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
+    enstrophy = energetics.enstrophy(mesh, velocity_spectral)
 
     assert energy.item() == pytest.approx(0.25, rel=1e-14)
     assert dissipation.item() == pytest.approx(VISCOSITY, rel=1e-14)
@@ -66,7 +67,7 @@ def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion(
     velocity_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
     velocity_spectral = mesh.decomposition.to_spectral(velocity_physical)
 
-    rate = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
+    rate = energetics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
 
     diffusion_spectral = VISCOSITY * mesh.laplacian(velocity_spectral)
     diffusion_physical = mesh.decomposition.to_physical(diffusion_spectral)
@@ -79,7 +80,7 @@ def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion(
 def test_a_divergence_free_field_has_zero_rms_divergence() -> None:
     mesh = make_mesh(3)
 
-    rms = diagnostics.divergence_rms(mesh, taylor_green_spectral(mesh))
+    rms = kinematics.divergence_rms(mesh, taylor_green_spectral(mesh))
 
     assert rms.item() <= 1e-15
 
@@ -89,7 +90,7 @@ def test_the_rms_divergence_of_a_gradient_is_known() -> None:
     x = mesh.coordinates[0]
     velocity_physical = torch.stack([-torch.sin(x), torch.zeros_like(x)])
 
-    rms = diagnostics.divergence_rms(
+    rms = kinematics.divergence_rms(
         mesh, mesh.decomposition.to_spectral(velocity_physical)
     )
 
@@ -100,7 +101,7 @@ def test_the_vorticity_of_a_2d_taylor_green_vortex_is_a_scalar() -> None:
     mesh = make_mesh(2)
     x, y = mesh.coordinates[0], mesh.coordinates[1]
 
-    vorticity_spectral = diagnostics.vorticity_spectral(
+    vorticity_spectral = kinematics.vorticity_spectral(
         mesh, taylor_green_spectral(mesh)
     )
 
@@ -114,7 +115,7 @@ def test_the_vorticity_of_a_3d_taylor_green_vortex_is_a_vector() -> None:
     mesh = make_mesh(3)
     x, y, z = mesh.coordinates[0], mesh.coordinates[1], mesh.coordinates[2]
 
-    vorticity_spectral = diagnostics.vorticity_spectral(
+    vorticity_spectral = kinematics.vorticity_spectral(
         mesh, taylor_green_spectral(mesh)
     )
 
@@ -136,8 +137,8 @@ def test_the_fluctuation_kinetic_energy_ignores_a_uniform_mean(dimension: int) -
     shifted_spectral = velocity_spectral.clone()
     shifted_spectral[(..., *mesh.dimension * (0,))] += 0.3
 
-    fluctuation = diagnostics.fluctuation_kinetic_energy(mesh, shifted_spectral)
+    fluctuation = energetics.fluctuation_kinetic_energy(mesh, shifted_spectral)
 
-    expected = diagnostics.kinetic_energy(mesh, velocity_spectral)
+    expected = energetics.kinetic_energy(mesh, velocity_spectral)
     assert fluctuation.item() == pytest.approx(expected.item(), rel=1e-14)
-    assert diagnostics.kinetic_energy(mesh, shifted_spectral) > fluctuation
+    assert energetics.kinetic_energy(mesh, shifted_spectral) > fluctuation

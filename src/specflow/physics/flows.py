@@ -6,7 +6,8 @@ from collections.abc import Mapping
 import torch
 
 from specflow.mesh import Mesh
-from specflow.processing.spectra import Shells, energy_spectrum
+from specflow.numerics.shells import Shells
+from specflow.physics.spectra import energy_spectrum
 
 
 def diffusion_1d_physical(

@@ -2,9 +2,9 @@ import math
 
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
 
 TOLERANCE = 1e-14
 

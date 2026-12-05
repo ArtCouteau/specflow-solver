@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 
 import torch
 
-from specflow import algebra
-from specflow.decomposition import Decomposition
+from specflow.numerics import algebra
+from specflow.numerics.decomposition import Decomposition
 
 COMPLEX_DTYPES = {torch.float32: torch.complex64, torch.float64: torch.complex128}
 

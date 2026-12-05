@@ -14,13 +14,13 @@ from pathlib import Path
 
 import torch
 
-from specflow import flows
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics import averages
+from specflow.numerics.decomposition import SerialDecomposition
 from specflow.outputs import Outputs, snapshots
-from specflow.processing import averages
+from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 

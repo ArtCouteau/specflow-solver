@@ -3,9 +3,9 @@ import math
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import averages
+from specflow.numerics import averages
+from specflow.numerics.decomposition import SerialDecomposition
 
 POINTS = 8
 

@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from specflow.stochastic import OrnsteinUhlenbeckProcess
+from specflow.physics.stochastic import OrnsteinUhlenbeckProcess
 
 CORRELATION_TIME = 0.5
 DEVIATION = 0.7

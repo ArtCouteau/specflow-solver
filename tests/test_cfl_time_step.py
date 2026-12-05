@@ -4,16 +4,16 @@ from pathlib import Path
 import h5py
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
 from specflow.outputs import Outputs, Snapshot, TimeSeries, load_snapshot
-from specflow.processing.diagnostics import enstrophy, kinetic_energy
+from specflow.physics import flows
+from specflow.physics.energetics import enstrophy, kinetic_energy
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 POINTS = 16
 LENGTH = 1.0
@@ -34,7 +34,7 @@ def make_simulation(
 ) -> Simulation:
     terms = [
         Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
     ]
     equation = Equation("momentum", "velocity", terms, projection=mesh.project)
     controller = CFLTimeStep(mesh, "velocity", TARGET, initial)

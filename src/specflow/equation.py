@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import torch
 
-from specflow.stochastic import StochasticProcess
+from specflow.physics.stochastic import StochasticProcess
 from specflow.terms import LinearTerm, NonlinearTerm, State, Term
 
 type Projection = Callable[[torch.Tensor], torch.Tensor]

@@ -4,21 +4,23 @@ from pathlib import Path
 import h5py
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries, snapshots
-from specflow.processing.diagnostics import contribution_spectral, kinetic_energy
+from specflow.physics import flows
+from specflow.physics.energetics import kinetic_energy
+from specflow.physics.spectra import budget_spectrum
+from specflow.processing.contributions import contribution_spectral
 from specflow.processing.evaluation import Request, apply, evaluate
-from specflow.processing.spectra import Shells, budget_spectrum
 from specflow.simulation import Simulation
 from specflow.terms import (
+    AdvectionDivergenceForm,
     Diffusion,
-    DivergenceAdvection,
-    OrnsteinUhlenbeckForcing,
+    ForcingOrnsteinUhlenbeck,
 )
 
 LENGTH = 2 * math.pi
@@ -35,14 +37,14 @@ def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
         return values
 
 
-def make_forcing(mesh: Mesh) -> OrnsteinUhlenbeckForcing:
-    return OrnsteinUhlenbeckForcing(mesh, 0.5, 0.7, 2.0, 3)
+def make_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
+    return ForcingOrnsteinUhlenbeck(mesh, 0.5, 0.7, 2.0, 3)
 
 
-def forced_equation(mesh: Mesh, forcing: OrnsteinUhlenbeckForcing) -> Equation:
+def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(mesh, "velocity", 0.05, components=(mesh.dimension,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
         forcing,
     ]
     return Equation("momentum", "velocity", terms, projection=mesh.project)
@@ -50,7 +52,7 @@ def forced_equation(mesh: Mesh, forcing: OrnsteinUhlenbeckForcing) -> Equation:
 
 def forced_run(
     mesh: Mesh,
-    forcing: OrnsteinUhlenbeckForcing,
+    forcing: ForcingOrnsteinUhlenbeck,
     outputs: Outputs | None,
     end: float = 0.3,
 ) -> dict[str, torch.Tensor]:

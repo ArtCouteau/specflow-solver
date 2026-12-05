@@ -3,9 +3,10 @@ import math
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
 from specflow.mesh import Mesh
-from specflow.processing import averages, diagnostics, distributions
+from specflow.numerics import averages, distributions
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.physics import energetics, kinematics
 
 POINTS = 12
 VISCOSITY = 0.01
@@ -43,7 +44,7 @@ def test_the_second_moment_of_each_longitudinal_derivative_matches_the_spectrum(
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh)
 
-    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+    derivatives_physical = kinematics.longitudinal_derivatives_physical(
         mesh, velocity_spectral
     )
     moments = distributions.raw_moments(mesh, derivatives_physical)
@@ -62,7 +63,7 @@ def test_the_longitudinal_derivatives_of_a_shear_vanish_and_of_a_strain_do_not()
     x, y = mesh.coordinates[0], mesh.coordinates[1]
     velocity_physical = torch.stack([torch.sin(x) + torch.sin(y), torch.cos(x)])
 
-    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+    derivatives_physical = kinematics.longitudinal_derivatives_physical(
         mesh, mesh.decomposition.to_spectral(velocity_physical)
     )
 
@@ -77,16 +78,16 @@ def test_the_volume_average_of_the_dissipation_field_is_the_dissipation_rate(
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
     gradient_physical = mesh.decomposition.to_physical(
-        diagnostics.velocity_gradient_spectral(mesh, velocity_spectral)
+        kinematics.velocity_gradient_spectral(mesh, velocity_spectral)
     )
 
-    dissipation_physical = diagnostics.dissipation_physical(
+    dissipation_physical = energetics.dissipation_physical(
         mesh, gradient_physical, VISCOSITY
     )
 
     assert dissipation_physical.shape == (2, *mesh.physical_shape)
     assert dissipation_physical.min().item() >= 0
-    expected = diagnostics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
+    expected = energetics.dissipation_rate(mesh, velocity_spectral, VISCOSITY)
     assert_close(averages.volume_average(mesh, dissipation_physical), expected)
 
 
@@ -95,13 +96,13 @@ def test_the_mean_enstrophy_field_is_the_enstrophy(dimension: int) -> None:
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
     vorticity_physical = mesh.decomposition.to_physical(
-        diagnostics.vorticity_spectral(mesh, velocity_spectral)
+        kinematics.vorticity_spectral(mesh, velocity_spectral)
     )
 
-    local_physical = diagnostics.enstrophy_physical(mesh, vorticity_physical)
+    local_physical = energetics.enstrophy_physical(mesh, vorticity_physical)
 
     assert local_physical.shape == (2, *mesh.physical_shape)
-    expected = diagnostics.enstrophy(mesh, velocity_spectral)
+    expected = energetics.enstrophy(mesh, velocity_spectral)
     assert_close(domain_mean(mesh, local_physical), expected)
 
 
@@ -116,7 +117,7 @@ def reference_counts(field_physical: torch.Tensor, edges: torch.Tensor) -> torch
 def test_histogram_counts_match_a_count_over_the_same_edges() -> None:
     mesh = make_mesh(2)
     velocity_spectral = random_velocity_spectral(mesh)
-    derivatives_physical = diagnostics.longitudinal_derivatives_physical(
+    derivatives_physical = kinematics.longitudinal_derivatives_physical(
         mesh, velocity_spectral
     )
     edges = torch.linspace(-0.5, 0.5, 11, dtype=mesh.dtype)

@@ -5,18 +5,18 @@ from typing import override
 import pytest
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.decomposition import SerialDecomposition
+from specflow.physics.stochastic import StochasticProcess
 from specflow.simulation import Simulation
-from specflow.stochastic import StochasticProcess
 from specflow.terms import (
+    AdvectionDivergenceForm,
     Diffusion,
-    DivergenceAdvection,
+    ForcingOrnsteinUhlenbeck,
     NonlinearTerm,
-    OrnsteinUhlenbeckForcing,
     State,
 )
 
@@ -40,12 +40,12 @@ def random_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     return mesh.decomposition.to_spectral(field_physical)
 
 
-def advection(mesh: Mesh) -> DivergenceAdvection:
-    return DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity")
+def advection(mesh: Mesh) -> AdvectionDivergenceForm:
+    return AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity")
 
 
-def forcing(mesh: Mesh) -> OrnsteinUhlenbeckForcing:
-    return OrnsteinUhlenbeckForcing(mesh, 0.5, 0.7, 2.0, SEED)
+def forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
+    return ForcingOrnsteinUhlenbeck(mesh, 0.5, 0.7, 2.0, SEED)
 
 
 def navier_stokes(mesh: Mesh) -> Equation:
