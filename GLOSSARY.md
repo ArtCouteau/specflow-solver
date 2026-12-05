@@ -116,6 +116,28 @@ _Avoid_: history, log
 A loop over a run's snapshots, after the run, that computes diagnostics from each snapshot and adds them to it.
 _Avoid_: post-processing
 
+## Computation
+
+**Expression**:
+A node of a computation graph: an input, an operation or a composite.
+_Avoid_: node, graph
+
+**Input**:
+A leaf bound by name to a tensor when a plan is evaluated.
+_Avoid_: placeholder, wrapper
+
+**Operation**:
+An expression that computes a tensor from its operands' tensors.
+_Avoid_: primitive, kernel, operator
+
+**Composite**:
+A named expression that a plan expands into other expressions.
+_Avoid_: macro, formula
+
+**Plan**:
+The ordered, merged nodes of named requests, evaluated in one pass.
+_Avoid_: evaluator, schedule
+
 ## Parallelism
 
 **Decomposition**:
