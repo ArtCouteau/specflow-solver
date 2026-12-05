@@ -151,4 +151,4 @@ class Integrator(ABC):
         values = self._bounds.evaluate(
             **self._inputs(self._state, time, self._time_step)
         )
-        return {name: value.item() for name, value in values.items()}
+        return {name: value.max().item() for name, value in values.items()}
