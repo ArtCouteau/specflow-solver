@@ -9,7 +9,7 @@ never becomes the controller's time step.
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import torch
 
@@ -19,6 +19,8 @@ from specflow.mesh import Mesh
 from specflow.terms import State
 
 LANDING_TOLERANCE = 1e-10
+
+type RunInputs = Callable[[State, float, float], Mapping[str, torch.Tensor]]
 
 
 class Integrator(ABC):
@@ -39,7 +41,7 @@ class Integrator(ABC):
         mesh: Mesh,
         equations: Sequence[Equation],
         state: dict[str, torch.Tensor],
-        stochastic_processes: Mapping[str, torch.Tensor],
+        inputs: RunInputs,
         initial_time_step: float | None = None,
         *,
         time: float = 0.0,
@@ -54,8 +56,8 @@ class Integrator(ABC):
             mesh: The mesh of the state, given to every plan.
             equations: The equations evolving the state.
             state: The state whose tensors every step advances in place.
-            stochastic_processes: The values of each stochastic process, by name,
-                which every step reads as they are when it starts.
+            inputs: The run's inputs at a state, a time and a time step, by name,
+                built at each evaluation of a plan.
             initial_time_step: The first time step, in place of the controller's.
             time: The time of ``state``, which an error message names.
             step: The index of the step reaching ``state``, which an error message

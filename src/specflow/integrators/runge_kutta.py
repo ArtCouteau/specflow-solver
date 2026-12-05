@@ -7,14 +7,14 @@ three stage buffers per variable, allocated once at ``setup``, and advances the 
 state in place.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import override
 
 import torch
 
 from specflow.equation import Equation
 from specflow.expressions import Input, Plan
-from specflow.integrators.base import Integrator
+from specflow.integrators.base import Integrator, RunInputs
 from specflow.integrators.controllers import TimeStepController
 from specflow.mesh import Mesh
 
@@ -29,7 +29,6 @@ class RK4(Integrator):
         super().__init__(controller)
         self._equations: tuple[Equation, ...] = ()
         self._state: dict[str, torch.Tensor] = {}
-        self._stochastic_processes: dict[str, torch.Tensor] = {}
         self._stage: dict[str, torch.Tensor] = {}
         self._slope: dict[str, torch.Tensor] = {}
         self._total: dict[str, torch.Tensor] = {}
@@ -43,7 +42,7 @@ class RK4(Integrator):
         mesh: Mesh,
         equations: Sequence[Equation],
         state: dict[str, torch.Tensor],
-        stochastic_processes: Mapping[str, torch.Tensor],
+        inputs: RunInputs,
         initial_time_step: float | None = None,
         *,
         time: float = 0.0,
@@ -52,12 +51,12 @@ class RK4(Integrator):
         self._mesh = mesh
         self._equations = tuple(equations)
         self._state = state
-        self._stochastic_processes = dict(stochastic_processes)
+        self._inputs = inputs
         variables = [equation.variable for equation in self._equations]
-        inputs = {v: Input(v) for v in variables}
+        expressions = {v: Input(v) for v in variables}
         self._tendencies = Plan(
             {
-                e.variable: e.nonlinear_tendency(inputs, Input("time"))
+                e.variable: e.nonlinear_tendency(expressions, Input("time"))
                 for e in equations
             },
             mesh,
@@ -67,7 +66,7 @@ class RK4(Integrator):
             {e.variable: e.linear_operator() for e in self._equations},
             mesh,
             name="linear operator",
-        ).evaluate(**self._inputs(state, time))
+        ).evaluate(**inputs(state, time, self.time_step))
         self._operators = {v: operators[v].to(state[v]) for v in variables}
         self._stage = {v: torch.empty_like(state[v]) for v in variables}
         self._slope = {v: torch.empty_like(state[v]) for v in variables}
@@ -107,26 +106,13 @@ class RK4(Integrator):
         return time_step
 
     def _evaluate(self, state: dict[str, torch.Tensor], time: float) -> None:
-        tendencies = self._tendencies.evaluate(**self._inputs(state, time))
+        inputs = self._inputs(state, time, self.time_step)
+        tendencies = self._tendencies.evaluate(**inputs)
         for equation in self._equations:
             variable = equation.variable
             slope = self._slope[variable]
             slope.copy_(tendencies[variable])
             self._add_linear(variable, state[variable], slope)
-
-    def _inputs(
-        self, state: dict[str, torch.Tensor], time: float
-    ) -> dict[str, torch.Tensor]:
-        mesh = self._mesh
-        scalars = {"time": time, "time_step": self.time_step}
-        return {
-            **state,
-            **{
-                name: torch.tensor(value, dtype=mesh.dtype, device=mesh.device)
-                for name, value in scalars.items()
-            },
-            **self._stochastic_processes,
-        }
 
     def _add_linear(
         self,
@@ -153,7 +139,7 @@ class IFRK4(RK4):
         mesh: Mesh,
         equations: Sequence[Equation],
         state: dict[str, torch.Tensor],
-        stochastic_processes: Mapping[str, torch.Tensor],
+        inputs: RunInputs,
         initial_time_step: float | None = None,
         *,
         time: float = 0.0,
@@ -164,7 +150,7 @@ class IFRK4(RK4):
             mesh,
             equations,
             state,
-            stochastic_processes,
+            inputs,
             initial_time_step,
             time=time,
             step=step,
