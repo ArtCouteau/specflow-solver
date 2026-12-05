@@ -273,7 +273,7 @@ class Plan:
                 )
             )
         widths = [max(len(row[column]) for row in rows) for column in range(5)]
-        lines = [f"plan {self.name} of {len(self._nodes)} nodes:"]
+        lines = [f"plan {self.name}: {len(self._nodes)} nodes"]
         for row in rows:
             cells = (cell.ljust(width) for cell, width in zip(row, widths))
             lines.append(" | ".join(cells).rstrip())

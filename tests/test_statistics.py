@@ -7,15 +7,15 @@ import pytest
 import torch
 
 from specflow.equation import Equation
+from specflow.expressions import Expression, Input, Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries, snapshots
 from specflow.physics import flows
-from specflow.physics.energetics import dissipation_rate, kinetic_energy
-from specflow.physics.spectra import energy_spectrum
-from specflow.processing.evaluation import Request
+from specflow.physics.energetics import DissipationRate, KineticEnergy
+from specflow.physics.spectra import EnergySpectrum
 from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
@@ -28,11 +28,6 @@ TIME_STEP = 0.1
 INTERVAL = 0.25
 COMPONENTS = 4096
 NAMES = ("energy", "spectrum", "dissipation")
-ENERGY_REQUESTS: dict[str, Request] = {
-    "energy": kinetic_energy,
-    "spectrum": energy_spectrum,
-    "dissipation": dissipation_rate,
-}
 
 TIME_SERIES = "energies"
 
@@ -41,6 +36,15 @@ each_source = pytest.mark.parametrize("source", [TIME_SERIES, None])
 
 def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 1, SerialDecomposition(POINTS, 1))
+
+
+def energy_requests(mesh: Mesh) -> dict[str, Expression]:
+    velocity = Input("velocity")
+    return {
+        "energy": KineticEnergy(velocity),
+        "spectrum": EnergySpectrum(velocity, Shells(mesh)),
+        "dissipation": DissipationRate(velocity, VISCOSITY),
+    }
 
 
 def exact_spectral(mesh: Mesh, time: float) -> torch.Tensor:
@@ -85,8 +89,7 @@ def run(
         "velocity",
         [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
     )
-    constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
-    outputs = Outputs(directory, INTERVAL, time_series, constants)
+    outputs = Outputs(directory, INTERVAL, time_series)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
 
@@ -94,14 +97,10 @@ def run(
 def write_energies(
     directory: Path, mesh: Mesh, indices: Iterable[int] | None = None
 ) -> None:
-    shells = Shells(mesh)
+    plan = Plan(energy_requests(mesh), mesh, name="energies")
     for snapshot in snapshots(directory, mesh, indices):
-        velocity_spectral = snapshot.state["velocity"]
-        snapshot.write("energy", kinetic_energy(mesh, velocity_spectral))
-        snapshot.write("spectrum", energy_spectrum(shells, velocity_spectral))
-        snapshot.write(
-            "dissipation", dissipation_rate(mesh, velocity_spectral, VISCOSITY)
-        )
+        for name, value in plan.evaluate(**snapshot.inputs).items():
+            snapshot.write(name, value)
 
 
 def write_noise(directory: Path, mesh: Mesh) -> None:
@@ -115,7 +114,8 @@ def write_noise(directory: Path, mesh: Mesh) -> None:
 def energies_run(directory: Path, source: str | None, end: float = 1) -> None:
     mesh = make_mesh()
     if source is not None:
-        run(mesh, directory, end, {source: TimeSeries(ENERGY_REQUESTS, INTERVAL)})
+        time_series = {source: TimeSeries(energy_requests(mesh), INTERVAL)}
+        run(mesh, directory, end, time_series)
         return
     run(mesh, directory, end)
     write_energies(directory, mesh)

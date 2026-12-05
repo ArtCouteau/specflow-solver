@@ -48,33 +48,6 @@ class Shells:
         )
 
 
-def shell_wavenumbers(shells: Shells) -> torch.Tensor:
-    r"""Return the shell centres $\kappa_m$."""
-    return shells.wavenumbers
-
-
-def shell_counts(shells: Shells) -> torch.Tensor:
-    """Return the number of modes in each shell, over the full set of wavenumbers."""
-    return shells.counts
-
-
-def flux(shells: Shells, spectrum: torch.Tensor) -> torch.Tensor:
-    r"""Return the flux $\Pi(\kappa_m) = -\sum_{m' \le m} B(\kappa_{m'})\,\Delta\kappa$.
-
-    $B$ is a budget spectrum. The value of shell $m$ belongs to its upper edge
-    $(m + \tfrac12) \, \Delta\kappa$, and is positive outward.
-    """
-    return spectrum.cumsum(dim=-1).mul_(-shells.width)
-
-
-def shell_integral(shells: Shells, spectrum: torch.Tensor) -> torch.Tensor:
-    r"""Return the shell integral $\sum_m B(\kappa_m) \, \Delta\kappa$ of a spectrum.
-
-    It is the mean the spectrum splits.
-    """
-    return spectrum.sum(dim=-1).mul_(shells.width)
-
-
 @dataclass(frozen=True)
 class ShellSum(Operation):
     r"""The spectrum $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} f(n)$.

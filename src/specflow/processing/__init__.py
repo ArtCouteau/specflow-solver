@@ -1,1 +1,1 @@
-"""Physics-free analysis: the evaluation of requests and statistics over a window."""
+"""Physics-free analysis: statistics over a window of a time series."""

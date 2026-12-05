@@ -6,27 +6,9 @@ The divergence of a flux contracts its last component axis, $j$.
 from dataclasses import dataclass
 from typing import override
 
-import torch
-
 from specflow.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics import algebra
 from specflow.numerics.operations import NewComponentAxis, Outer
-
-
-def momentum_flux(
-    mesh: Mesh, first_physical: torch.Tensor, second_physical: torch.Tensor
-) -> torch.Tensor:
-    """Return the momentum flux $u_i u_j$, $u_i$ from the first velocity factor."""
-    return algebra.outer(first_physical, second_physical, mesh.dimension)
-
-
-def scalar_flux(
-    mesh: Mesh, scalar_physical: torch.Tensor, velocity_physical: torch.Tensor
-) -> torch.Tensor:
-    r"""Return the scalar flux $u_j \theta$."""
-    component_axis = -mesh.dimension - 1
-    return scalar_physical.unsqueeze(component_axis) * velocity_physical
 
 
 @dataclass(frozen=True)

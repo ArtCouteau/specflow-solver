@@ -2,12 +2,12 @@
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
-import torch
-
+from specflow.expressions import Expression
+from specflow.numerics.operations import Constant
 from specflow.physics.stochastic import StochasticProcess
-from specflow.terms import LinearTerm, NonlinearTerm, State, Term
+from specflow.terms import NonlinearTerm, Term
 
-type Projection = Callable[[torch.Tensor], torch.Tensor]
+type Projection = Callable[[Expression], Expression]
 
 
 class Equation:
@@ -15,10 +15,10 @@ class Equation:
 
     ``name`` names the equation's group in a snapshot, ``reads`` merges the reads of
     the terms and ``stochastic_processes`` lists once each stochastic process the
-    terms read.
-    ``linear_operator`` is the sum of the linear terms' multipliers, zero without
-    linear terms. Only the nonlinear tendency and the contributions are projected;
-    the linear operator commutes with the projection.
+    terms read. ``projection`` builds the projection of an expression, such as
+    ``Project``. Only the nonlinear tendency and the contributions are projected;
+    the linear operator commutes with the projection. Each method builds expressions:
+    ``state`` holds the expression of each variable, by name.
     """
 
     def __init__(
@@ -42,7 +42,6 @@ class Equation:
             for term in self._nonlinear_terms
             for process in term.stochastic_processes
         )
-        self.linear_operator = _sum_multipliers(self._linear_terms)
 
     def _validate(self) -> None:
         names: set[str] = set()
@@ -57,19 +56,25 @@ class Equation:
                     f"expected only the variable {self.variable!r}"
                 )
 
-    def nonlinear_tendency(
-        self, state: State, time: float, out_spectral: torch.Tensor
-    ) -> None:
-        """Write the projected sum of nonlinear contributions to ``out_spectral``."""
-        out_spectral.zero_()
-        if not self._nonlinear_terms:
-            return
-        for term in self._nonlinear_terms:
-            out_spectral.add_(term.contribution(state, time))
-        if self.projection is not None:
-            out_spectral.copy_(self.projection(out_spectral))
+    def linear_operator(self) -> Expression:
+        """Return the sum of the linear terms' multipliers, zero without any."""
+        return _sum([term.multiplier for term in self._linear_terms])
 
-    def contribution(self, term: str, state: State, time: float) -> torch.Tensor:
+    def nonlinear_tendency(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
+        """Return the projected sum of the nonlinear contributions in spectral space.
+
+        It is zero, and not projected, without nonlinear terms.
+        """
+        if not self._nonlinear_terms:
+            return Constant(0.0)
+        contributions = [t.contribution(state, time) for t in self._nonlinear_terms]
+        return self._projected(_sum(contributions))
+
+    def contribution(
+        self, term: str, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
         """Return one term's projected contribution in spectral space.
 
         Raises:
@@ -82,15 +87,20 @@ class Equation:
             contribution = instance.contribution(state, time)
         else:
             contribution = instance.multiplier * state[self.variable]
-        if self.projection is not None:
-            contribution = self.projection(contribution)
-        return contribution
+        return self._projected(contribution)
 
-    def contributions(self, state: State, time: float) -> dict[str, torch.Tensor]:
+    def contributions(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> dict[str, Expression]:
         """Return each term's projected contribution in spectral space, by term name."""
         return {
             term.name: self.contribution(term.name, state, time) for term in self.terms
         }
+
+    def _projected(self, expression: Expression) -> Expression:
+        if self.projection is None:
+            return expression
+        return self.projection(expression)
 
 
 def merge_reads(
@@ -122,8 +132,10 @@ def unique_processes(
     return tuple(unique.values())
 
 
-def _sum_multipliers(terms: Sequence[LinearTerm]) -> torch.Tensor:
-    linear_operator = torch.zeros(())
-    for term in terms:
-        linear_operator = linear_operator + term.multiplier
-    return linear_operator
+def _sum(expressions: Sequence[Expression]) -> Expression:
+    if not expressions:
+        return Constant(0.0)
+    total = expressions[0]
+    for expression in expressions[1:]:
+        total = total + expression
+    return total
