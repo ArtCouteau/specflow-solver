@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 import torch
 
 from specflow.equation import Equation
+from specflow.expressions import Input, Plan
 from specflow.integrators.controllers import TimeStepController
 from specflow.mesh import Mesh
 from specflow.terms import State
@@ -29,6 +30,9 @@ class Integrator(ABC):
     Args:
         controller: The controller proposing the time step of each step.
     """
+
+    _inputs: RunInputs
+    _bounds: Plan | None
 
     def __init__(self, controller: TimeStepController) -> None:
         self.controller = controller
@@ -49,7 +53,8 @@ class Integrator(ABC):
     ) -> None:
         """Bind ``state`` and propose the first time step from it.
 
-        Builds the plans of the equations and allocates the stage buffers once, and
+        Builds the plans of the equations, and the plan ``bounds`` of the quantities
+        the controller reads when it reads any, allocates the stage buffers once, and
         resets the controller.
 
         Args:
@@ -90,8 +95,17 @@ class Integrator(ABC):
         return self.controller.cfl_number
 
     def _start(
-        self, state: State, initial_time_step: float | None, time: float, step: int
+        self,
+        mesh: Mesh,
+        state: State,
+        inputs: RunInputs,
+        initial_time_step: float | None,
+        time: float,
+        step: int,
     ) -> None:
+        self._inputs = inputs
+        quantities = self.controller.quantities({v: Input(v) for v in state})
+        self._bounds = Plan(quantities, mesh, name="bounds") if quantities else None
         self.controller.reset(initial_time_step)
         self._step = step
         self._propose(state, time)
@@ -106,9 +120,15 @@ class Integrator(ABC):
         self._propose(state, time)
 
     def _propose(self, state: State, time: float) -> None:
-        self._time_step = self.controller.propose(state)
+        self._time_step = self.controller.propose(self._quantities(state, time))
         cfl_number = self.controller.cfl_number
         if cfl_number is not None and not math.isfinite(cfl_number):
             raise FloatingPointError(
                 f"CFL number is not finite at step {self._step}, time {time:.6g}"
             )
+
+    def _quantities(self, state: State, time: float) -> dict[str, float]:
+        if self._bounds is None:
+            return {}
+        values = self._bounds.evaluate(**self._inputs(state, time, self._time_step))
+        return {name: value.item() for name, value in values.items()}

@@ -51,7 +51,6 @@ class RK4(Integrator):
         self._mesh = mesh
         self._equations = tuple(equations)
         self._state = state
-        self._inputs = inputs
         variables = [equation.variable for equation in self._equations]
         expressions = {v: Input(v) for v in variables}
         self._tendencies = Plan(
@@ -74,7 +73,7 @@ class RK4(Integrator):
         ones = {v: state[v].new_ones(()) for v in variables}
         self._half_factors = ones
         self._full_factors = ones
-        self._start(state, initial_time_step, time, step)
+        self._start(mesh, state, inputs, initial_time_step, time, step)
 
     @override
     def step(self, time: float, stop: float) -> float:
