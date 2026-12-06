@@ -29,7 +29,7 @@ The variables at one instant, each identified by its name.
 _Avoid_: solution, solution variable
 
 **Variable**:
-A named field of the state, evolved by exactly one equation (e.g. velocity).
+A named scalar or vector field of the state, evolved by exactly one equation (e.g. velocity).
 _Avoid_: unknown, prognostic field
 
 **Equation**:
