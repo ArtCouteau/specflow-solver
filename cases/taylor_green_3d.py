@@ -103,19 +103,23 @@ def requests(equation: Equation, shells: Shells) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
-    advection = equation.contribution("advection", state, time)
-    diffusion = equation.contribution("diffusion", state, time)
-    longitudinal = LongitudinalDerivativesPhysical(velocity)
+    advection_spectral = equation.contribution("advection", state, time)
+    diffusion_spectral = equation.contribution("diffusion", state, time)
+    derivatives_physical = LongitudinalDerivativesPhysical(velocity)
     return {
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
         "enstrophy": Enstrophy(velocity),
         "energy_spectrum": EnergySpectrum(velocity, shells),
-        "advection_budget_spectrum": BudgetSpectrum(velocity, advection, shells),
-        "diffusion_budget_spectrum": BudgetSpectrum(velocity, diffusion, shells),
-        "longitudinal_derivative_moments": RawMoments(longitudinal),
+        "advection_budget_spectrum": BudgetSpectrum(
+            velocity, advection_spectral, shells
+        ),
+        "diffusion_budget_spectrum": BudgetSpectrum(
+            velocity, diffusion_spectral, shells
+        ),
+        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
-            longitudinal, DERIVATIVE_BOUND, DERIVATIVE_BINS
+            derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
         "shell_wavenumbers": ShellWavenumbers(shells),
         "shell_counts": ShellCounts(shells),

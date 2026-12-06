@@ -40,7 +40,7 @@ class TimeStepController(ABC):
         """Return the time step of the next step.
 
         ``quantities`` holds the value at the current state of each expression that
-        ``quantities`` returns, by name.
+        ``quantities`` returns, by name, the largest over any leading axes.
         """
 
     @property

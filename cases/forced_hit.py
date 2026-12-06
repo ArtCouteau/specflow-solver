@@ -144,7 +144,7 @@ def requests(
         term: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
         for term in BUDGET_TERMS
     }
-    derivatives = LongitudinalDerivativesPhysical(velocity)
+    derivatives_physical = LongitudinalDerivativesPhysical(velocity)
     return {
         "kinetic_energy": KineticEnergy(velocity),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
@@ -156,9 +156,9 @@ def requests(
         "shell_wavenumbers": ShellWavenumbers(shells),
         "shell_counts": ShellCounts(shells),
         "energy_spectrum": EnergySpectrum(velocity, shells),
-        "longitudinal_derivative_moments": RawMoments(derivatives),
+        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
-            derivatives, DERIVATIVE_BOUND, DERIVATIVE_BINS
+            derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
     }
 
