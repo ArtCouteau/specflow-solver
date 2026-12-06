@@ -8,6 +8,7 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
+from specflow.numerics.operations import Project
 from specflow.numerics.shells import Shells
 from specflow.physics.spectra import EnergySpectrum
 
@@ -98,9 +99,12 @@ def random_velocity_spectral(
     )
     local_physical = noise_physical[(slice(None), *mesh.decomposition.physical_slices)]
     noise_spectral = mesh.decomposition.to_spectral(local_physical.to(mesh.device))
-    resolved = (mesh.derivative_wavenumbers == mesh.wavenumbers).all(dim=0)
-    resolved.logical_and_(mesh.wavenumbers_squared != 0)
-    velocity_spectral = mesh.project(noise_spectral.mul_(resolved))
+    integers = mesh.integer_wavenumbers
+    resolved = (integers.abs() != mesh.points // 2).all(dim=0)
+    resolved.logical_and_((integers != 0).any(dim=0))
+    velocity_spectral = evaluate(
+        Project(Input("noise")), mesh, noise=noise_spectral.mul_(resolved)
+    )
     spectrum_expression = EnergySpectrum(Input("velocity"), shells)
     current = evaluate(spectrum_expression, mesh, velocity=velocity_spectral)
     empty = (current == 0).logical_and_(spectrum > 0).cpu()

@@ -8,8 +8,7 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan, evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
-from specflow.numerics.operations import Project
+from specflow.numerics.operations import Divergence, Project
 from specflow.numerics.shells import Shells, ShellIntegral
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
@@ -34,8 +33,7 @@ def make_mesh(
     device: torch.device = torch.device("cpu"),
     dtype: torch.dtype = torch.float64,
 ) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, length, dimension, decomposition, dtype=dtype, device=device)
+    return Mesh(points, length, dimension, dtype=dtype, device=device)
 
 
 def largest_wavenumber(mesh: Mesh) -> float:
@@ -59,9 +57,9 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
     shape = (mesh.dimension, *mesh.physical_shape)
     field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
     field_spectral = mesh.decomposition.to_spectral(field_physical)
-    integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
+    integers_squared = mesh.integer_wavenumbers.square().sum(dim=0).to(mesh.dtype)
     field_spectral.mul_(integers_squared < (mesh.points / 3) ** 2)
-    return mesh.project(field_spectral)
+    return evaluate(Project(Input("field")), mesh, field=field_spectral)
 
 
 def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
@@ -110,10 +108,12 @@ def test_the_contribution_is_solenoidal_and_real(dimension: int, length: float) 
     forcing_spectral = contribution(mesh, forcing)
 
     scale = float(forcing_spectral.abs().max().item())
-    divergence_spectral = mesh.divergence(forcing_spectral)
+    field = Input("field")
+    divergence_spectral = evaluate(Divergence(field), mesh, field=forcing_spectral)
     assert float(divergence_spectral.abs().max().item()) <= TOLERANCE * scale
+    projected_spectral = evaluate(Project(field), mesh, field=forcing_spectral)
     torch.testing.assert_close(
-        mesh.project(forcing_spectral), forcing_spectral, rtol=0, atol=TOLERANCE * scale
+        projected_spectral, forcing_spectral, rtol=0, atol=TOLERANCE * scale
     )
     forcing_physical = mesh.decomposition.to_physical(forcing_spectral)
     roundtrip_spectral = mesh.decomposition.to_spectral(forcing_physical)

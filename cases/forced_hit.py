@@ -37,7 +37,6 @@ from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
 from specflow.numerics.operations import Plane, Project, ToPhysical
 from specflow.numerics.shells import (
@@ -244,7 +243,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    mesh = Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
+    mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh)
     diffusion = Diffusion(viscosity)
     advection = AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity")

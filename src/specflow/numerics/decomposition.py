@@ -27,11 +27,6 @@ class Decomposition(ABC):
 
     @property
     @abstractmethod
-    def world_size(self) -> int:
-        """The number of ranks."""
-
-    @property
-    @abstractmethod
     def spectral_slices(self) -> tuple[slice, ...]:
         """The local index ranges of the global spectral axes, one per spatial axis."""
 
@@ -96,11 +91,6 @@ class SerialDecomposition(Decomposition):
     @override
     def rank(self) -> int:
         return 0
-
-    @property
-    @override
-    def world_size(self) -> int:
-        return 1
 
     @property
     @override

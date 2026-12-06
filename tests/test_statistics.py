@@ -11,7 +11,6 @@ from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries, snapshots
 from specflow.physics import flows
@@ -36,7 +35,7 @@ each_source = pytest.mark.parametrize("source", [TIME_SERIES, None])
 
 
 def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 1, SerialDecomposition(POINTS, 1))
+    return Mesh(POINTS, LENGTH, 1)
 
 
 def energy_requests(mesh: Mesh) -> dict[str, Expression]:

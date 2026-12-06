@@ -23,7 +23,6 @@ from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.averages import RelativeError
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.outputs import Outputs, TimeSeries, snapshots
 from specflow.physics import flows
@@ -50,7 +49,7 @@ def main() -> None:
     arguments = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
 
-    mesh = Mesh(POINTS, LENGTH, 2, SerialDecomposition(POINTS, 2))
+    mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),

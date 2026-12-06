@@ -7,7 +7,7 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import Divergence
 from specflow.numerics.shells import Shells
 from specflow.physics import flows
 from specflow.physics.spectra import EnergySpectrum
@@ -19,7 +19,7 @@ LENGTHS = [2 * math.pi, 3.0]
 
 
 def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
-    return Mesh(POINTS, length, dimension, SerialDecomposition(POINTS, dimension))
+    return Mesh(POINTS, length, dimension)
 
 
 def prescribed_spectrum(mesh: Mesh) -> torch.Tensor:
@@ -80,7 +80,9 @@ def test_every_navier_stokes_initial_velocity_is_divergence_free(
     velocity_spectral = velocity(length)
     mesh = make_mesh(velocity_spectral.shape[0], length)
 
-    divergence_spectral = mesh.divergence(velocity_spectral)
+    divergence_spectral = evaluate(
+        Divergence(Input("velocity")), mesh, velocity=velocity_spectral
+    )
 
     scale = float(mesh.wavenumbers.abs().max() * velocity_spectral.abs().max())
     assert float(divergence_spectral.abs().max().item()) <= TOLERANCE * scale
@@ -99,8 +101,7 @@ def test_the_random_velocity_has_no_mean(dimension: int) -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_the_velocity_has_no_nyquist_mode(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    integers = mesh.wavenumbers.mul(mesh.length / (2 * math.pi)).round_()
-    nyquist = (integers.abs() == POINTS // 2).any(dim=0)
+    nyquist = (mesh.integer_wavenumbers.abs() == POINTS // 2).any(dim=0)
 
     velocity_spectral = random_velocity(mesh)
 

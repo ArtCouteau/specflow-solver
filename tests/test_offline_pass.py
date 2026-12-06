@@ -10,7 +10,6 @@ from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries, snapshots
@@ -63,7 +62,7 @@ def forced_run(
 def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     tmp_path: Path,
 ) -> None:
-    mesh = Mesh(8, LENGTH, 2, SerialDecomposition(8, 2))
+    mesh = Mesh(8, LENGTH, 2)
     forcing = make_forcing(mesh)
     equation = forced_equation(mesh, forcing)
     velocity = Input("velocity")

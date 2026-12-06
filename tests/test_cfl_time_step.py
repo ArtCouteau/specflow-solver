@@ -9,7 +9,6 @@ from specflow.graph.expressions import Input
 from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.outputs import Outputs, Snapshot, TimeSeries, load_snapshot
 from specflow.physics import flows
@@ -28,7 +27,7 @@ INTERVALS = {"energies": 0.1, "enstrophies": 0.15}
 
 
 def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 2, SerialDecomposition(POINTS, 2))
+    return Mesh(POINTS, LENGTH, 2)
 
 
 def make_simulation(

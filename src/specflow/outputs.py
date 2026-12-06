@@ -565,7 +565,7 @@ def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:
     dataset = group[key]
     if not isinstance(dataset, h5py.Dataset):
         raise ValueError(f"state key {key!r} of a snapshot is not a dataset")
-    full_spectral = torch.from_numpy(dataset[()]).to(mesh.wavenumbers.device)
+    full_spectral = torch.from_numpy(dataset[()]).to(mesh.device)
     return mesh.decomposition.scatter(full_spectral)
 
 

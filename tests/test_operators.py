@@ -5,7 +5,6 @@ import torch
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Plane, ToPhysical
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationPhysical, EnstrophyPhysical
@@ -18,7 +17,7 @@ INDEX = 3
 
 
 def test_the_planes_of_the_3d_taylor_green_vortex_match_their_closed_forms() -> None:
-    mesh = Mesh(POINTS, 2 * math.pi, 3, SerialDecomposition(POINTS, 3))
+    mesh = Mesh(POINTS, 2 * math.pi, 3)
     velocity_physical = flows.taylor_green_3d_physical(mesh)
     velocity = Input("velocity")
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))

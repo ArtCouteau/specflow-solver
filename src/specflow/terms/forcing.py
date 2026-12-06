@@ -8,7 +8,7 @@ from typing import override
 import torch
 
 from specflow.graph.expressions import Expression, Input, Operation
-from specflow.mesh import Mesh
+from specflow.mesh import Mesh, integer_wavenumbers
 from specflow.physics.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
 from specflow.terms.base import NonlinearTerm
 
@@ -46,7 +46,7 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
                 f"amplitude must be non-negative and finite, got {amplitude}"
             )
         self._mesh = mesh
-        integers = _global_integers(mesh)
+        integers = integer_wavenumbers(mesh.points, mesh.dimension)
         forced = _forced(mesh, integers, largest_wavenumber)
         positions = torch.full(forced.shape, -1, dtype=torch.int64)
         positions[forced] = torch.arange(int(forced.sum().item()))
@@ -116,14 +116,6 @@ class ShapedForcing(Operation):
     @override
     def compute(self, mesh: Mesh, values: torch.Tensor) -> torch.Tensor:
         return self.forcing.force_spectral(values)
-
-
-def _global_integers(mesh: Mesh) -> torch.Tensor:
-    points = mesh.points
-    full = (torch.arange(points) + points // 2).remainder_(points).sub_(points // 2)
-    last = torch.arange(points // 2 + 1)
-    axes = (mesh.dimension - 1) * [full] + [last]
-    return torch.stack(torch.meshgrid(*axes, indexing="ij"))
 
 
 def _forced(

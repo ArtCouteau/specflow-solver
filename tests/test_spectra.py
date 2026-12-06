@@ -8,7 +8,6 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan, evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.numerics.shells import Shells, ShellIntegral, SpectralFlux
 from specflow.physics.energetics import (
@@ -27,8 +26,7 @@ VISCOSITY = 0.1
 
 
 def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
-    decomposition = SerialDecomposition(POINTS, dimension)
-    return Mesh(POINTS, length, dimension, decomposition)
+    return Mesh(POINTS, length, dimension)
 
 
 def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
@@ -38,7 +36,7 @@ def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
     field_spectral.mul_(integers_squared < (POINTS / 3) ** 2)
-    return mesh.project(field_spectral)
+    return evaluate(Project(Input("field")), mesh, field=field_spectral)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:

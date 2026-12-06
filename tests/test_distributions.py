@@ -7,14 +7,13 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.averages import VolumeAverage
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.distributions import (
     Histogram,
     ProbabilityDensity,
     RawMoments,
     StandardizedMoments,
 )
-from specflow.numerics.operations import ToPhysical
+from specflow.numerics.operations import Project, ToPhysical
 from specflow.physics.energetics import (
     DissipationPhysical,
     DissipationRate,
@@ -36,8 +35,7 @@ FIELD = Input("field")
 
 
 def make_mesh(dimension: int, points: int = POINTS) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, 2 * math.pi, dimension, decomposition)
+    return Mesh(points, 2 * math.pi, dimension)
 
 
 def random_velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
@@ -46,7 +44,7 @@ def random_velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.
     field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     field_spectral.mul_(mesh.wavenumbers_squared < (mesh.points / 3) ** 2)
-    return mesh.project(field_spectral)
+    return evaluate(Project(Input("field")), mesh, field=field_spectral)
 
 
 def longitudinal_derivatives(

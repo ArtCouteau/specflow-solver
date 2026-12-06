@@ -1,1 +1,1 @@
-"""Numerical tools that know no physics: algebra, averages, transforms and shells."""
+"""Numerical tools that know no physics: operations, averages, transforms and shells."""

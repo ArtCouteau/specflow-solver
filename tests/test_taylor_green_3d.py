@@ -13,7 +13,6 @@ from specflow.graph.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.outputs import (
     Outputs,
@@ -72,7 +71,7 @@ def read_reference() -> dict[str, torch.Tensor]:
 
 
 def make_mesh(points: int, device: torch.device) -> Mesh:
-    return Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
+    return Mesh(points, LENGTH, 3, device=device)
 
 
 def make_equation(mesh: Mesh) -> Equation:

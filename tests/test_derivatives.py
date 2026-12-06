@@ -3,11 +3,21 @@ import math
 import pytest
 import torch
 
+from specflow.graph.expressions import Expression, Input
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
+from specflow.numerics.operations import (
+    Curl2D,
+    Curl3D,
+    Divergence,
+    Gradient,
+    Laplacian,
+    Project,
+)
 
 DIMENSIONS = [1, 2, 3]
 TOLERANCE = 1e-12
+FIELD = Input("field")
 
 
 def make_mesh(
@@ -16,8 +26,7 @@ def make_mesh(
     length: float = 2 * math.pi,
     dtype: torch.dtype = torch.float64,
 ) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, length, dimension, decomposition, dtype=dtype)
+    return Mesh(points, length, dimension, dtype=dtype)
 
 
 def mode(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
@@ -36,6 +45,12 @@ def spectral(mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
 
 def physical(mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
     return mesh.decomposition.to_physical(field_spectral)
+
+
+def evaluated(
+    expression: Expression, mesh: Mesh, field_spectral: torch.Tensor
+) -> torch.Tensor:
+    return evaluate(expression, mesh, field=field_spectral)
 
 
 def random_vector_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
@@ -57,7 +72,9 @@ def test_gradient_of_a_single_mode(dimension: int) -> None:
     mesh = make_mesh(16, dimension, length=0.7)
     integers = MODES[dimension]
     scalar_physical = torch.cos(phase(mesh, integers)).expand(2, *mesh.physical_shape)
-    gradient_spectral = mesh.gradient(spectral(mesh, scalar_physical))
+    gradient_spectral = evaluated(
+        Gradient(FIELD), mesh, spectral(mesh, scalar_physical)
+    )
     assert gradient_spectral.shape == (2, dimension, *mesh.spectral_shape)
     expected = -mode(mesh, integers) * torch.sin(phase(mesh, integers))
     torch.testing.assert_close(
@@ -72,7 +89,9 @@ def test_divergence_of_a_single_mode(dimension: int) -> None:
     amplitude = torch.linspace(-1, 2, dimension, dtype=torch.float64)
     amplitude = amplitude.reshape((dimension,) + dimension * (1,))
     velocity_physical = amplitude * torch.cos(phase(mesh, integers))
-    divergence_spectral = mesh.divergence(spectral(mesh, velocity_physical))
+    divergence_spectral = evaluated(
+        Divergence(FIELD), mesh, spectral(mesh, velocity_physical)
+    )
     assert divergence_spectral.shape == mesh.spectral_shape
     expected = -(amplitude * mode(mesh, integers)).sum(0) * torch.sin(
         phase(mesh, integers)
@@ -85,7 +104,9 @@ def test_laplacian_of_a_single_mode(dimension: int) -> None:
     mesh = make_mesh(16, dimension, length=0.5)
     integers = MODES[dimension]
     scalar_physical = torch.sin(phase(mesh, integers))
-    laplacian_spectral = mesh.laplacian(spectral(mesh, scalar_physical))
+    laplacian_spectral = evaluated(
+        Laplacian(FIELD), mesh, spectral(mesh, scalar_physical)
+    )
     expected = -mode(mesh, integers).square().sum() * scalar_physical
     torch.testing.assert_close(physical(mesh, laplacian_spectral), expected)
 
@@ -95,11 +116,11 @@ def test_laplacian_is_the_divergence_of_the_gradient_without_nyquist(
     dimension: int,
 ) -> None:
     mesh = make_mesh(8, dimension)
-    resolved = (mesh.derivative_wavenumbers == mesh.wavenumbers).all(dim=0)
+    resolved = (mesh.integer_wavenumbers.abs() != mesh.points // 2).all(dim=0)
     velocity_spectral = random_vector_spectral(mesh, 2) * resolved
     torch.testing.assert_close(
-        mesh.divergence(mesh.gradient(velocity_spectral)),
-        mesh.laplacian(velocity_spectral),
+        evaluated(Divergence(Gradient(FIELD)), mesh, velocity_spectral),
+        evaluated(Laplacian(FIELD), mesh, velocity_spectral),
     )
 
 
@@ -109,7 +130,9 @@ def test_curl_2d_of_the_taylor_green_vortex_is_its_scalar_vorticity() -> None:
     velocity_physical = torch.stack(
         [torch.sin(x) * torch.cos(y), -torch.cos(x) * torch.sin(y)]
     ).expand(3, 2, 16, 16)
-    vorticity_spectral = mesh.curl_2d(spectral(mesh, velocity_physical))
+    vorticity_spectral = evaluated(
+        Curl2D(FIELD), mesh, spectral(mesh, velocity_physical)
+    )
     assert vorticity_spectral.shape == (3, *mesh.spectral_shape)
     expected = 2 * torch.sin(x) * torch.sin(y)
     torch.testing.assert_close(
@@ -121,7 +144,9 @@ def test_curl_3d_of_a_single_mode_field() -> None:
     mesh = make_mesh(8, 3)
     x, y, z = mesh.coordinates
     velocity_physical = torch.stack([torch.sin(y), torch.sin(z), torch.sin(x)])
-    vorticity_spectral = mesh.curl_3d(spectral(mesh, velocity_physical))
+    vorticity_spectral = evaluated(
+        Curl3D(FIELD), mesh, spectral(mesh, velocity_physical)
+    )
     assert vorticity_spectral.shape == (3, *mesh.spectral_shape)
     expected = -torch.stack([torch.cos(z), torch.cos(x), torch.cos(y)])
     torch.testing.assert_close(physical(mesh, vorticity_spectral), expected)
@@ -130,24 +155,31 @@ def test_curl_3d_of_a_single_mode_field() -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_projection_is_idempotent(dimension: int) -> None:
     mesh = make_mesh(8, dimension)
-    projected_spectral = mesh.project(random_vector_spectral(mesh, 2))
-    torch.testing.assert_close(mesh.project(projected_spectral), projected_spectral)
+    projected_spectral = evaluated(
+        Project(FIELD), mesh, random_vector_spectral(mesh, 2)
+    )
+    torch.testing.assert_close(
+        evaluated(Project(FIELD), mesh, projected_spectral), projected_spectral
+    )
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_projection_leaves_a_divergence_free_field(dimension: int) -> None:
     mesh = make_mesh(8, dimension)
-    projected_spectral = mesh.project(random_vector_spectral(mesh, 2))
-    assert_zero(mesh.divergence(projected_spectral))
+    projected_spectral = evaluated(
+        Project(FIELD), mesh, random_vector_spectral(mesh, 2)
+    )
+    assert_zero(evaluated(Divergence(FIELD), mesh, projected_spectral))
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_projection_removes_gradients(dimension: int) -> None:
     mesh = make_mesh(8, dimension, length=1.0)
     potential_spectral = random_vector_spectral(mesh)[0]
-    gradient_spectral = mesh.gradient(potential_spectral)
+    gradient_spectral = evaluated(Gradient(FIELD), mesh, potential_spectral)
     scale = gradient_spectral.abs().max().item()
-    assert mesh.project(gradient_spectral).abs().max().item() <= TOLERANCE * scale
+    projected_spectral = evaluated(Project(FIELD), mesh, gradient_spectral)
+    assert projected_spectral.abs().max().item() <= TOLERANCE * scale
 
 
 def test_projection_preserves_a_divergence_free_field_in_2d() -> None:
@@ -157,10 +189,14 @@ def test_projection_preserves_a_divergence_free_field_in_2d() -> None:
         [torch.sin(x) * torch.cos(3 * y), -torch.cos(x) * torch.sin(3 * y) / 3]
     )
     velocity_spectral = spectral(mesh, velocity_physical)
-    torch.testing.assert_close(mesh.project(velocity_spectral), velocity_spectral)
+    torch.testing.assert_close(
+        evaluated(Project(FIELD), mesh, velocity_spectral), velocity_spectral
+    )
 
 
 def test_projection_preserves_a_curl_in_3d() -> None:
     mesh = make_mesh(8, 3)
-    velocity_spectral = mesh.curl_3d(random_vector_spectral(mesh, 2))
-    torch.testing.assert_close(mesh.project(velocity_spectral), velocity_spectral)
+    velocity_spectral = evaluated(Curl3D(FIELD), mesh, random_vector_spectral(mesh, 2))
+    torch.testing.assert_close(
+        evaluated(Project(FIELD), mesh, velocity_spectral), velocity_spectral
+    )

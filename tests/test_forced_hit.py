@@ -14,7 +14,6 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.distributions import StandardizedMoments
 from specflow.outputs import TIME_STATISTICS_NAME
 
@@ -92,7 +91,7 @@ def read_window(path: Path) -> dict[str, torch.Tensor]:
 
 
 def skewness(window: dict[str, torch.Tensor], points: int) -> float:
-    mesh = Mesh(points, 2 * math.pi, 3, SerialDecomposition(points, 3))
+    mesh = Mesh(points, 2 * math.pi, 3)
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
     standardized = evaluate(
         StandardizedMoments(Input("moments")), mesh, moments=moments
