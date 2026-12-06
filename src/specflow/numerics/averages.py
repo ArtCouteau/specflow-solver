@@ -80,8 +80,8 @@ class RelativeError(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        difference = self.field_spectral - self.reference_spectral
-        squares = _mean_square(difference, self.component_axes)
+        difference_spectral = self.field_spectral - self.reference_spectral
+        squares = _mean_square(difference_spectral, self.component_axes)
         reference = _mean_square(self.reference_spectral, self.component_axes)
         return (squares / reference) ** 0.5
 
@@ -89,7 +89,7 @@ class RelativeError(Composite):
 def _mean_square(field_spectral: Expression, component_axes: int) -> Expression:
     if not component_axes:
         return ParsevalSum(SquaredMagnitude(field_spectral))
-    squares = SquaredNorm(field_spectral)
+    squares_spectral = SquaredNorm(field_spectral)
     for _ in range(component_axes - 1):
-        squares = ComponentSum(squares)
-    return ParsevalSum(squares)
+        squares_spectral = ComponentSum(squares_spectral)
+    return ParsevalSum(squares_spectral)

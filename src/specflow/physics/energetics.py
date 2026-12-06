@@ -61,8 +61,8 @@ class DissipationRate(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        squares = SquaredNorm(self.velocity_spectral) * WavenumbersSquared()
-        return self.viscosity * ParsevalSum(squares)
+        squares_spectral = SquaredNorm(self.velocity_spectral) * WavenumbersSquared()
+        return self.viscosity * ParsevalSum(squares_spectral)
 
 
 @dataclass(frozen=True)
@@ -73,8 +73,8 @@ class Enstrophy(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        vorticity = VorticitySpectral(self.velocity_spectral)
-        return 0.5 * ParsevalSum(_squared(mesh, vorticity))
+        vorticity_spectral = VorticitySpectral(self.velocity_spectral)
+        return 0.5 * ParsevalSum(_squared(mesh, vorticity_spectral))
 
 
 @dataclass(frozen=True)
@@ -86,8 +86,8 @@ class DissipationPhysical(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        strain = StrainRateTensorPhysical(self.velocity_gradient_physical)
-        return 2 * self.viscosity * Contraction(strain, strain)
+        strain_physical = StrainRateTensorPhysical(self.velocity_gradient_physical)
+        return 2 * self.viscosity * Contraction(strain_physical, strain_physical)
 
 
 @dataclass(frozen=True)

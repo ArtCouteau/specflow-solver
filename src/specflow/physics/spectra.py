@@ -35,10 +35,10 @@ class BudgetSpectrum(Composite):
     """
 
     velocity_spectral: Expression
-    contribution: Expression
+    contribution_spectral: Expression
     shells: Shells
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        density = RealInner(self.velocity_spectral, self.contribution)
-        return ShellSum(density, self.shells)
+        density_spectral = RealInner(self.velocity_spectral, self.contribution_spectral)
+        return ShellSum(density_spectral, self.shells)
