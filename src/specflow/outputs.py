@@ -39,7 +39,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
-from specflow.graph.inputs import State
+from specflow.graph.inputs import State, bind
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 
@@ -464,9 +464,7 @@ class OfflineSnapshot:
 
     ``state``, ``stochastic_processes``, ``time``, ``step`` and ``time_step``, the time
     step proposed from the state, are those of the loaded snapshot, and ``path`` is its
-    file. ``inputs`` binds the names a run binds, for a plan: each variable, ``time``
-    and ``time_step`` as 0-D tensors on the mesh's device and in its dtype, and the
-    values of each stochastic process.
+    file. ``inputs`` holds what a run binds at the snapshot, from ``bind``, for a plan.
     """
 
     def __init__(
@@ -478,18 +476,13 @@ class OfflineSnapshot:
         self.time = snapshot.time
         self.step = snapshot.step
         self.time_step = snapshot.time_step
-        scalars = {"time": snapshot.time, "time_step": snapshot.time_step}
-        self.inputs: dict[str, torch.Tensor] = {
-            **snapshot.state,
-            **{
-                name: torch.tensor(value, dtype=mesh.dtype, device=mesh.device)
-                for name, value in scalars.items()
-            },
-            **{
-                name: saved["values"]
-                for name, saved in snapshot.stochastic_processes.items()
-            },
+        values = {
+            name: saved["values"]
+            for name, saved in snapshot.stochastic_processes.items()
         }
+        self.inputs = bind(
+            mesh, snapshot.state, snapshot.time, snapshot.time_step, values
+        )
         self._commit = commit
         self._writes = writes
         self._held = _diagnostic_names(path)

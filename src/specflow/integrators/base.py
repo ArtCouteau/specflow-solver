@@ -19,7 +19,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Input
-from specflow.graph.inputs import State
+from specflow.graph.inputs import TIME, TIME_STEP, State
 from specflow.graph.plan import Plan
 from specflow.integrators.controllers import TimeStepController
 from specflow.mesh import Mesh
@@ -81,7 +81,7 @@ class Integrator(ABC):
         self._state = state
         self._inputs = inputs
         variables = {e.variable: Input(e.variable) for e in self._equations}
-        advanced = self.advanced(variables, Input("time"), Input("time_step"))
+        advanced = self.advanced(variables, Input(TIME), Input(TIME_STEP))
         self._plan = Plan(advanced, mesh, name="step")
         quantities = self.controller.quantities(variables)
         self._bounds = Plan(quantities, mesh, name="bounds") if quantities else None
