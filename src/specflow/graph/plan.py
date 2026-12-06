@@ -1,12 +1,13 @@
 """The plans that evaluate expressions: their nodes ordered, merged and run in one pass.
 
-A plan expands each composite, merges equal nodes and orders them depth first. Its
-table names, for each node, the composites that built it.
+A plan visits each expression once, remembering it by identity, expands each
+composite, merges equal nodes and orders them depth first. Its table names, for each
+node, the innermost composite that first reached it.
 """
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import fields
 
 import torch
 
@@ -17,8 +18,8 @@ PLAIN_TYPES = (bool, int, float, str, tuple, type(None))
 
 logger = logging.getLogger(__name__)
 
-
 type _Node = Input | Operation
+type _Visited = dict[int, tuple[Expression, int]]
 
 
 class Plan:
@@ -47,11 +48,11 @@ class Plan:
         self._mesh = mesh
         self._nodes: list[_Node] = []
         self._operands: list[tuple[tuple[str, int], ...]] = []
-        self._built_by: list[list[str]] = []
+        self._built_by: list[str] = []
         self._indices: dict[tuple[object, ...], int] = {}
-        scope = _Scope({}, {})
+        visited: _Visited = {}
         self._outputs = {
-            request: self._visit(expression, None, scope)
+            request: self._visit(expression, "", visited)
             for request, expression in requests.items()
         }
         self._frees = self._last_reads()
@@ -91,7 +92,7 @@ class Plan:
                 (
                     str(index),
                     self._label(index),
-                    ", ".join(self._built_by[index]),
+                    self._built_by[index],
                     ", ".join(outputs),
                     ", ".join(map(str, self._frees[index])),
                 )
@@ -103,38 +104,28 @@ class Plan:
             lines.append(" | ".join(cells).rstrip())
         return "\n".join(lines)
 
-    def _visit(self, expression: Expression, label: str | None, scope: "_Scope") -> int:
-        deferred = scope.operands.get(id(expression))
-        if deferred is not None:
-            return self._visit(*deferred)
-        visited = scope.visited.get(id(expression))
-        if visited is not None:
-            return visited[1]
+    def _visit(self, expression: Expression, built_by: str, visited: _Visited) -> int:
+        seen = visited.get(id(expression))
+        if seen is not None:
+            return seen[1]
         if isinstance(expression, Composite):
-            inner = _Scope(
-                {
-                    id(operand): (operand, label, scope)
-                    for _, operand in _operand_fields(expression)
-                },
-                {},
-            )
             expanded = expression.expand(self._mesh)
-            index = self._visit(expanded, type(expression).__name__, inner)
+            index = self._visit(expanded, type(expression).__name__, visited)
         elif isinstance(expression, Operation | Input):
             operands = tuple(
-                (field, self._visit(operand, label, scope))
+                (field, self._visit(operand, built_by, visited))
                 for field, operand in _operand_fields(expression)
             )
-            index = self._intern(expression, operands, label)
+            index = self._intern(expression, operands, built_by)
         else:
             raise TypeError(
                 f"{expression!r} is neither an input, an operation nor a composite"
             )
-        scope.visited[id(expression)] = (expression, index)
+        visited[id(expression)] = (expression, index)
         return index
 
     def _intern(
-        self, node: _Node, operands: tuple[tuple[str, int], ...], label: str | None
+        self, node: _Node, operands: tuple[tuple[str, int], ...], built_by: str
     ) -> int:
         key = (type(node), operands, _parameters(node))
         index = self._indices.get(key)
@@ -143,10 +134,7 @@ class Plan:
             self._indices[key] = index
             self._nodes.append(node)
             self._operands.append(operands)
-            self._built_by.append([])
-        built_by = self._built_by[index]
-        if label is not None and label not in built_by:
-            built_by.append(label)
+            self._built_by.append(built_by)
         return index
 
     def _last_reads(self) -> list[list[int]]:
@@ -183,12 +171,6 @@ def evaluate(
         {"expression": expression}, mesh, name="evaluate", log_level=logging.DEBUG
     )
     return plan.evaluate(**inputs)["expression"]
-
-
-@dataclass(frozen=True)
-class _Scope:
-    operands: dict[int, tuple[Expression, str | None, "_Scope"]]
-    visited: dict[int, tuple[Expression, int]]
 
 
 def _operand_fields(expression: Expression) -> list[tuple[str, Expression]]:
