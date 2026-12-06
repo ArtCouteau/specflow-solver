@@ -42,7 +42,6 @@ class Integrator(ABC):
 
     def __init__(self, controller: TimeStepController) -> None:
         self.controller = controller
-        self._equations: tuple[Equation, ...] = ()
         self._state: State = {}
         self._time_step = math.nan
 
@@ -73,11 +72,10 @@ class Integrator(ABC):
         Raises:
             FloatingPointError: The CFL number of the first proposal is not finite.
         """
-        self._equations = tuple(equations)
         self._state = state
         self._inputs = inputs
-        variables = {e.variable: Input(e.variable) for e in self._equations}
-        advanced = self.advanced(variables, Input(TIME), Input(TIME_STEP))
+        variables = {e.variable: Input(e.variable) for e in equations}
+        advanced = self.advanced(equations, variables, Input(TIME), Input(TIME_STEP))
         self._plan = Plan(advanced, mesh, name="step")
         quantities = self.controller.quantities(variables)
         self._bounds = Plan(quantities, mesh, name="bounds") if quantities else None
@@ -110,13 +108,17 @@ class Integrator(ABC):
 
     @abstractmethod
     def advanced(
-        self, state: Mapping[str, Expression], time: Expression, time_step: Expression
+        self,
+        equations: Sequence[Equation],
+        state: Mapping[str, Expression],
+        time: Expression,
+        time_step: Expression,
     ) -> dict[str, Expression]:
         """Return the expression of each variable after a step, by name.
 
-        ``state`` holds the expression of each variable at the start of the step, by
-        name, and ``time`` and ``time_step`` those of its time and its time step. The
-        equations are those given to ``setup``.
+        ``equations`` evolve the state, ``state`` holds the expression of each
+        variable at the start of the step, by name, and ``time`` and ``time_step``
+        those of its time and its time step.
         """
 
     @property
