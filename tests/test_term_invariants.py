@@ -107,7 +107,7 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
 
 
 def advection(mesh: Mesh) -> AdvectionDivergenceForm:
-    return AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity")
+    return AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity")
 
 
 def forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
@@ -115,12 +115,8 @@ def forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
 
 
 def navier_stokes(mesh: Mesh) -> Equation:
-    terms = [
-        Diffusion(mesh, "velocity", 0.05, components=(mesh.dimension,)),
-        advection(mesh),
-        forcing(mesh),
-    ]
-    return Equation("momentum", "velocity", terms, projection=Project)
+    terms = [Diffusion(0.05), advection(mesh), forcing(mesh)]
+    return Equation("velocity", terms, projection=Project)
 
 
 def time_tensor(mesh: Mesh, time: float) -> torch.Tensor:
@@ -363,19 +359,8 @@ class CountAtTheMean(Operation):
 class Counted(NonlinearTerm):
     """Adds the count of its counter to the mean of the scalar."""
 
-    def __init__(self, counter: Counter, name: str) -> None:
+    def __init__(self, counter: Counter) -> None:
         self._counter = counter
-        self._name = name
-
-    @property
-    @override
-    def name(self) -> str:
-        return self._name
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {"scalar": ()}
 
     @property
     @override
@@ -395,8 +380,8 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
 ) -> None:
     mesh = Mesh(8, LENGTH, 1, SerialDecomposition(8, 1))
     counter = Counter()
-    terms = [Counted(counter, f"counted {index}") for index in range(readers)]
-    equation = Equation("transport", "scalar", terms)
+    terms = [Counted(counter) for _ in range(readers)]
+    equation = Equation("scalar", terms)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)))
     initial = {"scalar": torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)}
 

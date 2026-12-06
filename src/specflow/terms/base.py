@@ -4,9 +4,8 @@ A linear term is diagonal in spectral space: its contribution is its multiplier
 times the equation's variable, and the multiplier enters the linear operator.
 A nonlinear term builds its contribution as an expression of the state and the time,
 and of the values of the stochastic processes it declares, each read as the input
-named after its process, which the run binds once per step. Both declare ``reads``,
-the state keys they read with the component shape expected for each, ``()`` for a
-scalar and ``(d,)`` for a vector.
+named after its process, which the run binds once per step. A term's expression is
+the only statement of what it reads.
 """
 
 from abc import ABC, abstractmethod
@@ -21,16 +20,6 @@ class LinearTerm(ABC):
 
     @property
     @abstractmethod
-    def name(self) -> str:
-        """The key of the term's contribution."""
-
-    @property
-    @abstractmethod
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        """The component shape of each state key the term reads."""
-
-    @property
-    @abstractmethod
     def multiplier(self) -> Expression:
         """The multiplier of each wavenumber, broadcast over the components.
 
@@ -40,16 +29,6 @@ class LinearTerm(ABC):
 
 class NonlinearTerm(ABC):
     """A term evaluated from the state and the time."""
-
-    @property
-    @abstractmethod
-    def name(self) -> str:
-        """The key of the term's contribution."""
-
-    @property
-    @abstractmethod
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        """The component shape of each state key the term reads."""
 
     @property
     @abstractmethod

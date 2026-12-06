@@ -44,11 +44,11 @@ def make_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
 
 def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
-        Diffusion(mesh, "velocity", 0.05, components=(mesh.dimension,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(0.05),
+        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
         forcing,
     ]
-    return Equation("momentum", "velocity", terms, projection=Project)
+    return Equation("velocity", terms, projection=Project)
 
 
 def forced_run(
@@ -64,12 +64,17 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     tmp_path: Path,
 ) -> None:
     mesh = Mesh(8, LENGTH, 2, SerialDecomposition(8, 2))
-    equation = forced_equation(mesh, make_forcing(mesh))
+    forcing = make_forcing(mesh)
+    equation = forced_equation(mesh, forcing)
     velocity = Input("velocity")
-    forcing = equation.contribution("forcing", {"velocity": velocity}, Input("time"))
+    forcing_spectral = equation.contribution(
+        forcing, {"velocity": velocity}, Input("time")
+    )
     requests: dict[str, Expression] = {
         "kinetic_energy": KineticEnergy(velocity),
-        "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing, Shells(mesh)),
+        "forcing_budget_spectrum": BudgetSpectrum(
+            velocity, forcing_spectral, Shells(mesh)
+        ),
         "proposed_time_step": Input("time_step"),
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}

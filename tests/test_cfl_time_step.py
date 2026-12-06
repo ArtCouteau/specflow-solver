@@ -35,10 +35,10 @@ def make_simulation(
     mesh: Mesh, outputs: Outputs | None, initial: float = INITIAL
 ) -> Simulation:
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=Project)
+    equation = Equation("velocity", terms, projection=Project)
     controller = CFLTimeStep(mesh, "velocity", TARGET, initial)
     return Simulation(mesh, [equation], IFRK4(controller), outputs)
 

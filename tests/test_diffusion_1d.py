@@ -30,7 +30,7 @@ def norm(field_spectral: torch.Tensor) -> float:
 
 def run(scheme: type[RK4], time_step: float, end: float) -> float:
     mesh = make_mesh()
-    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", DIFFUSIVITY)])
+    equation = Equation("scalar", [Diffusion(DIFFUSIVITY)])
     simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
     state = {"scalar": exact_spectral(mesh, 0.0)}
 

@@ -66,11 +66,11 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
 
 def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
         forcing,
     ]
-    return Equation("momentum", "velocity", terms, projection=Project)
+    return Equation("velocity", terms, projection=Project)
 
 
 def contribution(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> torch.Tensor:
@@ -159,9 +159,10 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     tendency = nonlinear + equation.linear_operator() * velocity
     inputs = {"velocity": velocity_spectral, "forcing": process(forcing).values}
 
+    names = ("diffusion", "advection", "forcing")
     budgets = {
-        name: BudgetSpectrum(velocity, contribution_expression, shells)
-        for name, contribution_expression in equation.contributions(state, time).items()
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        for name, term in zip(names, equation.terms, strict=True)
     }
     results = Plan(budgets, mesh, name="budget spectra").evaluate(**inputs)
     spectra = list(results.values())

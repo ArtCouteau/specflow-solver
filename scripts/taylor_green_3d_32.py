@@ -48,10 +48,10 @@ def run(directory: Path) -> np.ndarray:
     """Run the vortex with its outputs in ``directory`` and return the rows."""
     mesh = Mesh(POINTS, LENGTH, 3, SerialDecomposition(POINTS, 3))
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=Project)
+    equation = Equation("velocity", terms, projection=Project)
     velocity = Input("velocity")
     requests: dict[str, Expression] = {
         "energy": KineticEnergy(velocity),

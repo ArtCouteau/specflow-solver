@@ -25,6 +25,7 @@ Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
 import argparse
 import logging
 import math
+from collections.abc import Mapping
 from pathlib import Path
 
 import h5py
@@ -69,6 +70,7 @@ from specflow.terms import (
     AdvectionDivergenceForm,
     Diffusion,
     ForcingOrnsteinUhlenbeck,
+    Term,
 )
 
 LENGTH = 2 * math.pi
@@ -136,14 +138,21 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 
 def requests(
-    equation: Equation, shells: Shells, viscosity: float
+    equation: Equation,
+    budget_terms: Mapping[str, Term],
+    shells: Shells,
+    viscosity: float,
 ) -> dict[str, Expression]:
-    """Return the requests of the scalars time series, by dataset name."""
+    """Return the requests of the scalars time series, by dataset name.
+
+    ``budget_terms`` holds the terms of the equation whose budget spectra are
+    requested, by name, among them ``advection`` and ``forcing``.
+    """
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
     budgets = {
-        term: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
-        for term in BUDGET_TERMS
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
     return {
@@ -151,7 +160,7 @@ def requests(
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, viscosity),
         "enstrophy": Enstrophy(velocity),
-        **{f"{term}_budget_spectrum": budget for term, budget in budgets.items()},
+        **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "injection_rate": ShellIntegral(budgets["forcing"], shells),
         "flux": SpectralFlux(budgets["advection"], shells),
         "shell_wavenumbers": ShellWavenumbers(shells),
@@ -237,15 +246,14 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
     viscosity = derived_viscosity(mesh)
-    terms = [
-        Diffusion(mesh, "velocity", viscosity, components=(3,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
-        ForcingOrnsteinUhlenbeck(
-            mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, FORCING_SEED
-        ),
-    ]
-    equation = Equation("momentum", "velocity", terms, projection=Project)
-    time_series = requests(equation, Shells(mesh), viscosity)
+    diffusion = Diffusion(viscosity)
+    advection = AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity")
+    forcing = ForcingOrnsteinUhlenbeck(
+        mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, FORCING_SEED
+    )
+    equation = Equation("velocity", [diffusion, advection, forcing], projection=Project)
+    budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
+    time_series = requests(equation, budget_terms, Shells(mesh), viscosity)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,

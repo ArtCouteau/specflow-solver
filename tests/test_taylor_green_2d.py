@@ -34,10 +34,10 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 def run(scheme: type[RK4], time_step: float, end: float) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(2,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=Project)
+    equation = Equation("velocity", terms, projection=Project)
     simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
     state = {"velocity": exact_spectral(mesh, 0.0)}
 

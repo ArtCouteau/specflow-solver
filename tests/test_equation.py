@@ -37,19 +37,8 @@ def time_tensor(mesh: Mesh, time: float) -> torch.Tensor:
 
 
 class Source(NonlinearTerm):
-    def __init__(self, variable: str, components: tuple[int, ...] = ()) -> None:
+    def __init__(self, variable: str) -> None:
         self.variable = variable
-        self.components = components
-
-    @property
-    @override
-    def name(self) -> str:
-        return "source"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {self.variable: self.components}
 
     @property
     @override
@@ -66,20 +55,22 @@ class Source(NonlinearTerm):
 def test_diffusion_contribution_is_minus_diffusivity_times_k_squared() -> None:
     mesh = make_mesh(16, 1, length=0.7)
     scalar_spectral = random_spectral(mesh)
-    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3)])
+    diffusion = Diffusion(0.3)
+    equation = Equation("scalar", [diffusion])
 
-    contributions = equation.contributions({"scalar": Input("scalar")}, Input("time"))
+    contribution = equation.contribution(
+        diffusion, {"scalar": Input("scalar")}, Input("time")
+    )
 
     expected = -0.3 * mesh.wavenumbers_squared * scalar_spectral
-    assert list(contributions) == ["diffusion"]
-    actual = evaluate(contributions["diffusion"], mesh, scalar=scalar_spectral)
+    actual = evaluate(contribution, mesh, scalar=scalar_spectral)
     assert_close(actual, expected)
 
 
 def test_contributions_sum_to_the_tendency() -> None:
     mesh = make_mesh(16, 1)
     source = Source("scalar")
-    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", 0.3), source])
+    equation = Equation("scalar", [Diffusion(0.3), source])
     state, time = {"scalar": Input("scalar")}, Input("time")
     inputs = {
         "scalar": random_spectral(mesh),
@@ -88,12 +79,10 @@ def test_contributions_sum_to_the_tendency() -> None:
     }
 
     nonlinear = equation.nonlinear_tendency(state, time)
-    contributions = equation.contributions(state, time)
+    contributions = [equation.contribution(t, state, time) for t in equation.terms]
 
     tendency = equation.linear_operator() * state["scalar"] + nonlinear
-    total = sum(
-        (evaluate(c, mesh, **inputs) for c in contributions.values()), torch.zeros(())
-    )
+    total = sum((evaluate(c, mesh, **inputs) for c in contributions), torch.zeros(()))
     assert_close(total, evaluate(tendency, mesh, **inputs))
     assert_close(
         evaluate(nonlinear, mesh, **inputs),
@@ -104,9 +93,9 @@ def test_contributions_sum_to_the_tendency() -> None:
 def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() -> None:
     mesh = make_mesh(8, 2)
     velocity_spectral = random_spectral(mesh, 2)
-    source = Source("velocity", (2,))
-    diffusion = Diffusion(mesh, "velocity", 0.3, components=(2,))
-    equation = Equation("momentum", "velocity", [diffusion, source], projection=Project)
+    source = Source("velocity")
+    diffusion = Diffusion(0.3)
+    equation = Equation("velocity", [diffusion, source], projection=Project)
     state, time = {"velocity": Input("velocity")}, Input("time")
     inputs = {
         "velocity": velocity_spectral,
@@ -118,8 +107,8 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
         equation.nonlinear_tendency(state, time), mesh, **inputs
     )
     contributions = {
-        name: evaluate(contribution, mesh, **inputs)
-        for name, contribution in equation.contributions(state, time).items()
+        name: evaluate(equation.contribution(term, state, time), mesh, **inputs)
+        for name, term in {"source": source, "diffusion": diffusion}.items()
     }
 
     source_spectral = evaluate(source.contribution(state, time), mesh, **inputs)

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import torch
 
-from specflow.equation import Equation, merge_reads, unique_processes
+from specflow.equation import Equation, unique_processes
 from specflow.graph.inputs import TIME, TIME_STEP, State, bind
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
@@ -59,11 +59,14 @@ class Simulation:
     which precedes each proposal, NaN before the first, and the integrator's proposed
     time step in every other plan.
 
+    Before the first step, the run checks that its starting state holds every variable
+    and no other key, each in the mesh's spectral shape, complex dtype and device, and
+    that the step plan reads only inputs the run binds.
+
     Raises:
-        ValueError: Two equations share a name or a variable, a term reads a key no
-            equation evolves, two stochastic processes share a name, a variable or
-            a stochastic process is named ``time`` or ``time_step``, or a
-            stochastic process is named like a variable.
+        ValueError: Two equations share a variable, two stochastic processes share a
+            name, a variable or a stochastic process is named ``time`` or
+            ``time_step``, or a stochastic process is named like a variable.
     """
 
     def __init__(
@@ -77,7 +80,7 @@ class Simulation:
         self.equations = tuple(equations)
         self.integrator = integrator
         self.outputs = outputs
-        self._components = self._check_consistency()
+        self._variables = self._check_variables()
         self._processes = self._collect_processes()
         self._check_input_names()
 
@@ -92,8 +95,8 @@ class Simulation:
 
         Raises:
             ValueError: ``end`` is before 0, the initial state does not match the
-                equations and the mesh, or a request of the outputs reads an input
-                the run does not bind.
+                equations and the mesh, or the step plan or a request of the outputs
+                reads an input the run does not bind.
         """
         _check_end(0.0, end)
         self._check_state(initial_state)
@@ -108,11 +111,12 @@ class Simulation:
 
         Raises:
             ValueError: The simulation has no outputs, ``end`` is before the
-                snapshot's time, a variable is stored under another equation's name,
-                a stochastic process is missing from the snapshot, the snapshot
-                holds a stochastic process that no term reads, a request of the
-                outputs reads an input the run does not bind, or a time series has
-                another interval or holds other requests or rows of other shapes.
+                snapshot's time, the snapshot's state does not match the equations
+                and the mesh, a stochastic process is missing from the snapshot, the
+                snapshot holds a stochastic process that no term reads, the step
+                plan or a request of the outputs reads an input the run does not
+                bind, or a time series has another interval or holds other requests
+                or rows of other shapes.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -121,7 +125,6 @@ class Simulation:
         snapshot = outputs.latest_snapshot(self.mesh)
         _check_end(snapshot.time, end)
         self._check_state(snapshot.state)
-        self._check_equations(snapshot.equations)
         self._check_saved(snapshot.stochastic_processes)
         start = _StartingPoint(
             snapshot.state,
@@ -132,23 +135,15 @@ class Simulation:
         )
         return self._integrate(start, end)
 
-    def _check_consistency(self) -> dict[str, tuple[int, ...] | None]:
-        names: set[str] = set()
+    def _check_variables(self) -> tuple[str, ...]:
         variables: list[str] = []
         for equation in self.equations:
-            if equation.name in names:
-                raise ValueError(f"equation name {equation.name!r} used twice")
-            names.add(equation.name)
             if equation.variable in variables:
                 raise ValueError(
                     f"variable {equation.variable!r} evolved by more than one equation"
                 )
             variables.append(equation.variable)
-        reads = merge_reads(equation.reads for equation in self.equations)
-        for key in reads:
-            if key not in variables:
-                raise ValueError(f"terms read {key!r}, which no equation evolves")
-        return {variable: reads.get(variable) for variable in variables}
+        return tuple(variables)
 
     def _collect_processes(self) -> tuple[StochasticProcess, ...]:
         processes = unique_processes(
@@ -164,7 +159,7 @@ class Simulation:
         return processes
 
     def _check_input_names(self) -> None:
-        for variable in self._components:
+        for variable in self._variables:
             if variable in SCALAR_INPUTS:
                 raise ValueError(f"variable name {variable!r} is reserved")
         for process in self._processes:
@@ -172,7 +167,7 @@ class Simulation:
                 raise ValueError(
                     f"stochastic process name {process.name!r} is reserved"
                 )
-            if process.name in self._components:
+            if process.name in self._variables:
                 raise ValueError(
                     f"stochastic process {process.name!r} is named like a variable"
                 )
@@ -182,15 +177,6 @@ class Simulation:
     ) -> dict[str, torch.Tensor]:
         values = {process.name: process.values for process in self._processes}
         return bind(self.mesh, state, time, time_step, values)
-
-    def _check_equations(self, stored: Mapping[str, str]) -> None:
-        for equation in self.equations:
-            name = stored[equation.variable]
-            if name != equation.name:
-                raise ValueError(
-                    f"variable {equation.variable!r} is stored under the equation "
-                    f"{name!r} in the latest snapshot, expected {equation.name!r}"
-                )
 
     def _check_saved(self, saved: SavedProcesses) -> None:
         read = {process.name for process in self._processes}
@@ -208,21 +194,17 @@ class Simulation:
         return {process.name: process.saved for process in self._processes}
 
     def _check_state(self, state: State) -> None:
-        for variable in self._components:
+        for variable in self._variables:
             if variable not in state:
                 raise ValueError(f"state is missing the variable {variable!r}")
         for key, tensor in state.items():
-            if key not in self._components:
+            if key not in self._variables:
                 raise ValueError(f"state key {key!r} is evolved by no equation")
             self._check_tensor(key, tensor)
 
     def _check_tensor(self, key: str, tensor: torch.Tensor) -> None:
         mesh = self.mesh
-        components = self._components[key]
-        if components is None:
-            expected = mesh.spectral_shape
-        else:
-            expected = components + mesh.spectral_shape
+        expected = mesh.spectral_shape
         if tensor.ndim < len(expected) or tensor.shape[-len(expected) :] != expected:
             raise ValueError(
                 f"state key {key!r} has shape {tuple(tensor.shape)}, "
@@ -260,6 +242,13 @@ class Simulation:
             time=time,
             step=step,
         )
+        inputs = self._inputs(integrator.state, time, integrator.time_step)
+        missing = sorted(integrator.input_names - inputs.keys())
+        if missing:
+            raise ValueError(
+                "the step plan reads inputs the run does not bind: "
+                f"{', '.join(missing)}"
+            )
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
@@ -268,8 +257,7 @@ class Simulation:
             }
             stops = _stops(time, end, outputs.snapshot_interval, intervals, resumed)
             due = {stop.samples for stop in stops}
-            inputs = self._inputs(integrator.state, time, integrator.time_step)
-            writer = outputs.open(self.mesh, self.equations, inputs, due, resumed)
+            writer = outputs.open(self.mesh, inputs, due, resumed)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
             while time < stop.time:

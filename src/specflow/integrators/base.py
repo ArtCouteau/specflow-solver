@@ -135,6 +135,11 @@ class Integrator(ABC):
         return self._time_step
 
     @property
+    def input_names(self) -> frozenset[str]:
+        """The names of the inputs the step plan reads, once built by ``setup``."""
+        return self._plan.input_names
+
+    @property
     def cfl_number(self) -> float | None:
         """The controller's CFL number of the last proposal, or None without one."""
         return self.controller.cfl_number
