@@ -82,14 +82,20 @@ class StandardizedMoments(Operation):
 
     The skewness is $\langle f'^3 \rangle / \langle f'^2 \rangle^{3/2}$ and the
     flatness $\langle f'^4 \rangle / \langle f'^2 \rangle^2$. Only the first four
-    orders are read. A variance below zero by round-off is zero, and the skewness and
-    flatness of a component of zero variance are NaN.
+    orders are read, and fewer raise a ``ValueError``. A variance below zero by
+    round-off is zero, and the skewness and flatness of a component of zero variance
+    are NaN.
     """
 
     moments: Expression
 
     @override
     def compute(self, mesh: Mesh, moments: torch.Tensor) -> torch.Tensor:
+        if moments.shape[0] < 4:
+            raise ValueError(
+                f"standardized moments need the raw moments of orders 1 to 4, "
+                f"got {moments.shape[0]}"
+            )
         first, second, third, fourth = moments[:4]
         mean_square = first.square()
         variance = (second - mean_square).clamp_(min=0)
