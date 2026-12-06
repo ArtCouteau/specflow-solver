@@ -7,7 +7,6 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.shells import Shells
 from specflow.physics import flows
 from specflow.physics.spectra import EnergySpectrum
@@ -19,7 +18,7 @@ LENGTHS = [2 * math.pi, 3.0]
 
 
 def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
-    return Mesh(POINTS, length, dimension, SerialDecomposition(POINTS, dimension))
+    return Mesh(POINTS, length, dimension)
 
 
 def prescribed_spectrum(mesh: Mesh) -> torch.Tensor:
@@ -99,8 +98,7 @@ def test_the_random_velocity_has_no_mean(dimension: int) -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_the_velocity_has_no_nyquist_mode(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    integers = mesh.wavenumbers.mul(mesh.length / (2 * math.pi)).round_()
-    nyquist = (integers.abs() == POINTS // 2).any(dim=0)
+    nyquist = (mesh.integer_wavenumbers.abs() == POINTS // 2).any(dim=0)
 
     velocity_spectral = random_velocity(mesh)
 

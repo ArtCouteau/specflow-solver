@@ -9,7 +9,6 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.terms import Advection, AdvectionDivergenceForm
 
@@ -19,8 +18,7 @@ DIMENSIONS = [2, 3]
 
 
 def make_mesh(dimension: int) -> Mesh:
-    decomposition = SerialDecomposition(POINTS, dimension)
-    return Mesh(POINTS, 2 * math.pi, dimension, decomposition)
+    return Mesh(POINTS, 2 * math.pi, dimension)
 
 
 def band_limited_spectral(mesh: Mesh, *components: int, seed: int) -> torch.Tensor:

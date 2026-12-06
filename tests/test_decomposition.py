@@ -4,13 +4,12 @@ import pytest
 import torch
 
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 
 DIMENSIONS = [1, 2, 3]
 
 
 def make_mesh(points: int, dimension: int, length: float = 2 * math.pi) -> Mesh:
-    return Mesh(points, length, dimension, SerialDecomposition(points, dimension))
+    return Mesh(points, length, dimension)
 
 
 def random_physical(mesh: Mesh, *leading: int) -> torch.Tensor:

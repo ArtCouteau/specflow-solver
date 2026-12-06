@@ -7,7 +7,6 @@ from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.averages import VolumeAverage
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import AntisymmetricPart, SymmetricPart
 from specflow.physics.energetics import (
     DissipationRate,
@@ -27,7 +26,7 @@ VELOCITY = Input("velocity")
 
 
 def make_mesh(dimension: int) -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, dimension, SerialDecomposition(POINTS, dimension))
+    return Mesh(POINTS, 2 * math.pi, dimension)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:

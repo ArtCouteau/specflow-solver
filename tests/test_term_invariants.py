@@ -96,7 +96,7 @@ type Build = Callable[[Mesh], Expression]
 
 
 def make_mesh(dimension: int = 3) -> Mesh:
-    return Mesh(POINTS, LENGTH, dimension, SerialDecomposition(POINTS, dimension))
+    return Mesh(POINTS, LENGTH, dimension)
 
 
 def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
@@ -312,7 +312,9 @@ class CountingDecomposition(SerialDecomposition):
 
 def test_a_field_passed_as_both_factors_is_transformed_once() -> None:
     decomposition = CountingDecomposition(POINTS, 3)
-    mesh = Mesh(POINTS, LENGTH, 3, decomposition)
+    mesh = Mesh(
+        POINTS, LENGTH, 3, decomposition=lambda points, dimension: decomposition
+    )
     dealiasing = TwoThirdsDealiasing(mesh)
     field_spectral = random_velocity_spectral(mesh)[0]
     square = dealiasing.product(Multiply, Input("field"), Input("field"))
@@ -393,7 +395,7 @@ class Counted(NonlinearTerm):
 def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
     readers: int,
 ) -> None:
-    mesh = Mesh(8, LENGTH, 1, SerialDecomposition(8, 1))
+    mesh = Mesh(8, LENGTH, 1)
     counter = Counter()
     terms = [Counted(counter, f"counted {index}") for index in range(readers)]
     equation = Equation("transport", "scalar", terms)

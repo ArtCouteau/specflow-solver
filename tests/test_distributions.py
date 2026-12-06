@@ -7,7 +7,6 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.averages import VolumeAverage
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.distributions import (
     Histogram,
     ProbabilityDensity,
@@ -36,8 +35,7 @@ FIELD = Input("field")
 
 
 def make_mesh(dimension: int, points: int = POINTS) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, 2 * math.pi, dimension, decomposition)
+    return Mesh(points, 2 * math.pi, dimension)
 
 
 def random_velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:

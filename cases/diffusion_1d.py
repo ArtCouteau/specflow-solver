@@ -21,7 +21,6 @@ from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.averages import RelativeError
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.outputs import Outputs, snapshots
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -45,7 +44,7 @@ def main() -> None:
     arguments = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
 
-    mesh = Mesh(POINTS, LENGTH, 1, SerialDecomposition(POINTS, 1))
+    mesh = Mesh(POINTS, LENGTH, 1)
     equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", DIFFUSIVITY)])
 
     def exact_spectral(time: float) -> torch.Tensor:

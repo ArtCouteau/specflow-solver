@@ -7,13 +7,12 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.averages import ParsevalSum, RelativeError, Rms, VolumeAverage
-from specflow.numerics.decomposition import SerialDecomposition
 
 POINTS = 8
 
 
 def make_mesh(dimension: int) -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, dimension, SerialDecomposition(POINTS, dimension))
+    return Mesh(POINTS, 2 * math.pi, dimension)
 
 
 def random_physical(mesh: Mesh, *shape: int, seed: int) -> torch.Tensor:

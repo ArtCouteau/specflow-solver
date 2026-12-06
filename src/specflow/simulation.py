@@ -233,10 +233,10 @@ class Simulation:
                 f"state key {key!r} has dtype {tensor.dtype}, "
                 f"expected {mesh.complex_dtype}"
             )
-        if tensor.device != mesh.wavenumbers.device:
+        if tensor.device != mesh.device:
             raise ValueError(
                 f"state key {key!r} is on device {tensor.device}, "
-                f"expected {mesh.wavenumbers.device}"
+                f"expected {mesh.device}"
             )
 
     @torch.inference_mode()

@@ -6,7 +6,6 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -18,7 +17,7 @@ VISCOSITY = 0.025
 
 
 def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 2, SerialDecomposition(POINTS, 2))
+    return Mesh(POINTS, LENGTH, 2)
 
 
 def exact_spectral(mesh: Mesh, time: float) -> torch.Tensor:

@@ -5,7 +5,6 @@ import torch
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
@@ -16,7 +15,7 @@ AMPLITUDES = {1: 1.0, 2: -0.5, 3: 0.25}
 
 
 def make_mesh() -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, 1, SerialDecomposition(POINTS, 1))
+    return Mesh(POINTS, 2 * math.pi, 1)
 
 
 def exact_spectral(mesh: Mesh, time: float) -> torch.Tensor:

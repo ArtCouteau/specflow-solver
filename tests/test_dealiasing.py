@@ -6,14 +6,12 @@ from specflow.graph.expressions import Input, Multiply
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 
 TOLERANCE = 1e-14
 
 
 def make_mesh(points: int, dimension: int) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, 2 * math.pi, dimension, decomposition)
+    return Mesh(points, 2 * math.pi, dimension)
 
 
 def cosine(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:

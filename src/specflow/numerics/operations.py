@@ -365,7 +365,7 @@ class SphericalMask(Operation):
 
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
-        integers = mesh.wavenumbers.mul(mesh.length / (2 * math.pi)).round_()
+        integers = mesh.integer_wavenumbers.to(mesh.dtype)
         integers_squared = integers.square_().sum(dim=0)
         return (integers_squared < self.radius**2).to(mesh.dtype)
 

@@ -8,7 +8,6 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan, evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.numerics.shells import Shells, ShellIntegral
 from specflow.physics.energetics import KineticEnergy
@@ -34,8 +33,7 @@ def make_mesh(
     device: torch.device = torch.device("cpu"),
     dtype: torch.dtype = torch.float64,
 ) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, length, dimension, decomposition, dtype=dtype, device=device)
+    return Mesh(points, length, dimension, dtype=dtype, device=device)
 
 
 def largest_wavenumber(mesh: Mesh) -> float:
@@ -59,7 +57,7 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
     shape = (mesh.dimension, *mesh.physical_shape)
     field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
     field_spectral = mesh.decomposition.to_spectral(field_physical)
-    integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
+    integers_squared = mesh.integer_wavenumbers.square().sum(dim=0).to(mesh.dtype)
     field_spectral.mul_(integers_squared < (mesh.points / 3) ** 2)
     return mesh.project(field_spectral)
 

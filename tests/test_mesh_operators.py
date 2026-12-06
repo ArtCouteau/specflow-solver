@@ -4,7 +4,6 @@ import pytest
 import torch
 
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 
 DIMENSIONS = [1, 2, 3]
 TOLERANCE = 1e-12
@@ -16,8 +15,7 @@ def make_mesh(
     length: float = 2 * math.pi,
     dtype: torch.dtype = torch.float64,
 ) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, length, dimension, decomposition, dtype=dtype)
+    return Mesh(points, length, dimension, dtype=dtype)
 
 
 def mode(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
@@ -95,7 +93,7 @@ def test_laplacian_is_the_divergence_of_the_gradient_without_nyquist(
     dimension: int,
 ) -> None:
     mesh = make_mesh(8, dimension)
-    resolved = (mesh.derivative_wavenumbers == mesh.wavenumbers).all(dim=0)
+    resolved = (mesh.integer_wavenumbers.abs() != mesh.points // 2).all(dim=0)
     velocity_spectral = random_vector_spectral(mesh, 2) * resolved
     torch.testing.assert_close(
         mesh.divergence(mesh.gradient(velocity_spectral)),

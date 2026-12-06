@@ -8,7 +8,6 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project
 from specflow.physics.stochastic import StochasticProcess
 from specflow.terms import Diffusion, NonlinearTerm
@@ -17,7 +16,7 @@ TOLERANCE = 1e-12
 
 
 def make_mesh(points: int, dimension: int, length: float = 2 * math.pi) -> Mesh:
-    return Mesh(points, length, dimension, SerialDecomposition(points, dimension))
+    return Mesh(points, length, dimension)
 
 
 def random_spectral(mesh: Mesh, *components: int, seed: int = 0) -> torch.Tensor:

@@ -6,7 +6,6 @@ import torch
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.shells import Shells
 from specflow.physics.energetics import DissipationRate, FluctuationKineticEnergy
 from specflow.physics.scales import (
@@ -29,7 +28,7 @@ SPECTRUM = Input("spectrum")
 
 
 def make_mesh() -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, 3, SerialDecomposition(POINTS, 3))
+    return Mesh(POINTS, 2 * math.pi, 3)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -93,7 +92,7 @@ def test_the_large_scales_match_the_taylor_green_vortex() -> None:
 
 def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> None:
     length = 3.0
-    mesh = Mesh(POINTS, length, 3, SerialDecomposition(POINTS, 3))
+    mesh = Mesh(POINTS, length, 3)
     shells = Shells(mesh)
     x, y, z = mesh.coordinates.mul(2 * math.pi / length)
     velocity_physical = torch.stack(

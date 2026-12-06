@@ -5,7 +5,6 @@ import torch
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Cross2D, Cross3D, Inner
 
 POINTS = 4
@@ -13,7 +12,7 @@ A, B = Input("a"), Input("b")
 
 
 def make_mesh(dimension: int) -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, dimension, SerialDecomposition(POINTS, dimension))
+    return Mesh(POINTS, 2 * math.pi, dimension)
 
 
 def evaluated(
