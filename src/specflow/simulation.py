@@ -234,13 +234,7 @@ class Simulation:
         state = {key: tensor.clone() for key, tensor in start.state.items()}
         time, step = start.time, start.step
         integrator.setup(
-            self.mesh,
-            self.equations,
-            state,
-            self._inputs,
-            start.time_step,
-            time=time,
-            step=step,
+            self.mesh, self.equations, state, time, self._inputs, start.time_step
         )
         inputs = self._inputs(integrator.state, time, integrator.time_step)
         missing = sorted(integrator.input_names - inputs.keys())
@@ -261,8 +255,7 @@ class Simulation:
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
             while time < stop.time:
-                taken = integrator.step(time, stop.time)
-                time = stop.time if taken == stop.time - time else time + taken
+                taken, time = integrator.step(time, stop.time)
                 for process in self._processes:
                     process.advance(taken)
                 step += 1

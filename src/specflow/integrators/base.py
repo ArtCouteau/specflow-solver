@@ -42,21 +42,17 @@ class Integrator(ABC):
 
     def __init__(self, controller: TimeStepController) -> None:
         self.controller = controller
-        self._equations: tuple[Equation, ...] = ()
         self._state: State = {}
         self._time_step = math.nan
-        self._step = 0
 
     def setup(
         self,
         mesh: Mesh,
         equations: Sequence[Equation],
         state: State,
+        time: float,
         inputs: RunInputs,
         initial_time_step: float | None = None,
-        *,
-        time: float = 0.0,
-        step: int = 0,
     ) -> None:
         """Hold ``state`` and propose the first time step from it.
 
@@ -67,38 +63,36 @@ class Integrator(ABC):
             mesh: The mesh of the state, given to every plan.
             equations: The equations evolving the state.
             state: The state at ``time``, which every step replaces.
+            time: The time of ``state``, at which the first proposal binds the run's
+                inputs.
             inputs: The run's inputs at a state, a time and a time step, by name,
                 built at each evaluation of a plan.
             initial_time_step: The first time step, in place of the controller's.
-            time: The time of ``state``, which an error message names.
-            step: The index of the step reaching ``state``, which an error message
-                names.
 
         Raises:
             FloatingPointError: The CFL number of the first proposal is not finite.
         """
-        self._equations = tuple(equations)
         self._state = state
         self._inputs = inputs
-        variables = {e.variable: Input(e.variable) for e in self._equations}
-        advanced = self.advanced(variables, Input(TIME), Input(TIME_STEP))
+        variables = {e.variable: Input(e.variable) for e in equations}
+        advanced = self.advanced(equations, variables, Input(TIME), Input(TIME_STEP))
         self._plan = Plan(advanced, mesh, name="step")
         quantities = self.controller.quantities(variables)
         self._bounds = Plan(quantities, mesh, name="bounds") if quantities else None
         self.controller.reset(initial_time_step)
         self._time_step = math.nan
-        self._step = step
         self._propose(time)
 
-    def step(self, time: float, stop: float) -> float:
+    def step(self, time: float, stop: float) -> tuple[float, float]:
         """Advance the state from ``time`` towards ``stop`` and propose the next step.
 
         The step plan reads the run's inputs at the current state and ``time``, with
         the time step taken as ``time_step``.
 
         Returns:
-            The time step taken: the proposal, or ``stop - time`` when that is
-            within the proposal times one plus ``LANDING_TOLERANCE``.
+            The time step taken and the time reached: the proposal and ``time`` plus
+            it, or ``stop - time`` and ``stop`` when that is within the proposal
+            times one plus ``LANDING_TOLERANCE``.
 
         Raises:
             FloatingPointError: The CFL number of the next proposal is not finite.
@@ -109,19 +103,22 @@ class Integrator(ABC):
             time_step, reached = self._time_step, time + self._time_step
         inputs = self._inputs(self._state, time, time_step)
         self._state = self._plan.evaluate(**inputs)
-        self._step += 1
         self._propose(reached)
-        return time_step
+        return time_step, reached
 
     @abstractmethod
     def advanced(
-        self, state: Mapping[str, Expression], time: Expression, time_step: Expression
+        self,
+        equations: Sequence[Equation],
+        state: Mapping[str, Expression],
+        time: Expression,
+        time_step: Expression,
     ) -> dict[str, Expression]:
         """Return the expression of each variable after a step, by name.
 
-        ``state`` holds the expression of each variable at the start of the step, by
-        name, and ``time`` and ``time_step`` those of its time and its time step. The
-        equations are those given to ``setup``.
+        ``equations`` evolve the state, ``state`` holds the expression of each
+        variable at the start of the step, by name, and ``time`` and ``time_step``
+        those of its time and its time step.
         """
 
     @property
@@ -148,9 +145,7 @@ class Integrator(ABC):
         self._time_step = self.controller.propose(self._quantities(time))
         cfl_number = self.controller.cfl_number
         if cfl_number is not None and not math.isfinite(cfl_number):
-            raise FloatingPointError(
-                f"CFL number is not finite at step {self._step}, time {time:.6g}"
-            )
+            raise FloatingPointError(f"CFL number is not finite at time {time:.6g}")
 
     def _quantities(self, time: float) -> dict[str, float]:
         if self._bounds is None:
