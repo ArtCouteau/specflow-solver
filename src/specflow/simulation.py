@@ -9,13 +9,13 @@ from dataclasses import dataclass
 import torch
 
 from specflow.equation import Equation, merge_reads, unique_processes
+from specflow.graph.inputs import TIME, TIME_STEP, State, bind
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, SavedProcesses
 from specflow.physics.stochastic import StochasticProcess
-from specflow.terms import State
 
-SCALAR_INPUTS = ("time", "time_step")
+SCALAR_INPUTS = (TIME, TIME_STEP)
 
 logger = logging.getLogger(__name__)
 
@@ -180,16 +180,8 @@ class Simulation:
     def _inputs(
         self, state: State, time: float, time_step: float
     ) -> dict[str, torch.Tensor]:
-        mesh = self.mesh
-        scalars = {"time": time, "time_step": time_step}
-        return {
-            **state,
-            **{
-                name: torch.tensor(value, dtype=mesh.dtype, device=mesh.device)
-                for name, value in scalars.items()
-            },
-            **{process.name: process.values for process in self._processes},
-        }
+        values = {process.name: process.values for process in self._processes}
+        return bind(self.mesh, state, time, time_step, values)
 
     def _check_equations(self, stored: Mapping[str, str]) -> None:
         for equation in self.equations:

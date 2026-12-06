@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import override
 
-from specflow.expressions import Expression
+from specflow.graph.expressions import Expression
 from specflow.mesh import Mesh
 from specflow.numerics.averages import Maximum
 from specflow.numerics.operations import Absolute, ComponentSum, ToPhysical

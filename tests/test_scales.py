@@ -3,7 +3,8 @@ import math
 import pytest
 import torch
 
-from specflow.expressions import Expression, Input, evaluate
+from specflow.graph.expressions import Expression, Input
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.shells import Shells

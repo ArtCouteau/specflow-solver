@@ -5,7 +5,8 @@ from typing import override
 import torch
 
 from specflow.equation import Equation
-from specflow.expressions import Expression, Input, evaluate
+from specflow.graph.expressions import Expression, Input
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Project

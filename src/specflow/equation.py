@@ -2,8 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from specflow.expressions import Expression
-from specflow.numerics.operations import Constant
+from specflow.graph.expressions import Constant, Expression
 from specflow.physics.stochastic import StochasticProcess
 from specflow.terms import NonlinearTerm, Term
 

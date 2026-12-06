@@ -6,7 +6,7 @@ The divergence of a flux contracts its last component axis, $j$.
 from dataclasses import dataclass
 from typing import override
 
-from specflow.expressions import Composite, Expression
+from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
 from specflow.numerics.operations import NewComponentAxis, Outer
 

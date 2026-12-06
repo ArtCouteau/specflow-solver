@@ -24,7 +24,7 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.expressions import Expression, Input
+from specflow.graph.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing

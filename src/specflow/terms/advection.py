@@ -3,7 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import override
 
-from specflow.expressions import Expression
+from specflow.graph.expressions import Expression
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Divergence

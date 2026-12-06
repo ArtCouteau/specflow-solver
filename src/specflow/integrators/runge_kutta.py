@@ -7,7 +7,7 @@ step at its start, so that the step plan evaluates the four stages in one pass.
 from collections.abc import Mapping
 from typing import override
 
-from specflow.expressions import Expression
+from specflow.graph.expressions import Expression
 from specflow.integrators.base import Integrator
 from specflow.numerics.operations import Exp
 

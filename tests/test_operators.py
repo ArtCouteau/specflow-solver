@@ -2,7 +2,8 @@ import math
 
 import torch
 
-from specflow.expressions import Expression, Input, Plan
+from specflow.graph.expressions import Expression, Input
+from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 from specflow.numerics.decomposition import SerialDecomposition
 from specflow.numerics.operations import Plane, ToPhysical

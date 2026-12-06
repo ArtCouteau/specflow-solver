@@ -10,7 +10,7 @@ from typing import override
 
 import torch
 
-from specflow.expressions import Expression, Operation
+from specflow.graph.expressions import Expression, Operation
 from specflow.mesh import Mesh
 
 

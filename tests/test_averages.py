@@ -3,7 +3,8 @@ import math
 import pytest
 import torch
 
-from specflow.expressions import Input, evaluate
+from specflow.graph.expressions import Input
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.averages import ParsevalSum, RelativeError, Rms, VolumeAverage
 from specflow.numerics.decomposition import SerialDecomposition
