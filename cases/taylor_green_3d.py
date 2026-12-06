@@ -18,6 +18,7 @@ Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
 import argparse
 import logging
 import math
+from collections.abc import Mapping
 from pathlib import Path
 
 import h5py
@@ -48,7 +49,7 @@ from specflow.physics.kinematics import (
 )
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceForm, Diffusion
+from specflow.terms import AdvectionDivergenceForm, Diffusion, Term
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
 LENGTH = 2 * math.pi
@@ -99,24 +100,27 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
     return torch.from_numpy(dataset[()])
 
 
-def requests(equation: Equation, shells: Shells) -> dict[str, Expression]:
-    """Return the requests of the scalars time series, by dataset name."""
+def requests(
+    equation: Equation, budget_terms: Mapping[str, Term], shells: Shells
+) -> dict[str, Expression]:
+    """Return the requests of the scalars time series, by dataset name.
+
+    ``budget_terms`` holds the terms of the equation whose budget spectra are
+    requested, by name.
+    """
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
-    advection_spectral = equation.contribution("advection", state, time)
-    diffusion_spectral = equation.contribution("diffusion", state, time)
+    budgets = {
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        for name, term in budget_terms.items()
+    }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
     return {
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
         "enstrophy": Enstrophy(velocity),
         "energy_spectrum": EnergySpectrum(velocity, shells),
-        "advection_budget_spectrum": BudgetSpectrum(
-            velocity, advection_spectral, shells
-        ),
-        "diffusion_budget_spectrum": BudgetSpectrum(
-            velocity, diffusion_spectral, shells
-        ),
+        **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
@@ -153,13 +157,12 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
-    terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
-    ]
-    equation = Equation("momentum", "velocity", terms, projection=Project)
+    diffusion = Diffusion(VISCOSITY)
+    advection = AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity")
+    equation = Equation("velocity", [diffusion, advection], projection=Project)
 
-    time_series = requests(equation, Shells(mesh))
+    budget_terms = {"advection": advection, "diffusion": diffusion}
+    time_series = requests(equation, budget_terms, Shells(mesh))
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,

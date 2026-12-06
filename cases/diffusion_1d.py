@@ -46,7 +46,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
 
     mesh = Mesh(POINTS, LENGTH, 1, SerialDecomposition(POINTS, 1))
-    equation = Equation("transport", "scalar", [Diffusion(mesh, "scalar", DIFFUSIVITY)])
+    equation = Equation("scalar", [Diffusion(DIFFUSIVITY)])
 
     def exact_spectral(time: float) -> torch.Tensor:
         solution_physical = flows.diffusion_1d_physical(

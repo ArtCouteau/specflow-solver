@@ -4,7 +4,6 @@ from collections.abc import Mapping, Sequence
 from typing import override
 
 from specflow.graph.expressions import Expression
-from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Divergence
 from specflow.physics.stochastic import StochasticProcess
@@ -21,35 +20,17 @@ class Advection(NonlinearTerm):
 
     def __init__(
         self,
-        mesh: Mesh,
         dealiasing: TwoThirdsDealiasing,
         variable: str,
         velocity: str = "velocity",
     ) -> None:
-        self._mesh = mesh
         self._dealiasing = dealiasing
         self._variable = variable
         self._velocity = velocity
 
     @property
     @override
-    def name(self) -> str:
-        return "advection"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {self._velocity: (self._mesh.dimension,), self._variable: self._shape}
-
-    @property
-    @override
     def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        return ()
-
-    @property
-    def _shape(self) -> tuple[int, ...]:
-        if self._variable == self._velocity:
-            return (self._mesh.dimension,)
         return ()
 
 

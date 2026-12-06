@@ -62,10 +62,10 @@ def shell_width(mesh: Mesh) -> float:
 
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    return Equation("momentum", "velocity", terms, projection=Project)
+    return Equation("velocity", terms, projection=Project)
 
 
 def tendency_spectral(
@@ -92,12 +92,12 @@ def budget_spectra(
 ) -> dict[str, torch.Tensor]:
     shells = Shells(mesh)
     velocity = Input("velocity")
-    contributions = navier_stokes(mesh).contributions(
-        {"velocity": velocity}, Input("time")
-    )
+    state, time = {"velocity": velocity}, Input("time")
+    equation = navier_stokes(mesh)
+    names = ("diffusion", "advection")
     budgets = {
-        name: BudgetSpectrum(velocity, contribution, shells)
-        for name, contribution in contributions.items()
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        for name, term in zip(names, equation.terms, strict=True)
     }
     return Plan(budgets, mesh, name="budget spectra").evaluate(
         velocity=velocity_spectral

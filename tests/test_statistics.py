@@ -85,11 +85,7 @@ def run(
     end: float,
     time_series: dict[str, TimeSeries] | None = None,
 ) -> None:
-    equation = Equation(
-        "momentum",
-        "velocity",
-        [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
-    )
+    equation = Equation("velocity", [Diffusion(VISCOSITY)])
     outputs = Outputs(directory, INTERVAL, time_series)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end)

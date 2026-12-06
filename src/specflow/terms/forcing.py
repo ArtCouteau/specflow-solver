@@ -62,23 +62,13 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
         deviation = amplitude / math.sqrt(2 * modes * (mesh.dimension - 1))
         self._local_modes, self._local_indices = _local(mesh, indices)
         self._process = OrnsteinUhlenbeckProcess(
-            self.name,
+            "forcing",
             2 * self._directions.numel(),
             mesh.dtype,
             seed,
             correlation_time,
             deviation,
         )
-
-    @property
-    @override
-    def name(self) -> str:
-        return "forcing"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {}
 
     @property
     @override

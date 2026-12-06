@@ -77,10 +77,10 @@ def make_mesh(points: int, device: torch.device) -> Mesh:
 
 def make_equation(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
     ]
-    return Equation("momentum", "velocity", terms, projection=Project)
+    return Equation("velocity", terms, projection=Project)
 
 
 def run_taylor_green_3d(

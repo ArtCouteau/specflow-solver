@@ -1,14 +1,13 @@
 """The outputs of a simulation in one directory: snapshots and time series.
 
 Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
-spectral state, each variable under ``state/<equation>/<variable>`` with the name of the
-equation evolving it, and the metadata as attributes: ``time``, ``step``, ``time_step``
-(the time step proposed from the snapshot's state), ``points``, ``length``,
-``dimension``, ``dtype`` and ``commit`` (empty unless the package is the
-``src/specflow`` of a git checkout). A snapshot also holds what each stochastic process
-saved under ``stochastic_processes/<name>/<key>``, and the run writes nothing else into
-it; the offline pass, a loop over the snapshots that ``snapshots`` yields, adds
-diagnostics under ``diagnostics/<name>``.
+spectral state, each variable under ``state/<variable>``, and the metadata as
+attributes: ``time``, ``step``, ``time_step`` (the time step proposed from the
+snapshot's state), ``points``, ``length``, ``dimension``, ``dtype`` and ``commit``
+(empty unless the package is the ``src/specflow`` of a git checkout). A snapshot also
+holds what each stochastic process saved under ``stochastic_processes/<name>/<key>``,
+and the run writes nothing else into it; the offline pass, a loop over the snapshots
+that ``snapshots`` yields, adds diagnostics under ``diagnostics/<name>``.
 
 A run is the only writer of its time series, each in its own file ``<name>.h5``: one
 resizable dataset each for ``time``, ``step``, ``commit`` (that of the code which
@@ -27,7 +26,7 @@ but the rows a resume cuts back.
 import math
 import re
 import subprocess
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,7 +36,6 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.inputs import State, bind
 from specflow.graph.plan import Plan
@@ -55,16 +53,14 @@ TIME_STATISTICS_NAME = "time_statistics.h5"
 class Snapshot:
     """A state loaded from a snapshot, with its time, step and proposed time step.
 
-    ``equations`` maps each variable to the name of the equation it was stored
-    under, and ``stochastic_processes`` holds what each stochastic process saved, by
-    name, on the CPU.
+    ``stochastic_processes`` holds what each stochastic process saved, by name, on the
+    CPU.
     """
 
     state: dict[str, torch.Tensor]
     time: float
     step: int
     time_step: float
-    equations: dict[str, str]
     stochastic_processes: dict[str, dict[str, torch.Tensor]]
 
 
@@ -134,7 +130,6 @@ class Outputs:
     def open(
         self,
         mesh: Mesh,
-        equations: Sequence[Equation],
         inputs: Mapping[str, torch.Tensor],
         due: Iterable[Collection[str]],
         resumed: bool = False,
@@ -144,11 +139,11 @@ class Outputs:
         ``inputs`` are those the run binds at its start, by name; ``due`` holds each
         set of time series, by name, due together at an output time of the run, and
         one plan is built for each, over the union of their requests, on the mesh.
-        ``equations`` are those of the run. A fresh run refuses a directory that holds
-        snapshots or any of the time series; a resumed run continues the numbering
-        after the latest snapshot, and each time series from the latest snapshot's
-        step once its interval matches the stored one and its requests, evaluated on
-        ``inputs``, match the shapes of its rows.
+        A fresh run refuses a directory that holds snapshots or any of the time
+        series; a resumed run continues the numbering after the latest snapshot, and
+        each time series from the latest snapshot's step once its interval matches the
+        stored one and its requests, evaluated on ``inputs``, match the shapes of its
+        rows.
 
         Raises:
             FileExistsError: A fresh run's directory holds snapshots or one of the
@@ -157,7 +152,7 @@ class Outputs:
                 run's time series has another interval or holds other requests or
                 rows of other shapes; nothing is written.
         """
-        return OutputWriter(self, mesh, equations, inputs, due, resumed)
+        return OutputWriter(self, mesh, inputs, due, resumed)
 
 
 class OutputWriter:
@@ -172,14 +167,12 @@ class OutputWriter:
         self,
         outputs: Outputs,
         mesh: Mesh,
-        equations: Sequence[Equation],
         inputs: Mapping[str, torch.Tensor],
         due: Iterable[Collection[str]],
         resumed: bool,
     ) -> None:
         self._outputs = outputs
         self._mesh = mesh
-        self._equation_names = {e.variable: e.name for e in equations}
         self._writes = mesh.decomposition.rank == 0
         self._commit = code_commit()
         self._series = {
@@ -291,10 +284,7 @@ class OutputWriter:
                     }
                 )
                 for key, tensor in gathered.items():
-                    snapshot.create_dataset(
-                        f"state/{self._equation_names[key]}/{key}",
-                        data=tensor.cpu().numpy(),
-                    )
+                    snapshot.create_dataset(f"state/{key}", data=tensor.cpu().numpy())
                 for name, saved in stochastic_processes.items():
                     for key, tensor in saved.items():
                         snapshot.create_dataset(
@@ -436,12 +426,8 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
                 raise ValueError(
                     f"snapshot {path} has {name} {stored[name]}, expected {value}"
                 )
-        state: dict[str, torch.Tensor] = {}
-        equations: dict[str, str] = {}
-        for equation, group in _groups(snapshot, "state", path).items():
-            for key in group:
-                state[str(key)] = _load_field(group, str(key), mesh)
-                equations[str(key)] = equation
+        fields = _group(snapshot, "state", path)
+        state = {str(key): _load_field(fields, str(key), mesh) for key in fields}
         stochastic_processes: dict[str, dict[str, torch.Tensor]] = {}
         if "stochastic_processes" in snapshot:
             groups = _groups(snapshot, "stochastic_processes", path)
@@ -454,7 +440,6 @@ def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
             _number(attrs, "time"),
             int(_number(attrs, "step")),
             _number(attrs, "time_step"),
-            equations,
             stochastic_processes,
         )
 
@@ -548,10 +533,15 @@ def _diagnostic_names(path: Path) -> set[str]:
         return {str(name) for name in group} if isinstance(group, h5py.Group) else set()
 
 
-def _groups(group: h5py.Group, name: str, path: Path) -> dict[str, h5py.Group]:
-    parent = group.get(name)
-    if not isinstance(parent, h5py.Group):
+def _group(parent: h5py.Group, name: str, path: Path) -> h5py.Group:
+    group = parent.get(name)
+    if not isinstance(group, h5py.Group):
         raise ValueError(f"snapshot {path} holds no {name} group")
+    return group
+
+
+def _groups(group: h5py.Group, name: str, path: Path) -> dict[str, h5py.Group]:
+    parent = _group(group, name, path)
     groups: dict[str, h5py.Group] = {}
     for key in parent:
         child = parent[key]

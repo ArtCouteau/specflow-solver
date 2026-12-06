@@ -6,7 +6,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Input
-from specflow.graph.plan import Plan
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.decomposition import SerialDecomposition
@@ -51,15 +51,15 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
-    return AdvectionDivergenceForm(mesh, TwoThirdsDealiasing(mesh), variable)
+    return AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), variable)
 
 
-def contributions(
+def contribution(
     mesh: Mesh, equation: Equation, state: Mapping[str, torch.Tensor]
-) -> dict[str, torch.Tensor]:
+) -> torch.Tensor:
     inputs = {name: Input(name) for name in state}
-    requests = equation.contributions(inputs, Input("time"))
-    return Plan(requests, mesh, name="contributions").evaluate(**state)
+    (term,) = equation.terms
+    return evaluate(equation.contribution(term, inputs, Input("time")), mesh, **state)
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
@@ -70,10 +70,10 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_advection_conserves_energy(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    equation = Equation("momentum", "velocity", [advection(mesh)], projection=Project)
+    equation = Equation("velocity", [advection(mesh)], projection=Project)
     u_spectral = velocity_spectral(mesh)
 
-    a_spectral = contributions(mesh, equation, {"velocity": u_spectral})["advection"]
+    a_spectral = contribution(mesh, equation, {"velocity": u_spectral})
 
     rate = inner_product(mesh, u_spectral, a_spectral)
     assert norm(mesh, a_spectral) > 0.1
@@ -83,11 +83,11 @@ def test_advection_conserves_energy(dimension: int) -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_projected_advection_is_divergence_free(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    equation = Equation("momentum", "velocity", [advection(mesh)], projection=Project)
+    equation = Equation("velocity", [advection(mesh)], projection=Project)
 
-    a_spectral = contributions(mesh, equation, {"velocity": velocity_spectral(mesh)})
+    a_spectral = contribution(mesh, equation, {"velocity": velocity_spectral(mesh)})
 
-    divergence_spectral = mesh.divergence(a_spectral["advection"])
+    divergence_spectral = mesh.divergence(a_spectral)
     assert_close(divergence_spectral, torch.zeros(()))
 
 
@@ -100,9 +100,9 @@ def test_advection_of_a_shear_by_a_uniform_flow(dimension: int) -> None:
     u_physical[-1] = 1.3 * torch.sin(x)
     state = {"velocity": mesh.decomposition.to_spectral(u_physical)}
 
-    equation = Equation("momentum", "velocity", [advection(mesh)])
+    equation = Equation("velocity", [advection(mesh)])
 
-    a_spectral = contributions(mesh, equation, state)["advection"]
+    a_spectral = contribution(mesh, equation, state)
 
     expected_physical = torch.zeros_like(u_physical)
     expected_physical[-1] = -0.7 * 1.3 * torch.cos(x)
@@ -120,9 +120,9 @@ def test_advection_of_a_scalar_by_a_uniform_flow(dimension: int) -> None:
         "velocity": mesh.decomposition.to_spectral(u_physical),
         "scalar": mesh.decomposition.to_spectral(torch.sin(2 * y)),
     }
-    equation = Equation("transport", "scalar", [advection(mesh, "scalar")])
+    equation = Equation("scalar", [advection(mesh, "scalar")])
 
-    a_spectral = contributions(mesh, equation, state)["advection"]
+    a_spectral = contribution(mesh, equation, state)
 
     expected_spectral = mesh.decomposition.to_spectral(-0.6 * 2 * torch.cos(2 * y))
     assert_close(a_spectral, expected_spectral)
@@ -133,9 +133,9 @@ def test_advection_of_a_scalar_conserves_its_variance(dimension: int) -> None:
     mesh = make_mesh(dimension)
     scalar_spectral = band_limited_spectral(mesh, seed=1)
     state = {"velocity": velocity_spectral(mesh), "scalar": scalar_spectral}
-    equation = Equation("transport", "scalar", [advection(mesh, "scalar")])
+    equation = Equation("scalar", [advection(mesh, "scalar")])
 
-    a_spectral = contributions(mesh, equation, state)["advection"]
+    a_spectral = contribution(mesh, equation, state)
 
     rate = inner_product(mesh, scalar_spectral, a_spectral)
     assert norm(mesh, a_spectral) > 0.1
