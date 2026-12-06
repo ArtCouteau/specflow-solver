@@ -10,7 +10,7 @@ from typing import override
 
 import torch
 
-from specflow.expressions import Composite, Expression, Operation
+from specflow.graph.expressions import Composite, Expression, Operation
 from specflow.mesh import Mesh
 from specflow.numerics.operations import ComponentSum, SquaredMagnitude, SquaredNorm
 

@@ -13,7 +13,7 @@ from typing import override
 
 import torch
 
-from specflow.expressions import Composite, Expression, Operation
+from specflow.graph.expressions import Composite, Expression, Operation
 from specflow.mesh import Mesh
 from specflow.numerics import algebra
 
@@ -71,17 +71,6 @@ class RealPart(Operation):
     @override
     def compute(self, mesh: Mesh, x: torch.Tensor) -> torch.Tensor:
         return x.real
-
-
-@dataclass(frozen=True)
-class Constant(Operation):
-    """A number, as a 0-D tensor in the mesh's dtype and on its device."""
-
-    value: float
-
-    @override
-    def compute(self, mesh: Mesh) -> torch.Tensor:
-        return torch.tensor(self.value, dtype=mesh.dtype, device=mesh.device)
 
 
 @dataclass(frozen=True)

@@ -18,10 +18,11 @@ from collections.abc import Callable, Mapping, Sequence
 import torch
 
 from specflow.equation import Equation
-from specflow.expressions import Expression, Input, Plan
+from specflow.graph.expressions import Expression, Input
+from specflow.graph.inputs import State
+from specflow.graph.plan import Plan
 from specflow.integrators.controllers import TimeStepController
 from specflow.mesh import Mesh
-from specflow.terms import State
 
 LANDING_TOLERANCE = 1e-10
 

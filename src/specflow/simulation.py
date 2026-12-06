@@ -9,11 +9,11 @@ from dataclasses import dataclass
 import torch
 
 from specflow.equation import Equation, merge_reads, unique_processes
+from specflow.graph.inputs import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, SavedProcesses
 from specflow.physics.stochastic import StochasticProcess
-from specflow.terms import State
 
 SCALAR_INPUTS = ("time", "time_step")
 

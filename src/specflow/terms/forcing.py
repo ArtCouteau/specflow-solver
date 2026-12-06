@@ -7,7 +7,7 @@ from typing import override
 
 import torch
 
-from specflow.expressions import Expression, Input, Operation
+from specflow.graph.expressions import Expression, Input, Operation
 from specflow.mesh import Mesh
 from specflow.physics.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
 from specflow.terms.base import NonlinearTerm

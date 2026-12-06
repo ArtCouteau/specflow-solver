@@ -16,7 +16,8 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.expressions import Input, Plan
+from specflow.graph.expressions import Input
+from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.averages import RelativeError

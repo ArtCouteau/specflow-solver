@@ -38,9 +38,10 @@ import numpy.typing as npt
 import torch
 
 from specflow.equation import Equation
-from specflow.expressions import Expression, Plan
+from specflow.graph.expressions import Expression
+from specflow.graph.inputs import State
+from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
-from specflow.terms import State
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 

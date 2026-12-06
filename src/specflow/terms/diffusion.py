@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import override
 
-from specflow.expressions import Expression
+from specflow.graph.expressions import Expression
 from specflow.mesh import Mesh
 from specflow.numerics.operations import WavenumbersSquared
 from specflow.terms.base import LinearTerm

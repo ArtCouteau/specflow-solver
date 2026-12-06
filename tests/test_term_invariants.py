@@ -7,8 +7,9 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.expressions import (
+from specflow.graph.expressions import (
     Add,
+    Constant,
     Divide,
     Expression,
     Input,
@@ -19,8 +20,8 @@ from specflow.expressions import (
     Scale,
     Shift,
     Subtract,
-    evaluate,
 )
+from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.averages import Maximum, ParsevalSum, VolumeAverage
@@ -37,7 +38,6 @@ from specflow.numerics.operations import (
     Absolute,
     ComponentSum,
     Conjugate,
-    Constant,
     Contraction,
     Cross2D,
     Cross3D,

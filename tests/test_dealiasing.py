@@ -2,7 +2,8 @@ import math
 
 import torch
 
-from specflow.expressions import Input, Multiply, evaluate
+from specflow.graph.expressions import Input, Multiply
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.decomposition import SerialDecomposition

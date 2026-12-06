@@ -12,12 +12,8 @@ scalar and ``(d,)`` for a vector.
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 
-import torch
-
-from specflow.expressions import Expression
+from specflow.graph.expressions import Expression
 from specflow.physics.stochastic import StochasticProcess
-
-type State = Mapping[str, torch.Tensor]
 
 
 class LinearTerm(ABC):

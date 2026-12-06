@@ -5,7 +5,8 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.expressions import Input, Plan
+from specflow.graph.expressions import Input
+from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.decomposition import SerialDecomposition
