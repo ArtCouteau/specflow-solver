@@ -36,7 +36,7 @@ def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
     field_spectral.mul_(integers_squared < (POINTS / 3) ** 2)
-    return mesh.project(field_spectral)
+    return evaluate(Project(Input("field")), mesh, field=field_spectral)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:

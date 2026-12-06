@@ -1,4 +1,4 @@
-"""The mesh of the periodic domain and its spectral derivatives."""
+"""The mesh of the periodic domain: its wavenumbers, coordinates and decomposition."""
 
 import math
 from collections.abc import Callable, Sequence
@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 
 import torch
 
-from specflow.numerics import algebra
 from specflow.numerics.decomposition import Decomposition, SerialDecomposition
 
 COMPLEX_DTYPES = {torch.float32: torch.complex64, torch.float64: torch.complex128}
@@ -115,51 +114,6 @@ class Mesh:
     def physical_shape(self) -> tuple[int, ...]:
         """The local shape of the spatial axes of a physical field."""
         return tuple(s.stop - s.start for s in self.decomposition.physical_slices)
-
-    def gradient(self, field_spectral: torch.Tensor) -> torch.Tensor:
-        r"""Return the gradient $\partial_j u_i$, with $j$ the last component axis."""
-        derivative_axis = -self.dimension - 1
-        gradient_spectral = (
-            field_spectral.unsqueeze(derivative_axis) * self.derivative_wavenumbers
-        )
-        return gradient_spectral.mul_(1j)
-
-    def divergence(self, field_spectral: torch.Tensor) -> torch.Tensor:
-        """Return the divergence, contracting the last component axis."""
-        return algebra.inner(
-            field_spectral, self.derivative_wavenumbers, self.dimension
-        ).mul_(1j)
-
-    def laplacian(self, field_spectral: torch.Tensor) -> torch.Tensor:
-        """Return the Laplacian, componentwise."""
-        return (field_spectral * self.wavenumbers_squared).neg_()
-
-    def curl_2d(self, velocity_spectral: torch.Tensor) -> torch.Tensor:
-        r"""Return the vorticity $\partial_x u_y - \partial_y u_x$ of a 2D field."""
-        if self.dimension != 2:
-            raise ValueError(f"curl_2d needs a 2D mesh, got {self.dimension}D")
-        return algebra.cross_2d(self.derivative_wavenumbers, velocity_spectral).mul_(1j)
-
-    def curl_3d(self, velocity_spectral: torch.Tensor) -> torch.Tensor:
-        """Return the vorticity of a 3D vector field."""
-        if self.dimension != 3:
-            raise ValueError(f"curl_3d needs a 3D mesh, got {self.dimension}D")
-        return algebra.cross_3d(self.derivative_wavenumbers, velocity_spectral).mul_(1j)
-
-    def project(self, velocity_spectral: torch.Tensor) -> torch.Tensor:
-        r"""Return the divergence-free part $u_i - \kappa_i \kappa_j u_j / \kappa^2$.
-
-        Built on the derivative wavenumbers, so that ``divergence`` of the result is
-        zero.
-        """
-        coefficient_spectral = algebra.inner(
-            self.derivative_wavenumbers, velocity_spectral, self.dimension
-        ).mul_(self.inverse_wavenumbers_squared)
-        longitudinal_spectral = (
-            coefficient_spectral.unsqueeze(-self.dimension - 1)
-            * self.derivative_wavenumbers
-        )
-        return longitudinal_spectral.neg_().add_(velocity_spectral)
 
 
 def _validate(points: int, length: float, dimension: int, dtype: torch.dtype) -> None:

@@ -6,7 +6,9 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.graph.expressions import Input
+from specflow.graph.plan import evaluate
+from specflow.numerics.operations import Divergence, Project
 from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import AdvectionDivergenceForm, Diffusion
@@ -44,7 +46,10 @@ def run(scheme: type[RK4], time_step: float, end: float) -> tuple[float, float]:
 
     expected_spectral = exact_spectral(mesh, end)
     error = norm(mesh, final["velocity"] - expected_spectral)
-    divergence = norm(mesh, mesh.divergence(final["velocity"]))
+    divergence_spectral = evaluate(
+        Divergence(Input("velocity")), mesh, velocity=final["velocity"]
+    )
+    divergence = norm(mesh, divergence_spectral)
     return error / norm(mesh, expected_spectral), divergence
 
 

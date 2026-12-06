@@ -130,7 +130,9 @@ def time_tensor(mesh: Mesh, time: float) -> torch.Tensor:
 def operands(mesh: Mesh) -> dict[str, torch.Tensor]:
     velocity_spectral = random_velocity_spectral(mesh)
     velocity_physical = mesh.decomposition.to_physical(velocity_spectral)
-    gradient_physical = mesh.decomposition.to_physical(mesh.gradient(velocity_spectral))
+    gradient_physical = evaluate(
+        ToPhysical(Gradient(VELOCITY)), mesh, velocity=velocity_spectral
+    )
     (process,) = forcing(make_mesh()).stochastic_processes
     generator = torch.Generator().manual_seed(1)
     return {

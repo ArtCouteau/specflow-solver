@@ -5,7 +5,7 @@ import torch
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.operations import Cross2D, Cross3D, Inner
+from specflow.numerics.operations import Cross2D, Cross3D, Inner, Outer, Transpose
 
 POINTS = 4
 A, B = Input("a"), Input("b")
@@ -34,6 +34,44 @@ def unit_vectors(dimension: int) -> list[torch.Tensor]:
         vector[component] = 1.0
         vectors.append(vector)
     return vectors
+
+
+def test_inner_of_unit_vectors_is_the_kronecker_delta() -> None:
+    vectors = unit_vectors(3)
+    for i, e_i in enumerate(vectors):
+        for j, e_j in enumerate(vectors):
+            expected = torch.full((POINTS, POINTS, POINTS), float(i == j)).double()
+            torch.testing.assert_close(evaluated(Inner(A, B), 3, e_i, e_j), expected)
+
+
+def test_inner_with_a_unit_vector_picks_a_component_with_leading_axes() -> None:
+    a = random_field(2, 3, POINTS, POINTS, POINTS, seed=0)
+    e_x, e_y, _ = unit_vectors(3)
+    result = evaluated(Inner(A, B), 3, a, e_y)
+    assert result.shape == (2, POINTS, POINTS, POINTS)
+    torch.testing.assert_close(result, a[:, 1])
+    torch.testing.assert_close(evaluated(Inner(A, B), 3, e_x, a), a[:, 0])
+
+
+def test_outer_of_unit_vectors_has_a_single_one() -> None:
+    vectors = unit_vectors(2)
+    for i, e_i in enumerate(vectors):
+        for j, e_j in enumerate(vectors):
+            expected = torch.zeros(2, 2, POINTS, POINTS, dtype=torch.float64)
+            expected[i, j] = 1.0
+            torch.testing.assert_close(evaluated(Outer(A, B), 2, e_i, e_j), expected)
+
+
+def test_outer_contracts_and_transposes_as_a_dyad_with_leading_axes() -> None:
+    a = random_field(2, 3, POINTS, POINTS, POINTS, seed=0)
+    b = random_field(2, 3, POINTS, POINTS, POINTS, seed=1)
+    outer = evaluated(Outer(A, B), 3, a, b)
+    assert outer.shape == (2, 3, 3, POINTS, POINTS, POINTS)
+    contracted = evaluated(Inner(A, B), 3, outer, b.unsqueeze(1))
+    squares = evaluated(Inner(A, B), 3, b, b)
+    torch.testing.assert_close(contracted, a * squares.unsqueeze(1))
+    swapped = evaluated(Outer(A, B), 3, b, a)
+    torch.testing.assert_close(evaluate(Transpose(A), make_mesh(3), a=outer), swapped)
 
 
 def test_cross_2d_of_unit_vectors_is_one() -> None:

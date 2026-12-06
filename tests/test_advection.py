@@ -6,10 +6,10 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Input
-from specflow.graph.plan import Plan
+from specflow.graph.plan import Plan, evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.operations import Divergence, Project
 from specflow.terms import Advection, AdvectionDivergenceForm
 
 POINTS = 12
@@ -33,7 +33,7 @@ def band_limited_spectral(mesh: Mesh, *components: int, seed: int) -> torch.Tens
 
 def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = band_limited_spectral(mesh, *leading, mesh.dimension, seed=seed)
-    projected_spectral = mesh.project(field_spectral)
+    projected_spectral = evaluate(Project(Input("field")), mesh, field=field_spectral)
     return projected_spectral.div_(norm(mesh, projected_spectral))
 
 
@@ -85,7 +85,9 @@ def test_projected_advection_is_divergence_free(dimension: int) -> None:
 
     a_spectral = contributions(mesh, equation, {"velocity": velocity_spectral(mesh)})
 
-    divergence_spectral = mesh.divergence(a_spectral["advection"])
+    divergence_spectral = evaluate(
+        Divergence(Input("advection")), mesh, advection=a_spectral["advection"]
+    )
     assert_close(divergence_spectral, torch.zeros(()))
 
 

@@ -7,7 +7,7 @@ from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.averages import VolumeAverage
-from specflow.numerics.operations import AntisymmetricPart, SymmetricPart
+from specflow.numerics.operations import AntisymmetricPart, Laplacian, SymmetricPart
 from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,
@@ -92,7 +92,8 @@ def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion(
 
     rate = of_velocity(DissipationRate(VELOCITY, VISCOSITY), mesh, velocity_spectral)
 
-    diffusion_spectral = VISCOSITY * mesh.laplacian(velocity_spectral)
+    laplacian_spectral = evaluate(Laplacian(VELOCITY), mesh, velocity=velocity_spectral)
+    diffusion_spectral = VISCOSITY * laplacian_spectral
     diffusion_physical = mesh.decomposition.to_physical(diffusion_spectral)
     power_physical = (velocity_physical * diffusion_physical).sum(dim=1)
     expected = -evaluate(VolumeAverage(Input("power")), mesh, power=power_physical)

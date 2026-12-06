@@ -15,7 +15,6 @@ import torch
 
 from specflow.graph.expressions import Composite, Expression, Operation
 from specflow.mesh import Mesh
-from specflow.numerics import algebra
 
 
 @dataclass(frozen=True)
@@ -96,7 +95,7 @@ class Inner(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return algebra.inner(a, b, mesh.dimension)
+        return _inner(a, b, mesh.dimension)
 
 
 @dataclass(frozen=True)
@@ -108,7 +107,8 @@ class Outer(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return algebra.outer(a, b, mesh.dimension)
+        d = mesh.dimension
+        return a.unsqueeze(-d - 1) * b.unsqueeze(-d - 2)
 
 
 @dataclass(frozen=True)
@@ -132,7 +132,8 @@ class Transpose(Operation):
 
     @override
     def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
-        return algebra.transpose(t, mesh.dimension)
+        d = mesh.dimension
+        return t.transpose(-d - 2, -d - 1)
 
 
 @dataclass(frozen=True)
@@ -222,7 +223,7 @@ class Cross2D(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return algebra.cross_2d(a, b)
+        return _cross_2d(a, b)
 
 
 @dataclass(frozen=True)
@@ -234,7 +235,7 @@ class Cross3D(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return algebra.cross_3d(a, b)
+        return _cross_3d(a, b)
 
 
 @dataclass(frozen=True)
@@ -267,7 +268,11 @@ class Gradient(Operation):
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        return mesh.gradient(field_spectral)
+        derivative_axis = -mesh.dimension - 1
+        gradient_spectral = (
+            field_spectral.unsqueeze(derivative_axis) * mesh.derivative_wavenumbers
+        )
+        return gradient_spectral.mul_(1j)
 
 
 @dataclass(frozen=True)
@@ -278,7 +283,10 @@ class Divergence(Operation):
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        return mesh.divergence(field_spectral)
+        divergence_spectral = _inner(
+            field_spectral, mesh.derivative_wavenumbers, mesh.dimension
+        )
+        return divergence_spectral.mul_(1j)
 
 
 @dataclass(frozen=True)
@@ -289,40 +297,61 @@ class Laplacian(Operation):
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        return mesh.laplacian(field_spectral)
+        return (field_spectral * mesh.wavenumbers_squared).neg_()
 
 
 @dataclass(frozen=True)
 class Curl2D(Operation):
-    r"""The scalar curl $\partial_x f_y - \partial_y f_x$ of a 2D spectral field."""
+    r"""The scalar curl $\partial_x f_y - \partial_y f_x$ of a 2D spectral field.
+
+    It raises a ``ValueError`` on a mesh that is not 2D.
+    """
 
     field_spectral: Expression
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        return mesh.curl_2d(field_spectral)
+        if mesh.dimension != 2:
+            raise ValueError(f"Curl2D needs a 2D mesh, got {mesh.dimension}D")
+        return _cross_2d(mesh.derivative_wavenumbers, field_spectral).mul_(1j)
 
 
 @dataclass(frozen=True)
 class Curl3D(Operation):
-    """The curl of a 3D spectral vector field."""
+    """The curl of a 3D spectral vector field.
+
+    It raises a ``ValueError`` on a mesh that is not 3D.
+    """
 
     field_spectral: Expression
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        return mesh.curl_3d(field_spectral)
+        if mesh.dimension != 3:
+            raise ValueError(f"Curl3D needs a 3D mesh, got {mesh.dimension}D")
+        return _cross_3d(mesh.derivative_wavenumbers, field_spectral).mul_(1j)
 
 
 @dataclass(frozen=True)
 class Project(Operation):
-    """The divergence-free part of a spectral vector field, as ``Mesh.project``."""
+    r"""The divergence-free part $f_i - \kappa_i \kappa_j f_j / \kappa^2$ of a field.
+
+    The field is a spectral vector field, and the projection is built on the
+    derivative wavenumbers, so that ``Divergence`` of the result is zero.
+    """
 
     field_spectral: Expression
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        return mesh.project(field_spectral)
+        derivative_wavenumbers = mesh.derivative_wavenumbers
+        coefficient_spectral = _inner(
+            derivative_wavenumbers, field_spectral, mesh.dimension
+        ).mul_(mesh.inverse_wavenumbers_squared)
+        longitudinal_spectral = (
+            coefficient_spectral.unsqueeze(-mesh.dimension - 1) * derivative_wavenumbers
+        )
+        return longitudinal_spectral.neg_().add_(field_spectral)
 
 
 @dataclass(frozen=True)
@@ -412,3 +441,19 @@ class AntisymmetricPart(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * (self.t - Transpose(self.t))
+
+
+def _inner(a: torch.Tensor, b: torch.Tensor, dimension: int) -> torch.Tensor:
+    return (a * b).sum(dim=-dimension - 1)
+
+
+def _cross_2d(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    return a[..., 0, :, :] * b[..., 1, :, :] - a[..., 1, :, :] * b[..., 0, :, :]
+
+
+def _cross_3d(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    a_x, a_y, a_z = a.unbind(dim=-4)
+    b_x, b_y, b_z = b.unbind(dim=-4)
+    return torch.stack(
+        [a_y * b_z - a_z * b_y, a_z * b_x - a_x * b_z, a_x * b_y - a_y * b_x], dim=-4
+    )

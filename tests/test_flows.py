@@ -7,6 +7,7 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
+from specflow.numerics.operations import Divergence
 from specflow.numerics.shells import Shells
 from specflow.physics import flows
 from specflow.physics.spectra import EnergySpectrum
@@ -79,7 +80,9 @@ def test_every_navier_stokes_initial_velocity_is_divergence_free(
     velocity_spectral = velocity(length)
     mesh = make_mesh(velocity_spectral.shape[0], length)
 
-    divergence_spectral = mesh.divergence(velocity_spectral)
+    divergence_spectral = evaluate(
+        Divergence(Input("velocity")), mesh, velocity=velocity_spectral
+    )
 
     scale = float(mesh.wavenumbers.abs().max() * velocity_spectral.abs().max())
     assert float(divergence_spectral.abs().max().item()) <= TOLERANCE * scale
