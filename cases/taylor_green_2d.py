@@ -11,6 +11,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.averages import RelativeErrorVector
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
@@ -31,7 +32,7 @@ SNAPSHOT_INTERVAL = 1.0
 REQUESTS_INTERVAL = 0.05
 END = 5.0
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def main() -> None:
@@ -39,7 +40,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("taylor_green_2d"))
     arguments = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    configure_logging()
 
     mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
