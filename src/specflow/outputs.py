@@ -54,7 +54,7 @@ class Outputs:
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
         self.time_series = dict(time_series or {})
-        _check_interval("snapshot", snapshot_interval)
+        Outputs._check_interval("snapshot", snapshot_interval)
         seen: set[str] = set()
         for name, series in self.time_series.items():
             check_name("time series", name)
@@ -63,7 +63,7 @@ class Outputs:
                 raise ValueError(
                     f"time series name {name!r} clashes with another output file"
                 )
-            _check_interval(f"time series {name!r}", series.interval)
+            Outputs._check_interval(f"time series {name!r}", series.interval)
             if not series.requests:
                 raise ValueError(f"time series {name!r} holds no request")
             for request in series.requests:
@@ -125,6 +125,13 @@ class Outputs:
             for request, value in self.time_series[name].requests.items()
         }
         return Plan(requests, mesh, name=f"time series {', '.join(sorted(names))}")
+
+    @staticmethod
+    def _check_interval(kind: str, interval: float) -> None:
+        if not (math.isfinite(interval) and interval > 0):
+            raise ValueError(
+                f"{kind} interval must be positive and finite, got {interval}"
+            )
 
 
 class OutputWriter:
@@ -257,11 +264,15 @@ class _SeriesWriter:
         commits = len(self._steps) * [commit]
         with h5py.File(self.path, "a") as series:
             series.attrs["interval"] = self._interval
-            _append(series, "time", np.array(self._times, dtype=np.float64))
-            _append(series, "step", np.array(self._steps, dtype=np.int64))
-            _append(series, "commit", np.array(commits, dtype=h5py.string_dtype()))
+            _SeriesWriter._append(
+                series, "time", np.array(self._times, dtype=np.float64)
+            )
+            _SeriesWriter._append(series, "step", np.array(self._steps, dtype=np.int64))
+            _SeriesWriter._append(
+                series, "commit", np.array(commits, dtype=h5py.string_dtype())
+            )
             for name, column in columns.items():
-                _append(series, name, column.numpy())
+                _SeriesWriter._append(series, name, column.numpy())
 
     def clear(self) -> None:
         self._times.clear()
@@ -269,19 +280,14 @@ class _SeriesWriter:
         for buffer in self._buffers.values():
             buffer.clear()
 
-
-def _check_interval(kind: str, interval: float) -> None:
-    if not (math.isfinite(interval) and interval > 0):
-        raise ValueError(f"{kind} interval must be positive and finite, got {interval}")
-
-
-def _append(series: h5py.File, name: str, column: npt.NDArray[Any]) -> None:
-    if name not in series:
-        series.create_dataset(
-            name, data=column, maxshape=(None, *column.shape[1:]), chunks=True
-        )
-        return
-    dataset = read_dataset(series, name)
-    rows = dataset.shape[0]
-    dataset.resize(rows + column.shape[0], axis=0)
-    dataset[rows:] = column
+    @staticmethod
+    def _append(series: h5py.File, name: str, column: npt.NDArray[Any]) -> None:
+        if name not in series:
+            series.create_dataset(
+                name, data=column, maxshape=(None, *column.shape[1:]), chunks=True
+            )
+            return
+        dataset = read_dataset(series, name)
+        rows = dataset.shape[0]
+        dataset.resize(rows + column.shape[0], axis=0)
+        dataset[rows:] = column

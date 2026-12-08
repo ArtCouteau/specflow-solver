@@ -58,7 +58,7 @@ class Simulation:
 
     def run(self, state: State, end: float) -> None:
         """Evolve ``state`` from time 0 to ``end``, in place."""
-        _check_end(0.0, end)
+        Simulation._check_end(0.0, end)
         self._check_state(state)
         self._check_time(state, 0.0)
         self._integrate(_StartingPoint(state, 0.0, 0, None, None), end)
@@ -73,7 +73,7 @@ class Simulation:
         if outputs is None:
             raise ValueError("a simulation without outputs has nothing to resume")
         snapshot = outputs.latest_snapshot(self.mesh)
-        _check_end(snapshot.time, end)
+        Simulation._check_end(snapshot.time, end)
         self._check_state(state)
         self._check_time(state, snapshot.time)
         self._check_saved(snapshot.stochastic_processes)
@@ -174,7 +174,7 @@ class Simulation:
                 process.resume(start.saved[process.name])
         state = start.state
         time, step = start.time, start.step
-        with _naming_step(step):
+        with Simulation._naming_step(step):
             integrator.setup(self.mesh, self.equations, state, time, start.time_step)
         owned = {
             *self.mesh.leaves,
@@ -195,13 +195,15 @@ class Simulation:
             intervals = {
                 name: series.interval for name, series in outputs.time_series.items()
             }
-            stops = _stops(time, end, outputs.snapshot_interval, intervals, resumed)
+            stops = Simulation._stops(
+                time, end, outputs.snapshot_interval, intervals, resumed
+            )
             due = {stop.samples for stop in stops}
             writer = outputs.open(self.mesh, due, resumed)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
             while time < stop.time:
-                with _naming_step(step + 1):
+                with Simulation._naming_step(step + 1):
                     taken, time = integrator.step(time, stop.time)
                 for process in self.stochastic_processes:
                     process.advance(taken)
@@ -225,68 +227,74 @@ class Simulation:
                 )
                 wall_start, step_start = wall, step
 
+    @staticmethod
+    @contextmanager
+    def _naming_step(step: int) -> Generator[None]:
+        try:
+            yield
+        except FloatingPointError as error:
+            raise FloatingPointError(f"{error}, step {step}") from error
 
-@contextmanager
-def _naming_step(step: int) -> Generator[None]:
-    try:
-        yield
-    except FloatingPointError as error:
-        raise FloatingPointError(f"{error}, step {step}") from error
+    @staticmethod
+    def _check_end(time: float, end: float) -> None:
+        if not end >= time:
+            raise ValueError(f"end {end} is before {time:g}")
 
-
-def _check_end(time: float, end: float) -> None:
-    if not end >= time:
-        raise ValueError(f"end {end} is before {time:g}")
-
-
-def _stops(
-    time: float,
-    end: float,
-    snapshot_interval: float,
-    intervals: Mapping[str, float],
-    resumed: bool,
-) -> list[_Stop]:
-    tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
-    stops = [
-        _Stop(output_time, True, frozenset())
-        for output_time in _output_times(time, end, snapshot_interval, tolerance)
-    ]
-    for name, interval in intervals.items():
-        stops += [
-            _Stop(output_time, False, frozenset({name}))
-            for output_time in _output_times(time, end, interval, tolerance)
-        ]
-    stops.sort(key=lambda stop: stop.time)
-    merged: list[_Stop] = []
-    if not resumed:
-        merged.append(_Stop(time, True, frozenset(intervals)))
-    for stop in stops:
-        if merged and stop.time - merged[-1].time <= tolerance:
-            last = merged.pop()
-            stop = _Stop(
-                last.time, last.snapshot or stop.snapshot, last.samples | stop.samples
+    @staticmethod
+    def _stops(
+        time: float,
+        end: float,
+        snapshot_interval: float,
+        intervals: Mapping[str, float],
+        resumed: bool,
+    ) -> list[_Stop]:
+        tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
+        stops = [
+            _Stop(output_time, True, frozenset())
+            for output_time in Simulation._output_times(
+                time, end, snapshot_interval, tolerance
             )
-        merged.append(stop)
-    if end > time:
-        samples = frozenset(
-            name
-            for name, interval in intervals.items()
-            if _is_output_time(end, interval, tolerance)
-        )
-        merged.append(_Stop(end, True, samples))
-    return merged
+        ]
+        for name, interval in intervals.items():
+            stops += [
+                _Stop(output_time, False, frozenset({name}))
+                for output_time in Simulation._output_times(
+                    time, end, interval, tolerance
+                )
+            ]
+        stops.sort(key=lambda stop: stop.time)
+        merged: list[_Stop] = []
+        if not resumed:
+            merged.append(_Stop(time, True, frozenset(intervals)))
+        for stop in stops:
+            if merged and stop.time - merged[-1].time <= tolerance:
+                last = merged.pop()
+                stop = _Stop(
+                    last.time,
+                    last.snapshot or stop.snapshot,
+                    last.samples | stop.samples,
+                )
+            merged.append(stop)
+        if end > time:
+            samples = frozenset(
+                name
+                for name, interval in intervals.items()
+                if Simulation._is_output_time(end, interval, tolerance)
+            )
+            merged.append(_Stop(end, True, samples))
+        return merged
 
+    @staticmethod
+    def _output_times(
+        time: float, end: float, interval: float, tolerance: float
+    ) -> Iterator[float]:
+        index = math.floor(time / interval) + 1
+        while index * interval - time <= tolerance:
+            index += 1
+        while end - index * interval > tolerance:
+            yield index * interval
+            index += 1
 
-def _output_times(
-    time: float, end: float, interval: float, tolerance: float
-) -> Iterator[float]:
-    index = math.floor(time / interval) + 1
-    while index * interval - time <= tolerance:
-        index += 1
-    while end - index * interval > tolerance:
-        yield index * interval
-        index += 1
-
-
-def _is_output_time(time: float, interval: float, tolerance: float) -> bool:
-    return abs(round(time / interval) * interval - time) <= tolerance
+    @staticmethod
+    def _is_output_time(time: float, interval: float, tolerance: float) -> bool:
+        return abs(round(time / interval) * interval - time) <= tolerance

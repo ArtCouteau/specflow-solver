@@ -87,7 +87,7 @@ class Plan:
         elif isinstance(expression, Operation | Leaf):
             operands = tuple(
                 (field, self._visit(operand, built_by, visited))
-                for field, operand in _operand_fields(expression)
+                for field, operand in Plan._operand_fields(expression)
             )
             index = self._intern(expression, operands, built_by)
         else:
@@ -100,7 +100,7 @@ class Plan:
     def _intern(
         self, node: _Node, operands: tuple[tuple[str, int], ...], built_by: str
     ) -> int:
-        key = (type(node), operands, _parameters(node))
+        key = (type(node), operands, Plan._parameters(node))
         index = self._indices.get(key)
         if index is None:
             index = len(self._nodes)
@@ -126,8 +126,38 @@ class Plan:
     def _label(self, index: int) -> str:
         node = self._nodes[index]
         parts = [f"#{operand}" for _, operand in self._operands[index]]
-        parts += [f"{name}={_format(value)}" for name, value in _parameters(node)]
+        parts += [
+            f"{name}={Plan._format(value)}" for name, value in Plan._parameters(node)
+        ]
         return f"{type(node).__name__}({', '.join(parts)})"
+
+    @staticmethod
+    def _operand_fields(expression: Expression) -> list[tuple[str, Expression]]:
+        values = (
+            (field.name, getattr(expression, field.name))
+            for field in fields(expression)
+        )
+        return [
+            (name, value) for name, value in values if isinstance(value, Expression)
+        ]
+
+    @staticmethod
+    def _parameters(expression: Expression) -> tuple[tuple[str, object], ...]:
+        values = (
+            (field.name, getattr(expression, field.name))
+            for field in fields(expression)
+        )
+        return tuple(
+            (name, value) for name, value in values if not isinstance(value, Expression)
+        )
+
+    @staticmethod
+    def _format(value: object) -> str:
+        if type(value) in PLAIN_TYPES:
+            return repr(value)
+        if isinstance(value, type):
+            return value.__name__
+        return type(value).__name__
 
 
 def evaluate(expression: Expression, mesh: Mesh) -> torch.Tensor:
@@ -136,27 +166,3 @@ def evaluate(expression: Expression, mesh: Mesh) -> torch.Tensor:
         {"expression": expression}, mesh, name="evaluate", log_level=logging.DEBUG
     )
     return plan.evaluate()["expression"]
-
-
-def _operand_fields(expression: Expression) -> list[tuple[str, Expression]]:
-    values = (
-        (field.name, getattr(expression, field.name)) for field in fields(expression)
-    )
-    return [(name, value) for name, value in values if isinstance(value, Expression)]
-
-
-def _parameters(expression: Expression) -> tuple[tuple[str, object], ...]:
-    values = (
-        (field.name, getattr(expression, field.name)) for field in fields(expression)
-    )
-    return tuple(
-        (name, value) for name, value in values if not isinstance(value, Expression)
-    )
-
-
-def _format(value: object) -> str:
-    if type(value) in PLAIN_TYPES:
-        return repr(value)
-    if isinstance(value, type):
-        return value.__name__
-    return type(value).__name__
