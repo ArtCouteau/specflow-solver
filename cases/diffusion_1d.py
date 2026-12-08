@@ -39,7 +39,7 @@ def main() -> None:
     configure_logging()
 
     mesh = Mesh(POINTS, LENGTH, 1)
-    equation = Equation("scalar", [Diffusion(DIFFUSIVITY)])
+    equation = Equation("scalar", [Diffusion(mesh, DIFFUSIVITY)])
 
     def exact_spectral(time: float) -> torch.Tensor:
         solution_physical = flows.diffusion_1d_physical(

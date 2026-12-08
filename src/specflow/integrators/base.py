@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
+from specflow.graph.expressions import Expression, Input, Leaf
 from specflow.graph.inputs import TIME, TIME_STEP, State
 from specflow.graph.plan import Plan
 from specflow.integrators.controllers import TimeStepController
@@ -86,6 +86,11 @@ class Integrator(ABC):
     def input_names(self) -> frozenset[str]:
         """The names of the inputs the step plan reads, once built by ``setup``."""
         return self._plan.input_names
+
+    @property
+    def leaves(self) -> frozenset[Leaf]:
+        """The leaves the step plan reads, once built by ``setup``."""
+        return self._plan.leaves
 
     @property
     def cfl_number(self) -> float | None:

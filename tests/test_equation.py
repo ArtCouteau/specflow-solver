@@ -49,7 +49,7 @@ class Source(NonlinearTerm):
 def test_contributions_sum_to_the_tendency() -> None:
     mesh = make_mesh(16, 1)
     source = Source("scalar")
-    equation = Equation("scalar", [Diffusion(0.3), source])
+    equation = Equation("scalar", [Diffusion(mesh, 0.3), source])
     state, time = {"scalar": Input("scalar")}, Input("time")
     inputs = {
         "scalar": random_spectral(mesh),
@@ -84,7 +84,7 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     mesh = make_mesh(8, 2)
     velocity_spectral = random_spectral(mesh, 2)
     source = Source("velocity")
-    diffusion = Diffusion(0.3)
+    diffusion = Diffusion(mesh, 0.3)
     equation = Equation("velocity", [diffusion, source], projection=Project)
     state, time = {"velocity": Input("velocity")}, Input("time")
     inputs = {

@@ -37,7 +37,7 @@ def run(directory: Path) -> np.ndarray:
     """Run the vortex with its outputs in ``directory`` and return the rows."""
     mesh = Mesh(POINTS, LENGTH, 3)
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),

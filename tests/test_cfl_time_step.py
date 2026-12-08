@@ -35,7 +35,7 @@ def make_simulation(
     mesh: Mesh, outputs: Outputs | None, initial: float = INITIAL
 ) -> Simulation:
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),

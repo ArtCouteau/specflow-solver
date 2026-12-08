@@ -132,24 +132,6 @@ class RemoveMean(Operation):
 
 
 @dataclass(frozen=True)
-class WavenumbersSquared(Operation):
-    r"""The squared wavenumber $\kappa^2$ of each local wavenumber."""
-
-    @override
-    def compute(self, mesh: Mesh) -> torch.Tensor:
-        return mesh.wavenumbers_squared
-
-
-@dataclass(frozen=True)
-class ParsevalWeights(Operation):
-    """The Parseval weight of each local wavenumber, as ``Mesh.parseval_weights``."""
-
-    @override
-    def compute(self, mesh: Mesh) -> torch.Tensor:
-        return mesh.parseval_weights
-
-
-@dataclass(frozen=True)
 class SphericalMask(Operation):
     """The mask of the local wavenumbers with $|n| < r$, $r$ being ``radius``."""
 

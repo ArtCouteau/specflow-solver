@@ -186,6 +186,12 @@ class Simulation:
                 "the step plan reads inputs the run does not bind: "
                 f"{', '.join(missing)}"
             )
+        owned = {*self.mesh.leaves, *(p.leaf for p in self.stochastic_processes)}
+        foreign = sorted(leaf.name for leaf in integrator.leaves - owned)
+        if foreign:
+            raise ValueError(
+                f"the step plan reads leaves the run does not own: {', '.join(foreign)}"
+            )
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:

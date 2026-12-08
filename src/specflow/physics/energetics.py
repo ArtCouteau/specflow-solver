@@ -8,7 +8,7 @@ from specflow.mesh import Mesh
 from specflow.numerics.reductions import ParsevalSum
 from specflow.numerics.component_axes import Contraction, SquaredNormVector
 from specflow.numerics.elementwise import SquaredNormScalar
-from specflow.numerics.spectral import RemoveMean, WavenumbersSquared
+from specflow.numerics.spectral import RemoveMean
 from specflow.physics.kinematics import (
     StrainRateTensorPhysical,
     VorticitySpectral,
@@ -46,9 +46,8 @@ class DissipationRate(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        squares_spectral = (
-            SquaredNormVector(self.velocity_spectral) * WavenumbersSquared()
-        )
+        squared_norm_spectral = SquaredNormVector(self.velocity_spectral)
+        squares_spectral = squared_norm_spectral * mesh.leaves.wavenumbers_squared
         return self.viscosity * ParsevalSum(squares_spectral)
 
 
