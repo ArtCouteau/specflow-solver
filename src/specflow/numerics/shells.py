@@ -7,7 +7,7 @@ axes.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import override
 
 import torch
@@ -16,36 +16,35 @@ from specflow.graph.expressions import Expression, Operation
 from specflow.mesh import Mesh
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True)
 class Shells:
-    r"""The shells of a mesh, up to its corners.
+    r"""The shells of integer wavenumbers, up to the corners of a mesh.
 
-    There are $\mathrm{round}(\sqrt{d} \, N / 2) + 1$ shells of width
-    $\Delta\kappa = 2 \pi / L$. ``indices`` holds the shell of each local wavenumber,
-    ``wavenumbers`` the centres $\kappa_m = m \, \Delta\kappa$, and ``counts`` the
-    number of modes in each shell over the full set of wavenumbers.
+    A mesh has $\mathrm{round}(\sqrt{d} \, N / 2) + 1$ shells of width
+    $\Delta\kappa = 2 \pi / L$. Any two ``Shells()`` are equal, and each computes its
+    bins from the mesh it is given.
     """
 
-    mesh: Mesh
-    width: float = field(init=False)
-    indices: torch.Tensor = field(init=False, repr=False)
-    wavenumbers: torch.Tensor = field(init=False, repr=False)
-    counts: torch.Tensor = field(init=False, repr=False)
+    def width(self, mesh: Mesh) -> float:
+        r"""Return the shell width $\Delta\kappa$."""
+        return 2 * math.pi / mesh.length
 
-    def __post_init__(self) -> None:
-        mesh = self.mesh
-        width = 2 * math.pi / mesh.length
+    def indices(self, mesh: Mesh) -> torch.Tensor:
+        r"""Return the shell $\mathrm{round}(|n|)$ of each local wavenumber."""
+        squared = mesh.integer_wavenumbers.square().sum(dim=0).to(mesh.dtype)
+        return squared.sqrt_().round_().to(torch.int64)
+
+    def centres(self, mesh: Mesh) -> torch.Tensor:
+        r"""Return the shell centres $\kappa_m = m \, \Delta\kappa$."""
         count = round(math.sqrt(mesh.dimension) * mesh.points / 2) + 1
-        magnitudes = mesh.wavenumbers_squared.div(width**2).sqrt_()
-        indices = magnitudes.round_().to(torch.int64)
-        wavenumbers = torch.arange(count, dtype=mesh.dtype, device=mesh.device)
+        centres = torch.arange(count, dtype=mesh.dtype, device=mesh.device)
+        return centres.mul_(self.width(mesh))
+
+    def counts(self, mesh: Mesh) -> torch.Tensor:
+        """Return the number of modes in each shell, over all the wavenumbers."""
         modes = mesh.parseval_weights.to(torch.int64)
-        object.__setattr__(self, "width", width)
-        object.__setattr__(self, "indices", indices)
-        object.__setattr__(self, "wavenumbers", wavenumbers.mul_(width))
-        object.__setattr__(
-            self, "counts", mesh.decomposition.binned_sum(modes, indices, count)
-        )
+        count = len(self.centres(mesh))
+        return mesh.decomposition.binned_sum(modes, self.indices(mesh), count)
 
 
 @dataclass(frozen=True)
@@ -63,10 +62,10 @@ class ShellSum(Operation):
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
         totals = mesh.decomposition.binned_sum(
             field_spectral * mesh.parseval_weights,
-            self.shells.indices,
-            len(self.shells.wavenumbers),
+            self.shells.indices(mesh),
+            len(self.shells.centres(mesh)),
         )
-        return totals.div_(self.shells.width)
+        return totals.div_(self.shells.width(mesh))
 
 
 @dataclass(frozen=True)
@@ -81,7 +80,7 @@ class ShellIntegral(Operation):
 
     @override
     def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-        return spectrum.sum(dim=-1).mul_(self.shells.width)
+        return spectrum.sum(dim=-1).mul_(self.shells.width(mesh))
 
 
 @dataclass(frozen=True)
@@ -97,7 +96,7 @@ class SpectralFlux(Operation):
 
     @override
     def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-        return spectrum.cumsum(dim=-1).mul_(-self.shells.width)
+        return spectrum.cumsum(dim=-1).mul_(-self.shells.width(mesh))
 
 
 @dataclass(frozen=True)
@@ -119,7 +118,7 @@ class ShellWavenumbers(Operation):
 
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
-        return self.shells.wavenumbers
+        return self.shells.centres(mesh)
 
 
 @dataclass(frozen=True)
@@ -130,4 +129,4 @@ class ShellCounts(Operation):
 
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
-        return self.shells.counts
+        return self.shells.counts(mesh)

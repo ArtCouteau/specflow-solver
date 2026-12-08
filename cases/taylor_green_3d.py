@@ -161,7 +161,7 @@ def main() -> None:
     equation = Equation("velocity", [diffusion, advection], projection=Project)
 
     budget_terms = {"advection": advection, "diffusion": diffusion}
-    time_series = requests(equation, budget_terms, Shells(mesh))
+    time_series = requests(equation, budget_terms, Shells())
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
