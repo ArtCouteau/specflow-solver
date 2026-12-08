@@ -13,7 +13,7 @@ from specflow.graph.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.spectral import Project
 from specflow.outputs import (
     Outputs,
     TimeSeries,

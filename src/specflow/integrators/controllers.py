@@ -8,8 +8,10 @@ from typing import override
 
 from specflow.graph.expressions import Expression
 from specflow.mesh import Mesh
-from specflow.numerics.averages import Maximum
-from specflow.numerics.operations import Absolute, ComponentSum, ToPhysical
+from specflow.numerics.reductions import Maximum
+from specflow.numerics.component_axes import ComponentSum
+from specflow.numerics.elementwise import Absolute
+from specflow.numerics.spectral import ToPhysical
 
 
 class TimeStepController(ABC):

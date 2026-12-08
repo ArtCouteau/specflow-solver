@@ -6,7 +6,7 @@ from typing import override
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.integrators.base import Integrator
-from specflow.numerics.operations import Exp
+from specflow.numerics.elementwise import Exp
 
 
 class RK4(Integrator):

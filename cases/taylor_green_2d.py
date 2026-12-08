@@ -13,9 +13,9 @@ from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.averages import RelativeErrorVector
+from specflow.numerics.norms import RelativeErrorVector
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.kinematics import DivergenceRms

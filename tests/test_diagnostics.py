@@ -6,8 +6,9 @@ import torch
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.averages import VolumeAverage
-from specflow.numerics.operations import AntisymmetricPart, Laplacian, SymmetricPart
+from specflow.numerics.reductions import VolumeAverage
+from specflow.numerics.component_axes import AntisymmetricPart, SymmetricPart
+from specflow.numerics.spectral import Laplacian
 from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,

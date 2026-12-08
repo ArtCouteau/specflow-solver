@@ -10,7 +10,7 @@ from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.spectral import Project
 from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows

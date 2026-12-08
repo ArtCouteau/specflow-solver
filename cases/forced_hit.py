@@ -16,7 +16,7 @@ from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
-from specflow.numerics.operations import Plane, Project, ToPhysical
+from specflow.numerics.spectral import Plane, Project, ToPhysical
 from specflow.numerics.shells import (
     ShellCounts,
     ShellIntegral,

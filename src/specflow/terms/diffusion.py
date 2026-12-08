@@ -3,7 +3,7 @@
 from typing import override
 
 from specflow.graph.expressions import Expression
-from specflow.numerics.operations import WavenumbersSquared
+from specflow.numerics.spectral import WavenumbersSquared
 from specflow.terms.base import LinearTerm
 
 

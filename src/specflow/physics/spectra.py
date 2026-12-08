@@ -5,7 +5,7 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.operations import RealInner, SquaredNormVector
+from specflow.numerics.component_axes import RealInner, SquaredNormVector
 from specflow.numerics.shells import Shells, ShellSum
 
 
