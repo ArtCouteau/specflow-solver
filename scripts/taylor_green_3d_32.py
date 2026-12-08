@@ -29,7 +29,7 @@ from specflow.outputs import Outputs, TimeSeries, code_commit
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceForm, Diffusion
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "taylor_green_3d_32.dat"
 POINTS = 32
@@ -48,7 +48,9 @@ def run(directory: Path) -> np.ndarray:
     mesh = Mesh(POINTS, LENGTH, 3)
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
     ]
     equation = Equation("velocity", terms, projection=Project)
     velocity = Input("velocity")

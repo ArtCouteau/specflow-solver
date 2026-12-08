@@ -1,13 +1,18 @@
 """The terms of an equation: the kinds of terms and every term."""
 
-from specflow.terms.advection import Advection, AdvectionDivergenceForm
+from specflow.terms.advection import (
+    Advection,
+    AdvectionDivergenceFormScalar,
+    AdvectionDivergenceFormVector,
+)
 from specflow.terms.base import LinearTerm, NonlinearTerm, Term
 from specflow.terms.diffusion import Diffusion
 from specflow.terms.forcing import ForcingOrnsteinUhlenbeck
 
 __all__ = [
     "Advection",
-    "AdvectionDivergenceForm",
+    "AdvectionDivergenceFormScalar",
+    "AdvectionDivergenceFormVector",
     "Diffusion",
     "ForcingOrnsteinUhlenbeck",
     "LinearTerm",

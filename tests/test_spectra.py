@@ -16,7 +16,7 @@ from specflow.physics.energetics import (
     KineticEnergy,
 )
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
-from specflow.terms import AdvectionDivergenceForm, Diffusion
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 12
 TOLERANCE = 1e-14
@@ -61,7 +61,9 @@ def shell_width(mesh: Mesh) -> float:
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
     ]
     return Equation("velocity", terms, projection=Project)
 

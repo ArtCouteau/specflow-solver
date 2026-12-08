@@ -11,7 +11,7 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.averages import Rms
+from specflow.numerics.averages import RmsScalar
 from specflow.numerics.operations import (
     Curl2D,
     Curl3D,
@@ -104,4 +104,4 @@ class DivergenceRms(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        return Rms(Divergence(self.velocity_spectral))
+        return RmsScalar(Divergence(self.velocity_spectral))
