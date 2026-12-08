@@ -1,4 +1,4 @@
-"""The state of a run: the leaves of its variables and of its time."""
+"""The state of a run: the captures of its variables and of its time."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, override
 
 import torch
 
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 
 if TYPE_CHECKING:
     from specflow.mesh import Mesh
@@ -15,8 +15,8 @@ if TYPE_CHECKING:
 TIME = "time"
 
 
-class State(Mapping[str, Leaf]):
-    """The leaf of each variable, by name, and the leaf of the time.
+class State(Mapping[str, Capture]):
+    """The capture of each variable, by name, and the capture of the time.
 
     A state wraps the tensors it is given, without cloning them: a run evolves
     it in place, copying each new state into them and filling the time.
@@ -26,28 +26,30 @@ class State(Mapping[str, Leaf]):
         self, mesh: Mesh, variables: Mapping[str, torch.Tensor], time: float = 0.0
     ) -> None:
         self.mesh = mesh
-        self._leaves = {name: Leaf(name, t) for name, t in variables.items()}
-        self.time = Leaf(TIME, torch.tensor(time, dtype=mesh.dtype, device=mesh.device))
+        self._captures = {name: Capture(name, t) for name, t in variables.items()}
+        self.time = Capture(
+            TIME, torch.tensor(time, dtype=mesh.dtype, device=mesh.device)
+        )
 
     @override
-    def __getitem__(self, name: str) -> Leaf:
-        return self._leaves[name]
+    def __getitem__(self, name: str) -> Capture:
+        return self._captures[name]
 
     @override
     def __iter__(self) -> Iterator[str]:
-        return iter(self._leaves)
+        return iter(self._captures)
 
     @override
     def __len__(self) -> int:
-        return len(self._leaves)
+        return len(self._captures)
 
     @property
     def tensors(self) -> dict[str, torch.Tensor]:
         """The tensor of each variable, by name, which the state updates in place."""
-        return {name: leaf.tensor for name, leaf in self._leaves.items()}
+        return {name: capture.tensor for name, capture in self._captures.items()}
 
     def update(self, variables: Mapping[str, torch.Tensor], time: float) -> None:
         """Copy the tensor of each variable into the state and fill its time."""
-        for name, leaf in self._leaves.items():
-            leaf.tensor.copy_(variables[name])
+        for name, capture in self._captures.items():
+            capture.tensor.copy_(variables[name])
         self.time.tensor.fill_(time)

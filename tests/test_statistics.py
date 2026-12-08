@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import IFRK4
@@ -36,7 +36,7 @@ def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 1)
 
 
-def energy_requests(velocity: Leaf) -> dict[str, Expression]:
+def energy_requests(velocity: Capture) -> dict[str, Expression]:
     return {
         "energy": KineticEnergy(velocity),
         "spectrum": EnergySpectrum(velocity),
@@ -81,7 +81,7 @@ def run(
     end: float,
     source: str | None = None,
 ) -> None:
-    equation = Equation("velocity", [Diffusion(mesh, VISCOSITY)])
+    equation = Equation("velocity", [Diffusion(VISCOSITY)])
     state = State(mesh, {"velocity": exact_spectral(mesh, 0)})
     time_series = None
     if source is not None:

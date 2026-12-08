@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators.limiters import Limit, TimeStepLimiter
@@ -27,8 +27,8 @@ class Integrator(ABC):
     and every later one is the smallest of the limiters' bounds and of
     ``max_growth`` times the previous proposal.
 
-    It owns the leaf of the time step taken, which its step plan reads, and the
-    leaf of the proposed time step, which outputs may read; both are 0-D float64
+    It owns the capture of the time step taken, which its step plan reads, and the
+    capture of the proposed time step, which outputs may read; both are 0-D float64
     tensors on the CPU.
     """
 
@@ -54,10 +54,10 @@ class Integrator(ABC):
         self.initial_time_step = time_step
         self.limiters = tuple(limiters)
         self.max_growth = max_growth
-        self.time_step_taken = Leaf(
+        self.time_step_taken = Capture(
             "time_step_taken", torch.tensor(math.nan, dtype=torch.float64)
         )
-        self.proposed_time_step = Leaf(
+        self.proposed_time_step = Capture(
             "proposed_time_step", torch.tensor(math.nan, dtype=torch.float64)
         )
         self._rates: dict[str, float] = {}
@@ -128,11 +128,11 @@ class Integrator(ABC):
         return self.proposed_time_step.tensor.item()
 
     @property
-    def leaves(self) -> frozenset[Leaf]:
-        """The leaves the step and bounds plans read, once ``setup`` builds them."""
+    def captures(self) -> frozenset[Capture]:
+        """The captures the step and bounds plans read, once ``setup`` builds them."""
         if self._bounds is None:
-            return self._plan.leaves
-        return self._plan.leaves | self._bounds.leaves
+            return self._plan.captures
+        return self._plan.captures | self._bounds.captures
 
     @property
     def limits(self) -> dict[str, Limit]:

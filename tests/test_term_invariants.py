@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Leaf, Operation
+from specflow.graph.expressions import Expression, Capture, Operation
 from specflow.graph.plan import evaluate
 from specflow.graph.state import State
 from specflow.integrators import IFRK4
@@ -49,7 +49,7 @@ def test_every_derivative_of_a_nyquist_mode_is_zero(
     )
     nyquist_spectral = mesh.decomposition.to_spectral(nyquist_physical)
 
-    result = evaluate(derivative(Leaf("velocity", nyquist_spectral)), mesh)
+    result = evaluate(derivative(Capture("velocity", nyquist_spectral)), mesh)
 
     assert result.abs().max().item() <= TOLERANCE
 
@@ -96,7 +96,7 @@ class Counted(NonlinearTerm):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        return CountAtTheMean(self._counter.leaf, state["scalar"])
+        return CountAtTheMean(self._counter.capture, state["scalar"])
 
 
 def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it() -> None:

@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import VolumeAverage
@@ -40,18 +40,18 @@ def random_velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.
     field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     field_spectral.mul_(mesh.wavenumbers_squared < (mesh.points / 3) ** 2)
-    return evaluate(Project(Leaf("field", field_spectral)), mesh)
+    return evaluate(Project(Capture("field", field_spectral)), mesh)
 
 
 def longitudinal_derivatives(
     mesh: Mesh, velocity_spectral: torch.Tensor
 ) -> torch.Tensor:
-    velocity = Leaf("velocity", velocity_spectral)
+    velocity = Capture("velocity", velocity_spectral)
     return evaluate(LongitudinalDerivativesPhysical(velocity), mesh)
 
 
 def domain_mean(mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
-    return evaluate(RawMoments(Leaf("field", field_physical), order=1), mesh)[0]
+    return evaluate(RawMoments(Capture("field", field_physical), order=1), mesh)[0]
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
@@ -66,7 +66,7 @@ def test_the_second_moment_of_each_longitudinal_derivative_matches_the_spectrum(
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh)
 
-    velocity = Leaf("velocity", velocity_spectral)
+    velocity = Capture("velocity", velocity_spectral)
     moments = evaluate(RawMoments(LongitudinalDerivativesPhysical(velocity)), mesh)
 
     density_spectral = (
@@ -95,7 +95,7 @@ def test_the_volume_average_of_the_dissipation_field_is_the_dissipation_rate() -
     dimension = 3
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
-    velocity = Leaf("velocity", velocity_spectral)
+    velocity = Capture("velocity", velocity_spectral)
     dissipation = DissipationPhysical(VelocityGradientPhysical(velocity), VISCOSITY)
 
     dissipation_physical = evaluate(dissipation, mesh)
@@ -103,7 +103,7 @@ def test_the_volume_average_of_the_dissipation_field_is_the_dissipation_rate() -
     assert dissipation_physical.shape == (2, *mesh.physical_shape)
     assert dissipation_physical.min().item() >= 0
     expected = evaluate(DissipationRate(velocity, VISCOSITY), mesh)
-    field = Leaf("field", dissipation_physical)
+    field = Capture("field", dissipation_physical)
     average = evaluate(VolumeAverage(field), mesh)
     assert_close(average, expected)
 
@@ -112,7 +112,7 @@ def test_the_mean_enstrophy_field_is_the_enstrophy() -> None:
     dimension = 3
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
-    velocity = Leaf("velocity", velocity_spectral)
+    velocity = Capture("velocity", velocity_spectral)
     local = EnstrophyPhysical(ToPhysical(VorticitySpectral(velocity)))
 
     local_physical = evaluate(local, mesh)
@@ -126,7 +126,7 @@ def test_standardized_moments_of_a_sine_match_their_closed_forms() -> None:
     mesh = make_mesh(1, 16)
     field_physical = 1 + 2 * torch.sin(mesh.coordinates[0])
 
-    field = Leaf("field", field_physical)
+    field = Capture("field", field_physical)
     mean, variance, skewness, flatness = evaluate(
         StandardizedMoments(RawMoments(field)), mesh
     )
@@ -138,7 +138,7 @@ def test_standardized_moments_of_a_sine_match_their_closed_forms() -> None:
 
 
 def probability_density(counts: torch.Tensor, edges: torch.Tensor) -> torch.Tensor:
-    density = ProbabilityDensity(Leaf("counts", counts), Leaf("edges", edges))
+    density = ProbabilityDensity(Capture("counts", counts), Capture("edges", edges))
     return evaluate(density, make_mesh(1))
 
 

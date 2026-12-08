@@ -46,7 +46,7 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        return ShapedForcing(self.stochastic_process.leaf, self._forced_modes)
+        return ShapedForcing(self.stochastic_process.capture, self._forced_modes)
 
 
 class ForcedModes:

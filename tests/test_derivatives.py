@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.spectral import Curl3D, Gradient, Project
@@ -45,7 +45,7 @@ def evaluated(
     mesh: Mesh,
     field_spectral: torch.Tensor,
 ) -> torch.Tensor:
-    return evaluate(build(Leaf("field", field_spectral)), mesh)
+    return evaluate(build(Capture("field", field_spectral)), mesh)
 
 
 def random_vector_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:

@@ -3,15 +3,15 @@
 from typing import override
 
 from specflow.graph.expressions import Expression
-from specflow.mesh import Mesh
+from specflow.numerics.geometry import WavenumbersSquared
 from specflow.terms.base import LinearTerm
 
 
 class Diffusion(LinearTerm):
     r"""The linear term $\alpha \nabla^2 q$ of a variable, with a constant $\alpha$."""
 
-    def __init__(self, mesh: Mesh, diffusivity: float) -> None:
-        self._multiplier = -diffusivity * mesh.leaves.wavenumbers_squared
+    def __init__(self, diffusivity: float) -> None:
+        self._multiplier = -diffusivity * WavenumbersSquared()
 
     @property
     @override

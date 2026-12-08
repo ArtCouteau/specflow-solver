@@ -77,7 +77,7 @@ def make_mesh(points: int, device: torch.device) -> Mesh:
 
 def make_equation(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(mesh, VISCOSITY),
+        Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),

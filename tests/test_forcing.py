@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
@@ -69,12 +69,12 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     integers_squared = mesh.integer_wavenumbers.square().sum(dim=0).to(mesh.dtype)
     field_spectral.mul_(integers_squared < (mesh.points / 3) ** 2)
-    return evaluate(Project(Leaf("field", field_spectral)), mesh)
+    return evaluate(Project(Capture("field", field_spectral)), mesh)
 
 
 def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
-        Diffusion(mesh, VISCOSITY),
+        Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
@@ -113,7 +113,7 @@ def test_the_contribution_is_solenoidal_and_real(dimension: int) -> None:
     forcing_spectral = contribution(mesh, forcing)
 
     scale = float(forcing_spectral.abs().max().item())
-    field = Leaf("field", forcing_spectral)
+    field = Capture("field", forcing_spectral)
     divergence_spectral = evaluate(Divergence(field), mesh)
     assert float(divergence_spectral.abs().max().item()) <= TOLERANCE * scale
     projected_spectral = evaluate(Project(field), mesh)
@@ -164,7 +164,7 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(dimension: int) -
     for seed in range(draws):
         forcing = make_forcing(mesh, seed)
         forcing.stochastic_process.advance(0.5)
-        force = Leaf("force", contribution(mesh, forcing))
+        force = Capture("force", contribution(mesh, forcing))
         energy = evaluate(KineticEnergy(force), mesh)
         samples[seed] = 2 * energy
 
@@ -183,7 +183,7 @@ def test_the_lag_correlation_of_the_force_decays_over_the_correlation_time() -> 
         before = contribution(mesh, forcing)
         forcing.stochastic_process.advance(lag)
         after = contribution(mesh, forcing)
-        budget = BudgetSpectrum(Leaf("before", before), Leaf("after", after))
+        budget = BudgetSpectrum(Capture("before", before), Capture("after", after))
         rate = evaluate(ShellIntegral(budget), mesh)
         samples[seed] = rate / AMPLITUDE**2
 

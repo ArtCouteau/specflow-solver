@@ -1,12 +1,11 @@
 """The mesh of the periodic domain: its wavenumbers, coordinates and decomposition."""
 
 import math
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field, fields
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 
 import torch
 
-from specflow.graph.expressions import Leaf
 from specflow.numerics.decomposition import Decomposition, SerialDecomposition
 
 COMPLEX_DTYPES = {torch.float32: torch.complex64, torch.float64: torch.complex128}
@@ -27,22 +26,6 @@ def integer_wavenumbers(
     return torch.stack(torch.meshgrid(*axes, indexing="ij"))
 
 
-@dataclass(frozen=True)
-class MeshLeaves:
-    """The leaves of the arrays of a mesh, each named after its array."""
-
-    integer_wavenumbers: Leaf
-    wavenumbers: Leaf
-    derivative_wavenumbers: Leaf
-    wavenumbers_squared: Leaf
-    inverse_wavenumbers_squared: Leaf
-    parseval_weights: Leaf
-    coordinates: Leaf
-
-    def __iter__(self) -> Iterator[Leaf]:
-        return (getattr(self, f.name) for f in fields(self))
-
-
 @dataclass(frozen=True, eq=False, init=False)
 class Mesh:
     """$N$ equispaced points per direction of the periodic domain $[0, L)^d$."""
@@ -60,7 +43,6 @@ class Mesh:
     inverse_wavenumbers_squared: torch.Tensor = field(repr=False)
     parseval_weights: torch.Tensor = field(repr=False)
     coordinates: torch.Tensor = field(repr=False)
-    leaves: MeshLeaves = field(repr=False)
 
     def __init__(
         self,
@@ -104,9 +86,6 @@ class Mesh:
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
-        arrays = {f.name: getattr(self, f.name) for f in fields(MeshLeaves)}
-        leaves = MeshLeaves(**{n: Leaf(n, a) for n, a in arrays.items()})
-        object.__setattr__(self, "leaves", leaves)
 
     @property
     def complex_dtype(self) -> torch.dtype:

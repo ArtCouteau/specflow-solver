@@ -5,7 +5,7 @@ from typing import override
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
@@ -34,7 +34,7 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
 class Source(NonlinearTerm):
     def __init__(self, variable: str, source: torch.Tensor) -> None:
         self.variable = variable
-        self.source = Leaf("source", source)
+        self.source = Capture("source", source)
 
     @override
     def contribution(
@@ -46,7 +46,7 @@ class Source(NonlinearTerm):
 def test_contributions_sum_to_the_tendency() -> None:
     mesh = make_mesh(16, 1)
     source = Source("scalar", random_spectral(mesh, seed=1))
-    equation = Equation("scalar", [Diffusion(mesh, 0.3), source])
+    equation = Equation("scalar", [Diffusion(0.3), source])
     state = State(mesh, {"scalar": random_spectral(mesh)}, time=0.5)
     time = state.time
 
@@ -66,7 +66,7 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     mesh = make_mesh(8, 2)
     velocity_spectral = random_spectral(mesh, 2)
     source = Source("velocity", random_spectral(mesh, 2, seed=1))
-    diffusion = Diffusion(mesh, 0.3)
+    diffusion = Diffusion(0.3)
     equation = Equation("velocity", [diffusion, source], projection=Project)
     state = State(mesh, {"velocity": velocity_spectral})
     time = state.time
@@ -79,12 +79,14 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
 
     source_spectral = evaluate(source.contribution(state, time), mesh)
     multiplier = evaluate(diffusion.multiplier, mesh)
-    expected_source = evaluate(Project(Leaf("field", source_spectral)), mesh)
+    expected_source = evaluate(Project(Capture("field", source_spectral)), mesh)
     expected_diffusion = evaluate(
-        Project(Leaf("field", multiplier * velocity_spectral)), mesh
+        Project(Capture("field", multiplier * velocity_spectral)), mesh
     )
     assert_close(nonlinear_spectral, expected_source)
     assert_close(contributions["source"], expected_source)
     assert_close(contributions["diffusion"], expected_diffusion)
-    divergence = evaluate(Divergence(Leaf("field", contributions["diffusion"])), mesh)
+    divergence = evaluate(
+        Divergence(Capture("field", contributions["diffusion"])), mesh
+    )
     assert_close(divergence, torch.zeros(()))

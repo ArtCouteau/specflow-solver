@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import IFRK4
@@ -40,7 +40,7 @@ def main() -> None:
     configure_logging()
 
     mesh = Mesh(POINTS, LENGTH, 1)
-    equation = Equation("scalar", [Diffusion(mesh, DIFFUSIVITY)])
+    equation = Equation("scalar", [Diffusion(DIFFUSIVITY)])
 
     def exact_spectral(time: float) -> torch.Tensor:
         solution_physical = flows.diffusion_1d_physical(
@@ -54,7 +54,7 @@ def main() -> None:
     simulation.run(state, END)
 
     loaded = State(mesh, {"scalar": torch.zeros_like(state["scalar"].tensor)})
-    exact = Leaf("exact", torch.zeros_like(state["scalar"].tensor))
+    exact = Capture("exact", torch.zeros_like(state["scalar"].tensor))
     plan = Plan(
         {"error": RelativeErrorScalar(loaded["scalar"], exact)}, mesh, name="error"
     )

@@ -10,7 +10,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph import State
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
@@ -162,12 +162,12 @@ def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
         (window[f"mean/{name}"], window[f"standard_error/{name}"])
         for name in ("injection_rate", "dissipation_rate")
     )
-    energy = Leaf("energy", window["mean/fluctuation_kinetic_energy"])
-    dissipation_rate = Leaf("dissipation_rate", dissipation[0])
+    energy = Capture("energy", window["mean/fluctuation_kinetic_energy"])
+    dissipation_rate = Capture("dissipation_rate", dissipation[0])
     reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
     resolution = evaluate(Resolution(dissipation_rate, viscosity), mesh)
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    skewness = evaluate(StandardizedMoments(Leaf("moments", moments)), mesh)[2]
+    skewness = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)[2]
     logger.info(
         f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
         f"dissipation {dissipation[0].item():.5g} +- {dissipation[1].item():.2g}, "
@@ -190,7 +190,7 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh)
-    diffusion = Diffusion(mesh, viscosity)
+    diffusion = Diffusion(viscosity)
     advection = AdvectionDivergenceFormVector(
         TwoThirdsProduct, variable="velocity", velocity="velocity"
     )

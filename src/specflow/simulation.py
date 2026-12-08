@@ -112,11 +112,11 @@ class Simulation:
         plan = Plan(
             operators, self.mesh, name="linear operators", log_level=logging.DEBUG
         )
-        foreign = sorted(leaf.name for leaf in plan.leaves - set(self.mesh.leaves))
-        if foreign:
+        if plan.captures:
+            names = sorted(capture.name for capture in plan.captures)
             raise ValueError(
-                "a linear operator reads leaves other than the mesh's: "
-                f"{', '.join(foreign)}"
+                "a linear operator reads only geometry and constants, not the "
+                f"captures {', '.join(names)}"
             )
 
     def _check_saved(self, saved: SavedProcesses) -> None:
@@ -130,10 +130,10 @@ class Simulation:
         for variable in self._variables:
             if variable not in state:
                 raise ValueError(f"state is missing the variable {variable!r}")
-        for key, leaf in state.items():
+        for key, capture in state.items():
             if key not in self._variables:
                 raise ValueError(f"state key {key!r} is evolved by no equation")
-            self._check_tensor(key, leaf.tensor)
+            self._check_tensor(key, capture.tensor)
 
     def _check_time(self, state: State, time: float) -> None:
         expected = torch.tensor(time, dtype=self.mesh.dtype, device=self.mesh.device)
@@ -177,17 +177,16 @@ class Simulation:
         with Simulation._naming_step(step):
             integrator.setup(self.mesh, self.equations, state, time, start.time_step)
         owned = {
-            *self.mesh.leaves,
-            *(p.leaf for p in self.stochastic_processes),
+            *(p.capture for p in self.stochastic_processes),
             *state.values(),
             state.time,
             integrator.time_step_taken,
             integrator.proposed_time_step,
         }
-        foreign = sorted(leaf.name for leaf in integrator.leaves - owned)
+        foreign = sorted(capture.name for capture in integrator.captures - owned)
         if foreign:
             raise ValueError(
-                "the integrator's plans read leaves the run does not own: "
+                "the integrator's plans read captures the run does not own: "
                 f"{', '.join(foreign)}"
             )
         writer: OutputWriter | None = None

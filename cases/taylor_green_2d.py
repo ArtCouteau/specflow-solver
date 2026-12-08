@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLLimiter
@@ -45,7 +45,7 @@ def main() -> None:
 
     mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
-        Diffusion(mesh, VISCOSITY),
+        Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
@@ -68,7 +68,7 @@ def main() -> None:
     simulation.run(state, END)
 
     loaded = State(mesh, {"velocity": torch.zeros_like(state["velocity"].tensor)})
-    exact = Leaf("exact", torch.zeros_like(state["velocity"].tensor))
+    exact = Capture("exact", torch.zeros_like(state["velocity"].tensor))
     error = RelativeErrorVector(loaded["velocity"], exact)
     plan = Plan({"error": error}, mesh, name="error")
     for snapshot in snapshots(arguments.output, mesh):

@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.shells import ShellWavenumbers
@@ -42,7 +42,7 @@ def test_the_energy_spectrum_equals_the_prescribed_one(dimension: int) -> None:
 
     velocity_spectral = random_velocity(mesh)
 
-    spectrum_expression = EnergySpectrum(Leaf("velocity", velocity_spectral))
+    spectrum_expression = EnergySpectrum(Capture("velocity", velocity_spectral))
     actual = evaluate(spectrum_expression, mesh)
     atol = TOLERANCE * float(spectrum.max().item())
     torch.testing.assert_close(actual, spectrum, rtol=TOLERANCE, atol=atol)
@@ -78,7 +78,7 @@ def test_every_navier_stokes_initial_velocity_is_divergence_free(
     mesh = make_mesh(velocity_spectral.shape[0], length)
 
     divergence_spectral = evaluate(
-        Divergence(Leaf("velocity", velocity_spectral)), mesh
+        Divergence(Capture("velocity", velocity_spectral)), mesh
     )
 
     scale = float(mesh.wavenumbers.abs().max() * velocity_spectral.abs().max())

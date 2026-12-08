@@ -44,7 +44,7 @@ def make_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
 
 def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
-        Diffusion(mesh, 0.05),
+        Diffusion(0.05),
         AdvectionDivergenceFormVector(
             TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),

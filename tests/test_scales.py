@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.physics.energetics import DissipationRate, FluctuationKineticEnergy
@@ -42,11 +42,11 @@ def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
 def of_taylor_green(
     mesh: Mesh, build: Callable[[Expression], Expression]
 ) -> torch.Tensor:
-    return evaluate(build(Leaf("velocity", taylor_green_spectral(mesh))), mesh)
+    return evaluate(build(Capture("velocity", taylor_green_spectral(mesh))), mesh)
 
 
 def spectrum_of(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
-    return evaluate(EnergySpectrum(Leaf("velocity", velocity_spectral)), mesh)
+    return evaluate(EnergySpectrum(Capture("velocity", velocity_spectral)), mesh)
 
 
 def assert_matches(actual: torch.Tensor, expected: float) -> None:
@@ -113,8 +113,8 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
     )
     spectrum = spectrum_of(mesh, mesh.decomposition.to_spectral(velocity_physical))
 
-    integral = evaluate(IntegralLength(Leaf("spectrum", spectrum)), mesh)
-    time = evaluate(LargeEddyTime(Leaf("spectrum", spectrum)), mesh)
+    integral = evaluate(IntegralLength(Capture("spectrum", spectrum)), mesh)
+    time = evaluate(LargeEddyTime(Capture("spectrum", spectrum)), mesh)
 
     unit = length / (2 * math.pi)
     assert_matches(integral, 3 * math.pi / 8 * unit)

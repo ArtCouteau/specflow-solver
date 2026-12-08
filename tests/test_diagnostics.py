@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import VolumeAverage
@@ -49,7 +49,7 @@ def of_velocity(
     mesh: Mesh,
     velocity_spectral: torch.Tensor,
 ) -> torch.Tensor:
-    return evaluate(build(Leaf("velocity", velocity_spectral)), mesh)
+    return evaluate(build(Capture("velocity", velocity_spectral)), mesh)
 
 
 def test_the_3d_taylor_green_vortex_matches_the_reference_first_row() -> None:
@@ -98,7 +98,7 @@ def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion() -> None:
     diffusion_spectral = VISCOSITY * laplacian_spectral
     diffusion_physical = mesh.decomposition.to_physical(diffusion_spectral)
     power_physical = (velocity_physical * diffusion_physical).sum(dim=1)
-    expected = -evaluate(VolumeAverage(Leaf("power", power_physical)), mesh)
+    expected = -evaluate(VolumeAverage(Capture("power", power_physical)), mesh)
     assert rate.shape == (2,)
     torch.testing.assert_close(rate, expected, rtol=1e-13, atol=1e-16)
 

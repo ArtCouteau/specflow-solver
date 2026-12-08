@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
@@ -38,7 +38,7 @@ def band_limited_spectral(mesh: Mesh, *components: int, seed: int) -> torch.Tens
 
 def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = band_limited_spectral(mesh, *leading, mesh.dimension, seed=seed)
-    projected_spectral = evaluate(Project(Leaf("field", field_spectral)), mesh)
+    projected_spectral = evaluate(Project(Capture("field", field_spectral)), mesh)
     return projected_spectral.div_(norm(mesh, projected_spectral))
 
 
@@ -98,7 +98,7 @@ def test_projected_advection_is_divergence_free() -> None:
 
     a_spectral = contribution(mesh, equation, {"velocity": velocity_spectral(mesh)})
 
-    divergence_spectral = evaluate(Divergence(Leaf("advection", a_spectral)), mesh)
+    divergence_spectral = evaluate(Divergence(Capture("advection", a_spectral)), mesh)
     assert_close(divergence_spectral, torch.zeros(()))
 
 

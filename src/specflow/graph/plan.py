@@ -6,7 +6,15 @@ from dataclasses import fields
 
 import torch
 
-from specflow.graph.expressions import Composite, Expression, Leaf, Operation
+from specflow.graph.expressions import (
+    Capture,
+    Composite,
+    Constant,
+    Expression,
+    Geometry,
+    Leaf,
+    Operation,
+)
 from specflow.mesh import Mesh
 
 PLAIN_TYPES = (bool, int, float, complex, str, tuple, type(None))
@@ -18,7 +26,11 @@ type _Visited = dict[int, tuple[Expression, int]]
 
 
 class Plan:
-    """The ordered, merged nodes of named requests, evaluated in one pass."""
+    """The ordered, merged nodes of named requests, evaluated in one pass.
+
+    When built, a plan computes every geometry and constant node, and every
+    operation all of whose operands are so computed, and keeps those tensors.
+    """
 
     def __init__(
         self,
@@ -33,23 +45,30 @@ class Plan:
         self._nodes: list[_Node] = []
         self._operands: list[tuple[tuple[str, int], ...]] = []
         self._built_by: list[str] = []
-        self._indices: dict[tuple[object, ...], int] = {}
+        self._indices: dict[object, int] = {}
+        self._fixed: dict[int, torch.Tensor] = {}
+        self._folded: frozenset[int] = frozenset()
         visited: _Visited = {}
         self._outputs = {
             request: self._visit(expression, "", visited)
             for request, expression in requests.items()
         }
+        self._fold()
         self._frees = self._last_reads()
-        self.leaves = frozenset(node for node in self._nodes if isinstance(node, Leaf))
+        self.captures = frozenset(
+            node for node in self._nodes if isinstance(node, Capture)
+        )
         logger.log(log_level, self.description())
 
     def evaluate(self) -> dict[str, torch.Tensor]:
-        """Return the tensor of each request from the current tensors of its leaves."""
-        values: dict[int, torch.Tensor] = {}
+        """Return the tensor of each request from the current tensors of captures."""
+        values = dict(self._fixed)
         for index, node in enumerate(self._nodes):
-            if isinstance(node, Leaf):
+            if index in self._folded:
+                continue
+            if isinstance(node, Capture):
                 values[index] = node.tensor
-            else:
+            elif isinstance(node, Operation):
                 operands = {name: values[i] for name, i in self._operands[index]}
                 values[index] = node.compute(self._mesh, **operands)
             for freed in self._frees[index]:
@@ -100,7 +119,9 @@ class Plan:
     def _intern(
         self, node: _Node, operands: tuple[tuple[str, int], ...], built_by: str
     ) -> int:
-        key = (type(node), operands, Plan._parameters(node))
+        key: object = node
+        if not isinstance(node, Capture):
+            key = (type(node), operands, Plan._parameters(node))
         index = self._indices.get(key)
         if index is None:
             index = len(self._nodes)
@@ -108,7 +129,31 @@ class Plan:
             self._nodes.append(node)
             self._operands.append(operands)
             self._built_by.append(built_by)
+            self._fix(index)
         return index
+
+    def _fix(self, index: int) -> None:
+        node = self._nodes[index]
+        if isinstance(node, Geometry):
+            self._fixed[index] = node.read(self._mesh)
+        elif isinstance(node, Constant):
+            self._fixed[index] = torch.tensor(
+                node.value, dtype=self._mesh.dtype, device=self._mesh.device
+            )
+        elif isinstance(node, Operation) and all(
+            operand in self._fixed for _, operand in self._operands[index]
+        ):
+            operands = {name: self._fixed[i] for name, i in self._operands[index]}
+            self._fixed[index] = node.compute(self._mesh, **operands)
+
+    def _fold(self) -> None:
+        self._folded = frozenset(self._fixed)
+        read = set(self._outputs.values())
+        for reader, operands in enumerate(self._operands):
+            if reader not in self._fixed:
+                read.update(operand for _, operand in operands)
+        for index in self._fixed.keys() - read:
+            del self._fixed[index]
 
     def _last_reads(self) -> list[list[int]]:
         last_readers = {
@@ -119,7 +164,8 @@ class Plan:
         requested = set(self._outputs.values())
         frees: list[list[int]] = [[] for _ in self._nodes]
         for index, node in enumerate(self._nodes):
-            if isinstance(node, Operation) and index not in requested:
+            folded = index in self._folded
+            if isinstance(node, Operation) and index not in requested and not folded:
                 frees[last_readers[index]].append(index)
         return frees
 
@@ -161,7 +207,7 @@ class Plan:
 
 
 def evaluate(expression: Expression, mesh: Mesh) -> torch.Tensor:
-    """Return the tensor of one expression from the current tensors of its leaves."""
+    """Return the tensor of one expression from the current tensors of captures."""
     plan = Plan(
         {"expression": expression}, mesh, name="evaluate", log_level=logging.DEBUG
     )
