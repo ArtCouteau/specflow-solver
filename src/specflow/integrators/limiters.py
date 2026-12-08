@@ -1,0 +1,64 @@
+"""Time-step limiters, each bounding the time step an integrator proposes."""
+
+import math
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import override
+
+from specflow.graph.expressions import Expression
+from specflow.graph.state import State
+from specflow.physics.kinematics import CFLRate
+
+
+class TimeStepLimiter(ABC):
+    r"""A rule bounding the time step by $\mathrm{target} / \mathrm{rate}$.
+
+    Its value at a proposed time step $\Delta t$ is $\Delta t \, \mathrm{rate}$.
+    A limiter holds no state.
+    """
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """The snake_case name of the limiter, used in logs."""
+
+    @property
+    @abstractmethod
+    def target(self) -> float:
+        """The value the limiter keeps the time step below."""
+
+    @abstractmethod
+    def rate(self, state: State) -> Expression:
+        """Return the rate, a 0-D expression in units of one over time."""
+
+
+class CFLLimiter(TimeStepLimiter):
+    """A limiter keeping the CFL number of an advecting velocity below a target."""
+
+    def __init__(self, velocity: str, target: float) -> None:
+        if not (math.isfinite(target) and target > 0):
+            raise ValueError(f"CFL target must be positive and finite, got {target}")
+        self.velocity = velocity
+        self._target = target
+
+    @property
+    @override
+    def name(self) -> str:
+        return "cfl"
+
+    @property
+    @override
+    def target(self) -> float:
+        return self._target
+
+    @override
+    def rate(self, state: State) -> Expression:
+        return CFLRate(state[self.velocity])
+
+
+@dataclass(frozen=True)
+class Limit:
+    """A limiter's value at the proposed time step and its bound on the time step."""
+
+    value: float
+    bound: float

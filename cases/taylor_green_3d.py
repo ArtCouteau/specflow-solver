@@ -12,7 +12,7 @@ import torch
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import State
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -162,8 +162,8 @@ def main() -> None:
             PLANES: TimeSeries(planes(state), PLANES_INTERVAL),
         },
     )
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator, outputs)
     if arguments.resume:
         simulation.resume(state, END)
     else:

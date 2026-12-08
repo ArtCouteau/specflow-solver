@@ -1,4 +1,4 @@
-"""The interface of an integrator, which owns its time-step controller."""
+"""The interface of an integrator, which owns its time stepping."""
 
 import math
 from abc import ABC, abstractmethod
@@ -10,14 +10,22 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
-from specflow.integrators.controllers import TimeStepController
+from specflow.integrators.limiters import Limit, TimeStepLimiter
 from specflow.mesh import Mesh
 
 LANDING_TOLERANCE = 1e-10
+GIVEN = "time_step"
+RESTORED = "snapshot"
+GROWTH = "max_growth"
 
 
 class Integrator(ABC):
-    """A time-integration scheme with its time-step controller.
+    """A time-integration scheme with its time-step limiters.
+
+    Without limiters it always proposes ``time_step``. With limiters, the first
+    proposal of a run is ``time_step``, or the snapshot's proposal on resuming,
+    and every later one is the smallest of the limiters' bounds and of
+    ``max_growth`` times the previous proposal.
 
     It owns the leaf of the time step taken, which its step plan reads, and the
     leaf of the proposed time step, which outputs may read; both are 0-D float64
@@ -28,14 +36,33 @@ class Integrator(ABC):
     _bounds: Plan | None
     _state: State
 
-    def __init__(self, controller: TimeStepController) -> None:
-        self.controller = controller
+    def __init__(
+        self,
+        time_step: float,
+        limiters: Sequence[TimeStepLimiter] = (),
+        max_growth: float = 1.2,
+    ) -> None:
+        if not (math.isfinite(time_step) and time_step > 0):
+            raise ValueError(f"time step must be positive and finite, got {time_step}")
+        if not (math.isfinite(max_growth) and max_growth >= 1):
+            raise ValueError(
+                f"max growth must be finite and at least 1, got {max_growth}"
+            )
+        names = [limiter.name for limiter in limiters]
+        for name in names:
+            if names.count(name) > 1 or name in (GIVEN, RESTORED, GROWTH):
+                raise ValueError(f"limiter name {name!r} is used twice or reserved")
+        self.initial_time_step = time_step
+        self.limiters = tuple(limiters)
+        self.max_growth = max_growth
         self.time_step_taken = Leaf(
             "time_step_taken", torch.tensor(math.nan, dtype=torch.float64)
         )
         self.proposed_time_step = Leaf(
             "proposed_time_step", torch.tensor(math.nan, dtype=torch.float64)
         )
+        self._rates: dict[str, float] = {}
+        self._proposed_by = GIVEN
 
     def setup(
         self,
@@ -45,16 +72,21 @@ class Integrator(ABC):
         time: float,
         initial_time_step: float | None = None,
     ) -> None:
-        """Hold ``state``, at ``time``, and propose the first time step from it."""
+        """Hold ``state``, at ``time``, and make the first proposal of a run.
+
+        A resumed run passes the snapshot's proposal as ``initial_time_step``.
+        """
         self._state = state
         variables = {e.variable: state[e.variable] for e in equations}
         advanced = self.advanced(equations, variables, state.time, self.time_step_taken)
         self._plan = Plan(advanced, mesh, name="step")
-        quantities = self.controller.quantities(variables)
-        self._bounds = Plan(quantities, mesh, name="bounds") if quantities else None
-        self.controller.reset(initial_time_step)
-        self.restore(math.nan)
-        self._propose(time)
+        rates = {limiter.name: limiter.rate(state) for limiter in self.limiters}
+        self._bounds = Plan(rates, mesh, name="bounds") if rates else None
+        self._evaluate_rates(time)
+        if initial_time_step is None or not self.limiters:
+            self._hold(self.initial_time_step, GIVEN)
+        else:
+            self._hold(initial_time_step, RESTORED)
 
     def step(self, time: float, stop: float) -> tuple[float, float]:
         """Advance the state towards ``stop``, in place, and propose the next step."""
@@ -98,18 +130,47 @@ class Integrator(ABC):
         return self._plan.leaves
 
     @property
-    def cfl_number(self) -> float | None:
-        """The controller's CFL number of the last proposal, or None without one."""
-        return self.controller.cfl_number
+    def limits(self) -> dict[str, Limit]:
+        """Each limiter's value at the proposed time step and its bound, by name."""
+        proposed = self.time_step
+        limits: dict[str, Limit] = {}
+        for limiter in self.limiters:
+            rate = self._rates[limiter.name]
+            bound = limiter.target / rate if rate > 0 else math.inf
+            limits[limiter.name] = Limit(proposed * rate, bound)
+        return limits
+
+    @property
+    def proposed_by(self) -> str:
+        """What set the proposal: a limiter's name or a reserved name.
+
+        The reserved names are ``max_growth``, ``time_step`` (the time step given)
+        and ``snapshot`` (the proposal a resumed run starts from).
+        """
+        return self._proposed_by
 
     def _propose(self, time: float) -> None:
-        self.restore(self.controller.propose(self._quantities()))
-        cfl_number = self.controller.cfl_number
-        if cfl_number is not None and not math.isfinite(cfl_number):
-            raise FloatingPointError(f"CFL number is not finite at time {time:.6g}")
+        self._evaluate_rates(time)
+        if not self.limiters:
+            self._hold(self.initial_time_step, GIVEN)
+            return
+        proposed, proposed_by = self.max_growth * self.time_step, GROWTH
+        for name, limit in self.limits.items():
+            if limit.bound < proposed:
+                proposed, proposed_by = limit.bound, name
+        self._hold(proposed, proposed_by)
 
-    def _quantities(self) -> dict[str, float]:
+    def _evaluate_rates(self, time: float) -> None:
         if self._bounds is None:
-            return {}
-        values = self._bounds.evaluate()
-        return {name: value.max().item() for name, value in values.items()}
+            return
+        rates = {name: rate.item() for name, rate in self._bounds.evaluate().items()}
+        for name, rate in rates.items():
+            if not math.isfinite(rate):
+                raise FloatingPointError(
+                    f"rate of limiter {name!r} is not finite at time {time:.6g}"
+                )
+        self._rates = rates
+
+    def _hold(self, proposed: float, proposed_by: str) -> None:
+        self.restore(proposed)
+        self._proposed_by = proposed_by

@@ -10,7 +10,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Leaf, Operation
 from specflow.graph.plan import evaluate
 from specflow.graph.state import State
-from specflow.integrators import IFRK4, FixedTimeStep
+from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.numerics.spectral import Curl3D, Divergence, Gradient
 from specflow.physics.stochastic import StochasticProcess
@@ -108,7 +108,7 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it() -> None:
     simulation = Simulation(
         mesh,
         [equation],
-        IFRK4(FixedTimeStep(TIME_STEP)),
+        IFRK4(TIME_STEP),
         stochastic_processes=[counter],
     )
     zeros = torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)

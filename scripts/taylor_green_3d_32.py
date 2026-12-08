@@ -11,7 +11,7 @@ import numpy as np
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import State
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
@@ -54,8 +54,8 @@ def run(directory: Path) -> np.ndarray:
     }
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
     outputs = Outputs(directory, END, time_series)
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator, outputs)
 
     simulation.run(state, END)
 

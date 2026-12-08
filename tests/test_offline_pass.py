@@ -8,7 +8,7 @@ from specflow.equation import Equation
 from specflow.graph import State
 from specflow.graph.expressions import Expression
 from specflow.graph.plan import Plan
-from specflow.integrators import IFRK4, FixedTimeStep
+from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
@@ -64,7 +64,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     mesh = Mesh(8, LENGTH, 2)
     forcing = make_forcing(mesh)
     equation = forced_equation(mesh, forcing)
-    integrator = IFRK4(FixedTimeStep(0.05))
+    integrator = IFRK4(0.05)
     state = State(mesh, {"velocity": initial_velocity_spectral(mesh)})
     velocity = state["velocity"]
     forcing_spectral = equation.contribution(forcing, state, state.time)

@@ -4,7 +4,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph import State
-from specflow.integrators import IFRK4, RK4, FixedTimeStep, Integrator
+from specflow.integrators import IFRK4, RK4, Integrator
 from specflow.mesh import Mesh
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -31,7 +31,7 @@ def norm(field_spectral: torch.Tensor) -> float:
 def run(scheme: type[Integrator], time_step: float, end: float) -> float:
     mesh = make_mesh()
     equation = Equation("scalar", [Diffusion(mesh, DIFFUSIVITY)])
-    simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
+    simulation = Simulation(mesh, [equation], scheme(time_step))
     state = State(mesh, {"scalar": exact_spectral(mesh, 0.0)})
 
     simulation.run(state, end)

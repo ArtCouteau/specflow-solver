@@ -37,7 +37,7 @@ class _StartingPoint:
 
 
 class Simulation:
-    """Equations advanced by an integrator, which owns its time-step controller."""
+    """Equations advanced by an integrator, which owns its time-step limiters."""
 
     def __init__(
         self,
@@ -213,12 +213,15 @@ class Simulation:
                 proposed = integrator.time_step
                 writer.write(state.tensors, self._saved(), time, step, proposed)
                 wall = clock.perf_counter()
-                cfl_number = integrator.cfl_number
-                cfl = "" if cfl_number is None else f"CFL {cfl_number:.3g}, "
+                values = "".join(
+                    f"{name} {limit.value:.3g}, "
+                    for name, limit in integrator.limits.items()
+                )
                 per_step = (wall - wall_start) / max(step - step_start, 1)
                 logger.info(
-                    f"step {step}, time {time:.6g}, time_step {proposed:.6g}, "
-                    f"{cfl}{per_step:.3g} s per step"
+                    f"step {step}, time {time:.6g}, time_step {proposed:.6g} "
+                    f"set by {integrator.proposed_by}, {values}"
+                    f"{per_step:.3g} s per step"
                 )
                 wall_start, step_start = wall, step
 
