@@ -6,11 +6,11 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
+from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import Plan
-from specflow.integrators import IFRK4, FixedTimeStep
+from specflow.graph.state import State
+from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
-from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, KineticEnergy
@@ -36,11 +36,10 @@ def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 1)
 
 
-def energy_requests(mesh: Mesh) -> dict[str, Expression]:
-    velocity = Input("velocity")
+def energy_requests(velocity: Leaf) -> dict[str, Expression]:
     return {
         "energy": KineticEnergy(velocity),
-        "spectrum": EnergySpectrum(velocity, Shells()),
+        "spectrum": EnergySpectrum(velocity),
         "dissipation": DissipationRate(velocity, VISCOSITY),
     }
 
@@ -80,20 +79,26 @@ def run(
     mesh: Mesh,
     directory: Path,
     end: float,
-    time_series: dict[str, TimeSeries] | None = None,
+    source: str | None = None,
 ) -> None:
-    equation = Equation("velocity", [Diffusion(VISCOSITY)])
+    equation = Equation("velocity", [Diffusion(mesh, VISCOSITY)])
+    state = State(mesh, {"velocity": exact_spectral(mesh, 0)})
+    time_series = None
+    if source is not None:
+        time_series = {source: TimeSeries(energy_requests(state["velocity"]), INTERVAL)}
     outputs = Outputs(directory, INTERVAL, time_series)
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-    simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP), outputs)
+    simulation.run(state, end)
 
 
 def write_energies(
     directory: Path, mesh: Mesh, indices: Iterable[int] | None = None
 ) -> None:
-    plan = Plan(energy_requests(mesh), mesh, name="energies")
+    loaded = State(mesh, {"velocity": exact_spectral(mesh, 0)})
+    plan = Plan(energy_requests(loaded["velocity"]), mesh, name="energies")
     for snapshot in snapshots(directory, mesh, indices):
-        for name, value in plan.evaluate(**snapshot.inputs).items():
+        snapshot.load(loaded)
+        for name, value in plan.evaluate().items():
             snapshot.write(name, value)
 
 
@@ -108,8 +113,7 @@ def write_noise(directory: Path, mesh: Mesh) -> None:
 def energies_run(directory: Path, source: str | None, end: float = 1) -> None:
     mesh = make_mesh()
     if source is not None:
-        time_series = {source: TimeSeries(energy_requests(mesh), INTERVAL)}
-        run(mesh, directory, end, time_series)
+        run(mesh, directory, end, source)
         return
     run(mesh, directory, end)
     write_energies(directory, mesh)

@@ -2,7 +2,9 @@
 
 from collections.abc import Callable, Mapping, Sequence
 
+from specflow.graph import total
 from specflow.graph.expressions import Constant, Expression
+from specflow.numerics.elementwise import Exp
 from specflow.terms import NonlinearTerm, Term
 
 type Projection = Callable[[Expression], Expression]
@@ -25,7 +27,17 @@ class Equation:
 
     def linear_operator(self) -> Expression:
         """Return the sum of the linear terms' multipliers, zero without any."""
-        return _sum([term.multiplier for term in self._linear_terms])
+        return total([term.multiplier for term in self._linear_terms])
+
+    def integrating_factor(self, time_step: Expression) -> Expression:
+        r"""Return $\exp(L \Delta t)$ for the linear operator $L$ and a time step."""
+        return Exp(self.linear_operator() * time_step)
+
+    def tendency(self, state: Mapping[str, Expression], time: Expression) -> Expression:
+        """Return the linear operator times the variable plus the nonlinear tendency."""
+        return self.linear_operator() * state[self.variable] + self.nonlinear_tendency(
+            state, time
+        )
 
     def nonlinear_tendency(
         self, state: Mapping[str, Expression], time: Expression
@@ -34,7 +46,7 @@ class Equation:
         if not self._nonlinear_terms:
             return Constant(0.0)
         contributions = [t.contribution(state, time) for t in self._nonlinear_terms]
-        return self._projected(_sum(contributions))
+        return self._projected(total(contributions))
 
     def contribution(
         self, term: Term, state: Mapping[str, Expression], time: Expression
@@ -55,12 +67,3 @@ class Equation:
         if self.projection is None:
             return expression
         return self.projection(expression)
-
-
-def _sum(expressions: Sequence[Expression]) -> Expression:
-    if not expressions:
-        return Constant(0.0)
-    total = expressions[0]
-    for expression in expressions[1:]:
-        total = total + expression
-    return total

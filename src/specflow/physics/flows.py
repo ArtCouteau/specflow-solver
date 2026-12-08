@@ -5,11 +5,11 @@ from collections.abc import Mapping
 
 import torch
 
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.operations import Project
-from specflow.numerics.shells import Shells
+from specflow.numerics.spectral import Project
+from specflow.numerics.shells import ShellBroadcast, ShellWavenumbers
 from specflow.physics.spectra import EnergySpectrum
 
 
@@ -59,8 +59,7 @@ def random_velocity_spectral(
     mesh: Mesh, spectrum: torch.Tensor, generator: torch.Generator
 ) -> torch.Tensor:
     """Return a random solenoidal velocity whose energy spectrum is ``spectrum``."""
-    shells = Shells()
-    count = len(shells.centres(mesh))
+    count = len(evaluate(ShellWavenumbers(), mesh))
     spectrum = spectrum.to(device=mesh.device, dtype=mesh.dtype)
     if spectrum.shape != (count,):
         raise ValueError(
@@ -80,14 +79,13 @@ def random_velocity_spectral(
     integers = mesh.integer_wavenumbers
     resolved = (integers.abs() != mesh.points // 2).all(dim=0)
     resolved.logical_and_((integers != 0).any(dim=0))
-    velocity_spectral = evaluate(
-        Project(Input("noise")), mesh, noise=noise_spectral.mul_(resolved)
-    )
-    spectrum_expression = EnergySpectrum(Input("velocity"), shells)
-    current = evaluate(spectrum_expression, mesh, velocity=velocity_spectral)
+    noise = Leaf("noise", noise_spectral.mul_(resolved))
+    velocity_spectral = evaluate(Project(noise), mesh)
+    current = evaluate(EnergySpectrum(Leaf("velocity", velocity_spectral)), mesh)
     empty = (current == 0).logical_and_(spectrum > 0).cpu()
     starved = [shell for shell in range(count) if bool(empty[shell].item())]
     if starved:
         raise ValueError(f"spectrum is positive on shells without energy: {starved}")
     gains = spectrum.div(current.masked_fill(current == 0, 1.0)).sqrt_()
-    return velocity_spectral.mul_(gains[shells.indices(mesh)])
+    gains_spectral = evaluate(ShellBroadcast(Leaf("gains", gains)), mesh)
+    return velocity_spectral.mul_(gains_spectral)

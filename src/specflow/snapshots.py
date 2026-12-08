@@ -2,14 +2,16 @@
 
 import re
 import subprocess
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import h5py
 import torch
 
-from specflow.graph.inputs import State, bind
+from specflow.graph.state import State
+from specflow.integrators import Integrator
 from specflow.mesh import Mesh
+from specflow.physics.stochastic import StochasticProcess, check_keys
 
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
@@ -27,7 +29,6 @@ class Snapshot:
         step: int,
         time_step: float,
         stochastic_processes: dict[str, dict[str, torch.Tensor]],
-        inputs: dict[str, torch.Tensor],
         diagnostics: set[str],
         mesh: Mesh,
         commit: str,
@@ -38,10 +39,33 @@ class Snapshot:
         self.step = step
         self.time_step = time_step
         self.stochastic_processes = stochastic_processes
-        self.inputs = inputs
         self._diagnostics = diagnostics
         self._mesh = mesh
         self._commit = commit
+
+    def load(
+        self,
+        state: State,
+        stochastic_processes: Sequence[StochasticProcess] = (),
+        integrator: Integrator | None = None,
+    ) -> None:
+        """Copy the snapshot into a state, its processes and its integrator.
+
+        The state's variables must be the snapshot's; each process resumes from
+        the snapshot, and the integrator holds the proposed time step it saved.
+        """
+        check_keys(
+            state.keys(), self.state.keys(), f"snapshot {self.path}", "variables"
+        )
+        state.update(self.state, self.time)
+        for process in stochastic_processes:
+            if process.name not in self.stochastic_processes:
+                raise ValueError(
+                    f"snapshot {self.path} holds no stochastic process {process.name!r}"
+                )
+            process.resume(self.stochastic_processes[process.name])
+        if integrator is not None:
+            integrator.restore(self.time_step)
 
     def write(self, name: str, tensor: torch.Tensor) -> None:
         """Add a diagnostic under ``diagnostics/<name>``, with the code's ``commit``."""
@@ -100,13 +124,6 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         time = read_number(attrs, "time")
         step = int(read_number(attrs, "step"))
         time_step = read_number(attrs, "time_step")
-    for name, saved in stochastic_processes.items():
-        if "values" not in saved:
-            raise ValueError(
-                f"snapshot {path} entry stochastic_processes/{name} misses the key "
-                "'values'"
-            )
-    values = {name: saved["values"] for name, saved in stochastic_processes.items()}
     return Snapshot(
         path,
         state,
@@ -114,7 +131,6 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         step,
         time_step,
         stochastic_processes,
-        bind(mesh, state, time, time_step, values),
         held,
         mesh,
         code_commit() if commit is None else commit,
@@ -124,7 +140,7 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
 def write_snapshot(
     path: Path,
     mesh: Mesh,
-    state: State,
+    state: Mapping[str, torch.Tensor],
     stochastic_processes: Mapping[str, Mapping[str, torch.Tensor]],
     time: float,
     step: int,
@@ -167,6 +183,12 @@ def snapshots(
     commit = code_commit()
     for path in paths:
         yield load_snapshot(path, mesh, commit)
+
+
+def read_latest_snapshot(directory: Path | str, mesh: Mesh) -> State:
+    """Return the state of the latest snapshot of a directory, at its time."""
+    snapshot = load_snapshot(latest_snapshot_path(Path(directory)), mesh)
+    return State(mesh, snapshot.state, snapshot.time)
 
 
 def check_name(kind: str, name: str) -> None:

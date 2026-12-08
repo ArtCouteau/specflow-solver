@@ -9,11 +9,12 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.graph.expressions import Expression
+from specflow.graph.state import State
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Project
 from specflow.outputs import (
     Outputs,
     TimeSeries,
@@ -76,9 +77,9 @@ def make_mesh(points: int, device: torch.device) -> Mesh:
 
 def make_equation(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     return Equation("velocity", terms, projection=Project)
@@ -88,7 +89,9 @@ def run_taylor_green_3d(
     points: int, end: float, path: Path, device: torch.device
 ) -> dict[str, torch.Tensor]:
     mesh = make_mesh(points, device)
-    velocity = Input("velocity")
+    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    state = State(mesh, {"velocity": mesh.decomposition.to_spectral(velocity_physical)})
+    velocity = state["velocity"]
     requests: dict[str, Expression] = {
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
@@ -96,10 +99,8 @@ def run_taylor_green_3d(
     }
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
     outputs = Outputs(path, END, time_series)
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [make_equation(mesh)], IFRK4(controller), outputs)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
-    state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [make_equation(mesh)], integrator, outputs)
 
     simulation.run(state, end)
 

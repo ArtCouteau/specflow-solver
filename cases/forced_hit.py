@@ -9,17 +9,18 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
+from specflow.graph import State
+from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import evaluate
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.integrators import IFRK4, CFLLimiter
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
-from specflow.numerics.operations import Plane, Project, ToPhysical
+from specflow.numerics.spectral import Plane, Project, ToPhysical
 from specflow.numerics.shells import (
     ShellCounts,
     ShellIntegral,
-    Shells,
     ShellWavenumbers,
     SpectralFlux,
 )
@@ -42,6 +43,7 @@ from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
+from specflow.snapshots import read_latest_snapshot
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
@@ -83,7 +85,7 @@ WINDOW = (
     "longitudinal_derivative_counts",
 )
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def derived_viscosity(mesh: Mesh) -> float:
@@ -95,8 +97,7 @@ def derived_viscosity(mesh: Mesh) -> float:
 
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     """Return the random initial velocity, seeded, holding the initial energy."""
-    shells = Shells()
-    wavenumbers = shells.centres(mesh)
+    wavenumbers = evaluate(ShellWavenumbers(), mesh)
     ratio = wavenumbers / LARGEST_FORCED_WAVENUMBER
     spectrum = ratio.pow(4).mul_(ratio.square().mul_(-2).exp_())
     largest = 2 * math.pi / mesh.length * mesh.points / 3
@@ -107,16 +108,15 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 
 def requests(
+    state: State,
     equation: Equation,
     budget_terms: Mapping[str, Term],
-    shells: Shells,
     viscosity: float,
 ) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
-    velocity = Input("velocity")
-    state, time = {"velocity": velocity}, Input("time")
+    velocity = state["velocity"]
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
         for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
@@ -126,11 +126,11 @@ def requests(
         "dissipation_rate": DissipationRate(velocity, viscosity),
         "enstrophy": Enstrophy(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
-        "injection_rate": ShellIntegral(budgets["forcing"], shells),
-        "flux": SpectralFlux(budgets["advection"], shells),
-        "shell_wavenumbers": ShellWavenumbers(shells),
-        "shell_counts": ShellCounts(shells),
-        "energy_spectrum": EnergySpectrum(velocity, shells),
+        "injection_rate": ShellIntegral(budgets["forcing"]),
+        "flux": SpectralFlux(budgets["advection"]),
+        "shell_wavenumbers": ShellWavenumbers(),
+        "shell_counts": ShellCounts(),
+        "energy_spectrum": EnergySpectrum(velocity),
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
@@ -138,9 +138,9 @@ def requests(
     }
 
 
-def planes(viscosity: float) -> dict[str, Expression]:
+def planes(state: State, viscosity: float) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
-    velocity = Input("velocity")
+    velocity = state["velocity"]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
     gradient_physical = VelocityGradientPhysical(velocity)
     fields: dict[str, Expression] = {
@@ -162,18 +162,12 @@ def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
         (window[f"mean/{name}"], window[f"standard_error/{name}"])
         for name in ("injection_rate", "dissipation_rate")
     )
-    energy, dissipation_rate = Input("energy"), Input("dissipation_rate")
-    reynolds = evaluate(
-        TaylorReynoldsNumber(energy, dissipation_rate, viscosity),
-        mesh,
-        energy=window["mean/fluctuation_kinetic_energy"],
-        dissipation_rate=dissipation[0],
-    )
-    resolution = evaluate(
-        Resolution(dissipation_rate, viscosity), mesh, dissipation_rate=dissipation[0]
-    )
+    energy = Leaf("energy", window["mean/fluctuation_kinetic_energy"])
+    dissipation_rate = Leaf("dissipation_rate", dissipation[0])
+    reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
+    resolution = evaluate(Resolution(dissipation_rate, viscosity), mesh)
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    skewness = evaluate(StandardizedMoments(Input("moments")), mesh, moments=moments)[2]
+    skewness = evaluate(StandardizedMoments(Leaf("moments", moments)), mesh)[2]
     logger.info(
         f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
         f"dissipation {dissipation[0].item():.5g} +- {dissipation[1].item():.2g}, "
@@ -191,14 +185,14 @@ def main() -> None:
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"forced_hit_{points}")
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh)
-    diffusion = Diffusion(viscosity)
+    diffusion = Diffusion(mesh, viscosity)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
     )
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
@@ -210,27 +204,30 @@ def main() -> None:
     )
     equation = Equation("velocity", [diffusion, advection, forcing], projection=Project)
     budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
-    time_series = requests(equation, budget_terms, Shells(), viscosity)
+    if arguments.resume:
+        state = read_latest_snapshot(output, mesh)
+    else:
+        state = State(mesh, {"velocity": initial_velocity_spectral(mesh)})
+    time_series = requests(state, equation, budget_terms, viscosity)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
         {
             TIME_SERIES: TimeSeries(time_series, SNAPSHOT_INTERVAL),
-            PLANES: TimeSeries(planes(viscosity), PLANES_INTERVAL),
+            PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
     simulation = Simulation(
         mesh,
         [equation],
-        IFRK4(controller),
+        integrator,
         outputs,
         stochastic_processes=[forcing.stochastic_process],
     )
     if arguments.resume:
-        simulation.resume(END)
+        simulation.resume(state, END)
     else:
-        state = {"velocity": initial_velocity_spectral(mesh)}
         simulation.run(state, END)
 
     statistics = output / TIME_STATISTICS_NAME

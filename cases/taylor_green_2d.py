@@ -8,13 +8,15 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import Plan
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.graph.state import State
+from specflow.integrators import IFRK4, CFLLimiter
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.averages import RelativeErrorVector
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.norms import RelativeErrorVector
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.kinematics import DivergenceRms
@@ -31,7 +33,7 @@ SNAPSHOT_INTERVAL = 1.0
 REQUESTS_INTERVAL = 0.05
 END = 5.0
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def main() -> None:
@@ -39,13 +41,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("taylor_green_2d"))
     arguments = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    configure_logging()
 
     mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     equation = Equation("velocity", terms, projection=Project)
@@ -54,21 +56,25 @@ def main() -> None:
         velocity_physical = flows.taylor_green_2d_physical(mesh, VISCOSITY, time)
         return mesh.decomposition.to_spectral(velocity_physical)
 
-    requests = {"divergence": DivergenceRms(Input("velocity"))}
+    state = State(mesh, {"velocity": exact_spectral(0.0)})
+    requests = {"divergence": DivergenceRms(state["velocity"])}
     outputs = Outputs(
         arguments.output,
         SNAPSHOT_INTERVAL,
         {"time_series": TimeSeries(requests, REQUESTS_INTERVAL)},
     )
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
-    simulation.run({"velocity": exact_spectral(0.0)}, END)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator, outputs)
+    simulation.run(state, END)
 
-    error = RelativeErrorVector(Input("velocity"), Input("exact"))
+    loaded = State(mesh, {"velocity": torch.zeros_like(state["velocity"].tensor)})
+    exact = Leaf("exact", torch.zeros_like(state["velocity"].tensor))
+    error = RelativeErrorVector(loaded["velocity"], exact)
     plan = Plan({"error": error}, mesh, name="error")
     for snapshot in snapshots(arguments.output, mesh):
-        exact = exact_spectral(snapshot.time)
-        error = plan.evaluate(**snapshot.inputs, exact=exact)["error"]
+        snapshot.load(loaded)
+        exact.tensor.copy_(exact_spectral(snapshot.time))
+        error = plan.evaluate()["error"]
         snapshot.write("error", error)
         logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
 

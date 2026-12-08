@@ -4,7 +4,8 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 
 ## Design
 
-- Explicit dependencies through constructors; no global context. Module loggers (`logging.getLogger(__name__)`) are the only accepted global; the library never configures logging.
+- Explicit dependencies through constructors; no global context. Module loggers (`logging.getLogger(__name__)`) are the only accepted global; the library configures only the `specflow` logger, and only when asked (`specflow.logs.configure_logging`), and adds no handler on import. Cases call it and log under the `specflow` hierarchy.
+- A private helper serving one class is a private (static) method of that class; a helper shared by several classes stays a module-level private function.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s); an implementation inherits its base explicitly and marks its methods `@override`.
 - A composite takes the spectral variable when it differentiates or reduces it, and otherwise the physical field it is a pointwise function of, such as `DissipationPhysical(gradient_physical)` or `KineticEnergy(velocity_spectral)`.
 
@@ -18,7 +19,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 - Plain `torch.Tensor`s. Spatial axes last, component axes just before them, leading axes free, except on variables, which are scalars or vectors and carry none.
 - No kinds and no runtime checks of a tensor's rank or space: the name, a `torch.Tensor` hint and the docstring carry them (ADR-0003).
 - Field names end with their space: `_spectral` or `_physical`. State keys are bare variable names.
-- In-place operations wherever possible, on tensors the function allocated itself; never modify an argument, except an output tensor passed for that purpose (an `out_*` parameter).
+- In-place operations wherever possible, on tensors the function allocated itself; never modify an argument, except an output tensor passed for that purpose (an `out_*` parameter) and a `State`, which a run evolves in place as its documented contract (`docs/adr/0021-leaves-are-declared-by-the-owner-of-their-data.md`).
 - N is even, float64 is the default precision, and every mesh array is on the mesh's device and, but for the integer wavenumbers, in its dtype.
 
 ## Tests

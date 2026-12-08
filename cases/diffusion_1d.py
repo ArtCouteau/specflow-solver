@@ -8,11 +8,13 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import Plan
-from specflow.integrators import IFRK4, FixedTimeStep
+from specflow.graph.state import State
+from specflow.integrators import IFRK4
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.averages import RelativeErrorScalar
+from specflow.numerics.norms import RelativeErrorScalar
 from specflow.outputs import Outputs
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -27,7 +29,7 @@ TIME_STEP = 0.05
 SNAPSHOT_INTERVAL = 0.5
 END = 2.0
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def main() -> None:
@@ -35,10 +37,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("diffusion_1d"))
     arguments = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    configure_logging()
 
     mesh = Mesh(POINTS, LENGTH, 1)
-    equation = Equation("scalar", [Diffusion(DIFFUSIVITY)])
+    equation = Equation("scalar", [Diffusion(mesh, DIFFUSIVITY)])
 
     def exact_spectral(time: float) -> torch.Tensor:
         solution_physical = flows.diffusion_1d_physical(
@@ -47,17 +49,19 @@ def main() -> None:
         return mesh.decomposition.to_spectral(solution_physical)
 
     outputs = Outputs(arguments.output, SNAPSHOT_INTERVAL)
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-    simulation.run({"scalar": exact_spectral(0.0)}, END)
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP), outputs)
+    state = State(mesh, {"scalar": exact_spectral(0.0)})
+    simulation.run(state, END)
 
+    loaded = State(mesh, {"scalar": torch.zeros_like(state["scalar"].tensor)})
+    exact = Leaf("exact", torch.zeros_like(state["scalar"].tensor))
     plan = Plan(
-        {"error": RelativeErrorScalar(Input("scalar"), Input("exact"))},
-        mesh,
-        name="error",
+        {"error": RelativeErrorScalar(loaded["scalar"], exact)}, mesh, name="error"
     )
     for snapshot in snapshots(arguments.output, mesh):
-        exact = exact_spectral(snapshot.time)
-        error = plan.evaluate(**snapshot.inputs, exact=exact)["error"]
+        snapshot.load(loaded)
+        exact.tensor.copy_(exact_spectral(snapshot.time))
+        error = plan.evaluate()["error"]
         snapshot.write("error", error)
         logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
 

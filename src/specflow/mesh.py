@@ -1,11 +1,12 @@
 """The mesh of the periodic domain: its wavenumbers, coordinates and decomposition."""
 
 import math
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, fields
 
 import torch
 
+from specflow.graph.expressions import Leaf
 from specflow.numerics.decomposition import Decomposition, SerialDecomposition
 
 COMPLEX_DTYPES = {torch.float32: torch.complex64, torch.float64: torch.complex128}
@@ -26,6 +27,22 @@ def integer_wavenumbers(
     return torch.stack(torch.meshgrid(*axes, indexing="ij"))
 
 
+@dataclass(frozen=True)
+class MeshLeaves:
+    """The leaves of the arrays of a mesh, each named after its array."""
+
+    integer_wavenumbers: Leaf
+    wavenumbers: Leaf
+    derivative_wavenumbers: Leaf
+    wavenumbers_squared: Leaf
+    inverse_wavenumbers_squared: Leaf
+    parseval_weights: Leaf
+    coordinates: Leaf
+
+    def __iter__(self) -> Iterator[Leaf]:
+        return (getattr(self, f.name) for f in fields(self))
+
+
 @dataclass(frozen=True, eq=False, init=False)
 class Mesh:
     """$N$ equispaced points per direction of the periodic domain $[0, L)^d$."""
@@ -43,6 +60,7 @@ class Mesh:
     inverse_wavenumbers_squared: torch.Tensor = field(repr=False)
     parseval_weights: torch.Tensor = field(repr=False)
     coordinates: torch.Tensor = field(repr=False)
+    leaves: MeshLeaves = field(repr=False)
 
     def __init__(
         self,
@@ -54,7 +72,7 @@ class Mesh:
         dtype: torch.dtype = torch.float64,
         device: torch.device = torch.device("cpu"),
     ) -> None:
-        _validate(points, length, dimension, dtype)
+        Mesh._validate(points, length, dimension, dtype)
         split = decomposition(points, dimension)
         if (split.points, split.dimension) != (points, dimension):
             raise ValueError(
@@ -76,12 +94,19 @@ class Mesh:
             "wavenumbers": wavenumbers,
             "derivative_wavenumbers": derivative_wavenumbers,
             "wavenumbers_squared": wavenumbers.square().sum(dim=0),
-            "inverse_wavenumbers_squared": _inverse_squared(derivative_wavenumbers),
-            "parseval_weights": _parseval_weights(integers, nyquist, dtype),
-            "coordinates": _coordinates(split, length / points, dtype, integers.device),
+            "inverse_wavenumbers_squared": Mesh._inverse_squared(
+                derivative_wavenumbers
+            ),
+            "parseval_weights": Mesh._parseval_weights(integers, nyquist, dtype),
+            "coordinates": Mesh._coordinates(
+                split, length / points, dtype, integers.device
+            ),
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
+        arrays = {f.name: getattr(self, f.name) for f in fields(MeshLeaves)}
+        leaves = MeshLeaves(**{n: Leaf(n, a) for n, a in arrays.items()})
+        object.__setattr__(self, "leaves", leaves)
 
     @property
     def complex_dtype(self) -> torch.dtype:
@@ -103,37 +128,39 @@ class Mesh:
         """The local shape of the spatial axes of a physical field."""
         return tuple(s.stop - s.start for s in self.decomposition.physical_slices)
 
+    @staticmethod
+    def _validate(
+        points: int, length: float, dimension: int, dtype: torch.dtype
+    ) -> None:
+        if points < 2 or points % 2:
+            raise ValueError(f"points must be even and at least 2, got {points}")
+        if not (math.isfinite(length) and length > 0):
+            raise ValueError(f"length must be positive and finite, got {length}")
+        if dimension not in (1, 2, 3):
+            raise ValueError(f"dimension must be 1, 2 or 3, got {dimension}")
+        if dtype not in COMPLEX_DTYPES:
+            raise ValueError(f"dtype must be float32 or float64, got {dtype}")
 
-def _validate(points: int, length: float, dimension: int, dtype: torch.dtype) -> None:
-    if points < 2 or points % 2:
-        raise ValueError(f"points must be even and at least 2, got {points}")
-    if not (math.isfinite(length) and length > 0):
-        raise ValueError(f"length must be positive and finite, got {length}")
-    if dimension not in (1, 2, 3):
-        raise ValueError(f"dimension must be 1, 2 or 3, got {dimension}")
-    if dtype not in COMPLEX_DTYPES:
-        raise ValueError(f"dtype must be float32 or float64, got {dtype}")
+    @staticmethod
+    def _inverse_squared(wavenumbers: torch.Tensor) -> torch.Tensor:
+        squared = wavenumbers.square().sum(dim=0)
+        return squared.reciprocal().masked_fill_(squared == 0, 0.0)
 
+    @staticmethod
+    def _parseval_weights(
+        integers: torch.Tensor, nyquist: torch.Tensor, dtype: torch.dtype
+    ) -> torch.Tensor:
+        on_plane = (integers[-1] == 0) | nyquist[-1]
+        return 2 - on_plane.to(dtype)
 
-def _inverse_squared(wavenumbers: torch.Tensor) -> torch.Tensor:
-    squared = wavenumbers.square().sum(dim=0)
-    return squared.reciprocal().masked_fill_(squared == 0, 0.0)
-
-
-def _parseval_weights(
-    integers: torch.Tensor, nyquist: torch.Tensor, dtype: torch.dtype
-) -> torch.Tensor:
-    on_plane = (integers[-1] == 0) | nyquist[-1]
-    return 2 - on_plane.to(dtype)
-
-
-def _coordinates(
-    decomposition: Decomposition,
-    spacing: float,
-    dtype: torch.dtype,
-    device: torch.device,
-) -> torch.Tensor:
-    indices = torch.arange(decomposition.points, device=device).to(dtype)
-    axes = [indices[s] for s in decomposition.physical_slices]
-    grids = torch.meshgrid(*axes, indexing="ij")
-    return torch.stack(grids).mul_(spacing)
+    @staticmethod
+    def _coordinates(
+        decomposition: Decomposition,
+        spacing: float,
+        dtype: torch.dtype,
+        device: torch.device,
+    ) -> torch.Tensor:
+        indices = torch.arange(decomposition.points, device=device).to(dtype)
+        axes = [indices[s] for s in decomposition.physical_slices]
+        grids = torch.meshgrid(*axes, indexing="ij")
+        return torch.stack(grids).mul_(spacing)

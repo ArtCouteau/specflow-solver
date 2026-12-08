@@ -5,11 +5,12 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import evaluate
+from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Divergence, Project
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Divergence, Project
 from specflow.terms import (
     Advection,
     AdvectionDivergenceFormScalar,
@@ -37,7 +38,7 @@ def band_limited_spectral(mesh: Mesh, *components: int, seed: int) -> torch.Tens
 
 def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = band_limited_spectral(mesh, *leading, mesh.dimension, seed=seed)
-    projected_spectral = evaluate(Project(Input("field")), mesh, field=field_spectral)
+    projected_spectral = evaluate(Project(Leaf("field", field_spectral)), mesh)
     return projected_spectral.div_(norm(mesh, projected_spectral))
 
 
@@ -53,25 +54,23 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
-    dealiasing = TwoThirdsDealiasing(mesh)
     return AdvectionDivergenceFormVector(
-        dealiasing, variable=variable, velocity="velocity"
+        TwoThirdsProduct, variable=variable, velocity="velocity"
     )
 
 
 def scalar_advection(mesh: Mesh) -> Advection:
-    dealiasing = TwoThirdsDealiasing(mesh)
     return AdvectionDivergenceFormScalar(
-        dealiasing, variable="scalar", velocity="velocity"
+        TwoThirdsProduct, variable="scalar", velocity="velocity"
     )
 
 
 def contribution(
     mesh: Mesh, equation: Equation, state: Mapping[str, torch.Tensor]
 ) -> torch.Tensor:
-    inputs = {name: Input(name) for name in state}
+    leaves = State(mesh, state)
     (term,) = equation.terms
-    return evaluate(equation.contribution(term, inputs, Input("time")), mesh, **state)
+    return evaluate(equation.contribution(term, leaves, leaves.time), mesh)
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
@@ -99,9 +98,7 @@ def test_projected_advection_is_divergence_free() -> None:
 
     a_spectral = contribution(mesh, equation, {"velocity": velocity_spectral(mesh)})
 
-    divergence_spectral = evaluate(
-        Divergence(Input("advection")), mesh, advection=a_spectral
-    )
+    divergence_spectral = evaluate(Divergence(Leaf("advection", a_spectral)), mesh)
     assert_close(divergence_spectral, torch.zeros(()))
 
 

@@ -1,46 +1,13 @@
-r"""Spatial averages $\langle \cdot \rangle$, at the mesh points or as Parseval sums."""
+r"""Norms: root mean squares and relative errors."""
 
 from dataclasses import dataclass
 from typing import override
 
-import torch
-
-from specflow.graph.expressions import Composite, Expression, Operation
+from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.operations import SquaredNormScalar, SquaredNormVector
-
-
-@dataclass(frozen=True)
-class VolumeAverage(Operation):
-    r"""The mean $\langle f \rangle$ of a field over the mesh points."""
-
-    field_physical: Expression
-
-    @override
-    def compute(self, mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
-        return mesh.decomposition.sum(field_physical).div_(mesh.points**mesh.dimension)
-
-
-@dataclass(frozen=True)
-class ParsevalSum(Operation):
-    r"""The sum $\sum_n f(n)$ over every wavenumber of one value per wavenumber."""
-
-    field_spectral: Expression
-
-    @override
-    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        return mesh.decomposition.sum(field_spectral * mesh.parseval_weights)
-
-
-@dataclass(frozen=True)
-class Maximum(Operation):
-    r"""The maximum $\max f$ of a field over the mesh points."""
-
-    field_physical: Expression
-
-    @override
-    def compute(self, mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
-        return mesh.decomposition.max(field_physical)
+from specflow.numerics.components import SquaredNormVector
+from specflow.numerics.elementwise import SquaredNormScalar
+from specflow.numerics.reductions import ParsevalSum
 
 
 @dataclass(frozen=True)

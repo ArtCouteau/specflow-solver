@@ -4,11 +4,11 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.operations import Divergence
-from specflow.numerics.shells import Shells
+from specflow.numerics.shells import ShellWavenumbers
+from specflow.numerics.spectral import Divergence
 from specflow.physics import flows
 from specflow.physics.spectra import EnergySpectrum
 
@@ -22,11 +22,11 @@ def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
 
 
 def prescribed_spectrum(mesh: Mesh) -> torch.Tensor:
-    shells = Shells()
-    wavenumbers = shells.centres(mesh)
-    peak = 3 * shells.width(mesh)
+    wavenumbers = evaluate(ShellWavenumbers(), mesh)
+    width = 2 * math.pi / mesh.length
+    peak = 3 * width
     spectrum = wavenumbers.pow(4).mul_(torch.exp(-2 * (wavenumbers / peak) ** 2))
-    return spectrum.mul_(wavenumbers <= (POINTS // 2 - 1) * shells.width(mesh))
+    return spectrum.mul_(wavenumbers <= (POINTS // 2 - 1) * width)
 
 
 def random_velocity(mesh: Mesh, seed: int = 0) -> torch.Tensor:
@@ -42,8 +42,8 @@ def test_the_energy_spectrum_equals_the_prescribed_one(dimension: int) -> None:
 
     velocity_spectral = random_velocity(mesh)
 
-    spectrum_expression = EnergySpectrum(Input("velocity"), Shells())
-    actual = evaluate(spectrum_expression, mesh, velocity=velocity_spectral)
+    spectrum_expression = EnergySpectrum(Leaf("velocity", velocity_spectral))
+    actual = evaluate(spectrum_expression, mesh)
     atol = TOLERANCE * float(spectrum.max().item())
     torch.testing.assert_close(actual, spectrum, rtol=TOLERANCE, atol=atol)
 
@@ -78,7 +78,7 @@ def test_every_navier_stokes_initial_velocity_is_divergence_free(
     mesh = make_mesh(velocity_spectral.shape[0], length)
 
     divergence_spectral = evaluate(
-        Divergence(Input("velocity")), mesh, velocity=velocity_spectral
+        Divergence(Leaf("velocity", velocity_spectral)), mesh
     )
 
     scale = float(mesh.wavenumbers.abs().max() * velocity_spectral.abs().max())

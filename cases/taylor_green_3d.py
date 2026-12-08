@@ -10,13 +10,15 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.graph.expressions import Expression
+from specflow.graph.state import State
+from specflow.integrators import IFRK4, CFLLimiter
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments
-from specflow.numerics.operations import Plane, Project, ToPhysical
-from specflow.numerics.shells import ShellCounts, Shells, ShellWavenumbers
+from specflow.numerics.spectral import Plane, Project, ToPhysical
+from specflow.numerics.shells import ShellCounts, ShellWavenumbers
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import (
@@ -33,6 +35,7 @@ from specflow.physics.kinematics import (
 )
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.simulation import Simulation
+from specflow.snapshots import read_latest_snapshot
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion, Term
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
@@ -49,7 +52,7 @@ END = 20.0
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def reference_peak() -> tuple[float, float]:
@@ -85,13 +88,12 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
 
 
 def requests(
-    equation: Equation, budget_terms: Mapping[str, Term], shells: Shells
+    state: State, equation: Equation, budget_terms: Mapping[str, Term]
 ) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
-    velocity = Input("velocity")
-    state, time = {"velocity": velocity}, Input("time")
+    velocity = state["velocity"]
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
         for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
@@ -99,20 +101,20 @@ def requests(
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
         "enstrophy": Enstrophy(velocity),
-        "energy_spectrum": EnergySpectrum(velocity, shells),
+        "energy_spectrum": EnergySpectrum(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
-        "shell_wavenumbers": ShellWavenumbers(shells),
-        "shell_counts": ShellCounts(shells),
+        "shell_wavenumbers": ShellWavenumbers(),
+        "shell_counts": ShellCounts(),
     }
 
 
-def planes() -> dict[str, Expression]:
+def planes(state: State) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
-    velocity = Input("velocity")
+    velocity = state["velocity"]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
     gradient_physical = VelocityGradientPhysical(velocity)
     fields: dict[str, Expression] = {
@@ -133,33 +135,38 @@ def main() -> None:
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"taylor_green_3d_{points}")
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
-    diffusion = Diffusion(VISCOSITY)
+    diffusion = Diffusion(mesh, VISCOSITY)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
     )
     equation = Equation("velocity", [diffusion, advection], projection=Project)
 
     budget_terms = {"advection": advection, "diffusion": diffusion}
-    time_series = requests(equation, budget_terms, Shells())
+    if arguments.resume:
+        state = read_latest_snapshot(output, mesh)
+    else:
+        velocity_physical = flows.taylor_green_3d_physical(mesh)
+        state = State(
+            mesh, {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
+        )
+    time_series = requests(state, equation, budget_terms)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
         {
             TIME_SERIES: TimeSeries(time_series, REQUESTS_INTERVAL),
-            PLANES: TimeSeries(planes(), PLANES_INTERVAL),
+            PLANES: TimeSeries(planes(state), PLANES_INTERVAL),
         },
     )
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator, outputs)
     if arguments.resume:
-        simulation.resume(END)
+        simulation.resume(state, END)
     else:
-        velocity_physical = flows.taylor_green_3d_physical(mesh)
-        state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
         simulation.run(state, END)
 
     peak_time, peak_dissipation = series_peak(output, "dissipation_rate")

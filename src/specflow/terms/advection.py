@@ -4,8 +4,9 @@ from collections.abc import Mapping
 from typing import override
 
 from specflow.graph.expressions import Expression, Multiply
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Divergence, Outer
+from specflow.numerics.components import Outer
+from specflow.numerics.dealiasing import DealiasedProduct
+from specflow.numerics.spectral import Divergence
 from specflow.terms.base import NonlinearTerm
 
 
@@ -13,9 +14,13 @@ class Advection(NonlinearTerm):
     """The nonlinear term of transport by the velocity, in a form left to a subclass."""
 
     def __init__(
-        self, dealiasing: TwoThirdsDealiasing, *, variable: str, velocity: str
+        self,
+        dealiased_product: type[DealiasedProduct],
+        *,
+        variable: str,
+        velocity: str,
     ) -> None:
-        self._dealiasing = dealiasing
+        self._dealiased_product = dealiased_product
         self._variable = variable
         self._velocity = velocity
 
@@ -27,8 +32,8 @@ class AdvectionDivergenceFormVector(Advection):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        flux_spectral = self._dealiasing.product(
-            Outer, state[self._variable], state[self._velocity]
+        flux_spectral = self._dealiased_product(
+            state[self._variable], state[self._velocity], Outer
         )
         return -Divergence(flux_spectral)
 
@@ -40,7 +45,7 @@ class AdvectionDivergenceFormScalar(Advection):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        flux_spectral = self._dealiasing.product(
-            Multiply, state[self._variable], state[self._velocity]
+        flux_spectral = self._dealiased_product(
+            state[self._variable], state[self._velocity], Multiply
         )
         return -Divergence(flux_spectral)

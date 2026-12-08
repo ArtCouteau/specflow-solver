@@ -1,21 +1,20 @@
-"""Kinematics of a spectral velocity: its gradient, vorticity and derivatives."""
+"""Kinematics of a spectral velocity: gradient, vorticity, derivatives, CFL number."""
 
 from dataclasses import dataclass
 from typing import override
 
-from specflow.graph.expressions import Composite, Expression
+from specflow.graph.expressions import Composite, Constant, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.averages import RmsScalar
-from specflow.numerics.operations import (
-    Curl2D,
-    Curl3D,
+from specflow.numerics.components import (
+    ComponentSum,
     Diagonal,
-    Divergence,
-    Gradient,
     OffDiagonal,
     SymmetricPart,
-    ToPhysical,
 )
+from specflow.numerics.elementwise import Absolute
+from specflow.numerics.norms import RmsScalar
+from specflow.numerics.reductions import Maximum
+from specflow.numerics.spectral import Curl2D, Curl3D, Divergence, Gradient, ToPhysical
 
 
 @dataclass(frozen=True)
@@ -86,3 +85,27 @@ class DivergenceRms(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return RmsScalar(Divergence(self.velocity_spectral))
+
+
+@dataclass(frozen=True)
+class CFLRate(Composite):
+    r"""The rate $\max \sum_i |u_i| / h$ of a spectral velocity, $h$ the spacing."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        speeds_physical = ComponentSum(Absolute(ToPhysical(self.velocity_spectral)))
+        return Maximum(speeds_physical) / Constant(mesh.spacing)
+
+
+@dataclass(frozen=True)
+class CFLNumber(Composite):
+    r"""The CFL number $\Delta t \max \sum_i |u_i| / h$ at a 0-D time step."""
+
+    velocity_spectral: Expression
+    time_step: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return self.time_step * CFLRate(self.velocity_spectral)

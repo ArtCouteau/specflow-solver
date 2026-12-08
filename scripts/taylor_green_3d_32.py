@@ -9,11 +9,12 @@ import h5py
 import numpy as np
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.graph.expressions import Expression
+from specflow.graph.state import State
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
@@ -37,13 +38,15 @@ def run(directory: Path) -> np.ndarray:
     """Run the vortex with its outputs in ``directory`` and return the rows."""
     mesh = Mesh(POINTS, LENGTH, 3)
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     equation = Equation("velocity", terms, projection=Project)
-    velocity = Input("velocity")
+    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    state = State(mesh, {"velocity": mesh.decomposition.to_spectral(velocity_physical)})
+    velocity = state["velocity"]
     requests: dict[str, Expression] = {
         "energy": KineticEnergy(velocity),
         "enstrophy": Enstrophy(velocity),
@@ -51,11 +54,10 @@ def run(directory: Path) -> np.ndarray:
     }
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
     outputs = Outputs(directory, END, time_series)
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator, outputs)
 
-    simulation.run({"velocity": mesh.decomposition.to_spectral(velocity_physical)}, END)
+    simulation.run(state, END)
 
     with h5py.File(directory / f"{TIME_SERIES}.h5", "r") as series:
         columns = [np.asarray(series[name], dtype=np.float64) for name in COLUMNS]

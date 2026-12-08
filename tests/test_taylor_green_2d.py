@@ -3,12 +3,12 @@ import math
 import torch
 
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, RK4, FixedTimeStep
+from specflow.integrators import IFRK4, RK4, Integrator
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.graph.expressions import Input
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.graph.plan import evaluate
-from specflow.numerics.operations import Divergence, Project
+from specflow.graph.state import State
+from specflow.numerics.spectral import Divergence, Project
 from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
@@ -32,25 +32,23 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
     return math.sqrt(mesh.decomposition.sum(squares).sum().item())
 
 
-def run(scheme: type[RK4], time_step: float, end: float) -> tuple[float, float]:
+def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     equation = Equation("velocity", terms, projection=Project)
-    simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
-    state = {"velocity": exact_spectral(mesh, 0.0)}
+    simulation = Simulation(mesh, [equation], scheme(time_step))
+    state = State(mesh, {"velocity": exact_spectral(mesh, 0.0)})
 
-    final = simulation.run(state, end)
+    simulation.run(state, end)
 
     expected_spectral = exact_spectral(mesh, end)
-    error = norm(mesh, final["velocity"] - expected_spectral)
-    divergence_spectral = evaluate(
-        Divergence(Input("velocity")), mesh, velocity=final["velocity"]
-    )
+    error = norm(mesh, state.tensors["velocity"] - expected_spectral)
+    divergence_spectral = evaluate(Divergence(state["velocity"]), mesh)
     divergence = norm(mesh, divergence_spectral)
     return error / norm(mesh, expected_spectral), divergence
 

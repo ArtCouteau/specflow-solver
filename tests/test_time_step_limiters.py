@@ -5,14 +5,15 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
-from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
+from specflow.graph.state import State
+from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLLimiter, Integrator
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
+from specflow.physics.kinematics import CFLNumber
 from specflow.simulation import Simulation
 from specflow.snapshots import Snapshot, load_snapshot
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
@@ -31,24 +32,29 @@ def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 2)
 
 
+def make_integrator() -> Integrator:
+    return IFRK4(INITIAL, [CFLLimiter("velocity", TARGET)])
+
+
 def make_simulation(
-    mesh: Mesh, outputs: Outputs | None, initial: float = INITIAL
+    mesh: Mesh, outputs: Outputs | None, integrator: Integrator | None = None
 ) -> Simulation:
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     equation = Equation("velocity", terms, projection=Project)
-    controller = CFLTimeStep(mesh, "velocity", TARGET, initial)
-    return Simulation(mesh, [equation], IFRK4(controller), outputs)
+    integrator = make_integrator() if integrator is None else integrator
+    return Simulation(mesh, [equation], integrator, outputs)
 
 
-def taylor_green_with_mean_flow(mesh: Mesh) -> dict[str, torch.Tensor]:
+def taylor_green_with_mean_flow(mesh: Mesh) -> State:
     velocity_physical = flows.taylor_green_2d_physical(mesh, VISCOSITY, 0.0)
     mean = torch.tensor(MEAN_FLOW, dtype=mesh.dtype).reshape(2, 1, 1)
-    return {"velocity": mesh.decomposition.to_spectral(velocity_physical + mean)}
+    velocity_spectral = mesh.decomposition.to_spectral(velocity_physical + mean)
+    return State(mesh, {"velocity": velocity_spectral})
 
 
 def cfl_number(mesh: Mesh, snapshot: Snapshot) -> float:
@@ -63,8 +69,9 @@ def snapshots(mesh: Mesh, directory: Path) -> list[Snapshot]:
 
 def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     mesh = make_mesh()
+    integrator = make_integrator()
 
-    make_simulation(mesh, Outputs(tmp_path, INTERVAL)).run(
+    make_simulation(mesh, Outputs(tmp_path, INTERVAL), integrator).run(
         taylor_green_with_mean_flow(mesh), 1
     )
 
@@ -72,11 +79,30 @@ def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         assert math.isclose(cfl_number(mesh, snapshot), TARGET, rel_tol=1e-12)
+    assert math.isclose(integrator.limits["cfl"].value, TARGET, rel_tol=1e-12)
 
 
-def read_times(path: Path) -> torch.Tensor:
+def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    integrator = make_integrator()
+    state = taylor_green_with_mean_flow(mesh)
+    cfl = CFLNumber(state["velocity"], integrator.proposed_time_step)
+    outputs = Outputs(tmp_path, INTERVAL, {"cfl": TimeSeries({"cfl": cfl}, INTERVAL)})
+
+    make_simulation(mesh, outputs, integrator).run(state, 1)
+
+    recorded = read_dataset(tmp_path / "cfl.h5", "cfl")
+    expected = [cfl_number(mesh, snapshot) for snapshot in snapshots(mesh, tmp_path)]
+    torch.testing.assert_close(
+        recorded, torch.tensor(expected, dtype=torch.float64), rtol=1e-12, atol=0
+    )
+
+
+def read_dataset(path: Path, name: str) -> torch.Tensor:
     with h5py.File(path, "r") as series:
-        dataset = series["time"]
+        dataset = series[name]
         assert isinstance(dataset, h5py.Dataset)
         return torch.as_tensor(dataset[()])
 
@@ -85,7 +111,8 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    velocity = Input("velocity")
+    state = taylor_green_with_mean_flow(mesh)
+    velocity = state["velocity"]
     time_series = {
         "energies": TimeSeries(
             {"kinetic_energy": KineticEnergy(velocity)}, INTERVALS["energies"]
@@ -96,11 +123,11 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
     }
     outputs = Outputs(tmp_path, INTERVAL, time_series)
 
-    make_simulation(mesh, outputs).run(taylor_green_with_mean_flow(mesh), 1)
+    make_simulation(mesh, outputs).run(state, 1)
 
     rows = {"energies": 11, "enstrophies": 7}
     for name, interval in INTERVALS.items():
-        times = read_times(tmp_path / f"{name}.h5")
+        times = read_dataset(tmp_path / f"{name}.h5", "time")
         expected = torch.arange(len(times), dtype=torch.float64) * interval
         assert len(times) == rows[name]
         torch.testing.assert_close(
