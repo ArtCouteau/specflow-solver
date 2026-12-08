@@ -1,9 +1,4 @@
-"""The plans that evaluate expressions: their nodes ordered, merged and run in one pass.
-
-A plan visits each expression once, remembering it by identity, expands each
-composite, merges equal nodes and orders them depth first. Its table names, for each
-node, the innermost composite that first reached it.
-"""
+"""The plans that evaluate expressions: nodes ordered, merged and run in one pass."""
 
 import logging
 from collections.abc import Mapping
@@ -23,18 +18,7 @@ type _Visited = dict[int, tuple[Expression, int]]
 
 
 class Plan:
-    """The ordered, merged nodes of named requests, evaluated in one pass.
-
-    The plan expands every composite with the mesh, leaving out any operand its
-    expansion does not read, merges equal nodes and orders the nodes depth first in
-    request order, each just before its first reader. A pass frees each operation
-    after its last reader unless it is requested. The plan logs ``description()``
-    once, when built, at ``log_level``.
-
-    Raises:
-        TypeError: A request holds an expression that is neither an input, an
-            operation nor a composite.
-    """
+    """The ordered, merged nodes of named requests, evaluated in one pass."""
 
     def __init__(
         self,
@@ -62,13 +46,7 @@ class Plan:
         logger.log(log_level, self.description())
 
     def evaluate(self, /, **inputs: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Return the tensor of each request, computed from the inputs bound by name.
-
-        Inputs the plan does not read are ignored.
-
-        Raises:
-            ValueError: An input the plan reads is missing.
-        """
+        """Return the tensor of each request, computed from the inputs bound by name."""
         missing = sorted(self.input_names - inputs.keys())
         if missing:
             raise ValueError(f"plan {self.name} misses the inputs {', '.join(missing)}")
@@ -160,13 +138,7 @@ class Plan:
 def evaluate(
     expression: Expression, mesh: Mesh, /, **inputs: torch.Tensor
 ) -> torch.Tensor:
-    """Return the tensor of one expression, computed from the inputs bound by name.
-
-    The plan is logged at debug level, so that a loop over snapshots logs it quietly.
-
-    Raises:
-        ValueError: An input the expression reads is missing.
-    """
+    """Return the tensor of one expression, computed from the inputs bound by name."""
     plan = Plan(
         {"expression": expression}, mesh, name="evaluate", log_level=logging.DEBUG
     )

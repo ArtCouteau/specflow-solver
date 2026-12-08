@@ -1,8 +1,4 @@
-"""Time-step controllers, which propose the time step of each step of an integrator.
-
-The integrator shortens a step to land exactly on a stop time; a shortened step
-never reaches the controller, so it never becomes the controller's time step.
-"""
+"""Time-step controllers, which propose the time step of each step of an integrator."""
 
 import math
 from abc import ABC, abstractmethod
@@ -21,27 +17,15 @@ class TimeStepController(ABC):
 
     @abstractmethod
     def reset(self, initial: float | None = None) -> None:
-        """Forget earlier proposals, so that the next one is a run's first.
-
-        Args:
-            initial: The first time step of the run, for a controller that takes
-                one, in place of its own.
-        """
+        """Forget earlier proposals, so that the next one is a run's first."""
 
     @abstractmethod
     def quantities(self, state: Mapping[str, Expression]) -> dict[str, Expression]:
-        """Return the expressions the proposals read, by name.
-
-        ``state`` holds the expression of each variable, by name.
-        """
+        """Return the expressions the proposals read, by name."""
 
     @abstractmethod
     def propose(self, quantities: Mapping[str, float]) -> float:
-        """Return the time step of the next step.
-
-        ``quantities`` holds the value at the current state of each expression that
-        ``quantities`` returns, by name, the largest over any leading axes.
-        """
+        """Return the time step of the next step."""
 
     @property
     @abstractmethod
@@ -78,21 +62,7 @@ class FixedTimeStep(TimeStepController):
 
 
 class CFLTimeStep(TimeStepController):
-    r"""A time step adapted to a target CFL number.
-
-    The CFL number is $C = \Delta t \max \sum_i |u_i| / \Delta x$. The first
-    proposal of every run is ``initial``, or the time step given to ``reset``, so a
-    run resumed from a snapshot with its stored time step proposes what the
-    uninterrupted run proposed. Each later proposal multiplies the previous one by
-    ``target`` over its CFL number at the current state, capped at ``max_growth``.
-
-    Args:
-        mesh: The mesh of the velocity.
-        variable: The state key of the velocity.
-        target: The CFL number aimed at.
-        initial: The first time step of every run that ``reset`` gives none.
-        max_growth: The largest ratio between two successive time steps.
-    """
+    """A time step adapted to a target CFL number."""
 
     def __init__(
         self,

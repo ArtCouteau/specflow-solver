@@ -1,9 +1,4 @@
-r"""Energy and budget spectra of spectral fields, binned into shells.
-
-A spectrum is a density in $\kappa$ on the last axis of the shells of a mesh, so
-that its sum over the shells times $\Delta\kappa$ is the mean it splits; it keeps the
-leading axes.
-"""
+"""Energy and budget spectra of spectral fields, binned into shells."""
 
 from dataclasses import dataclass
 from typing import override
@@ -28,11 +23,7 @@ class EnergySpectrum(Composite):
 
 @dataclass(frozen=True)
 class BudgetSpectrum(Composite):
-    r"""The budget spectrum $B(\kappa_m)$ of a spectral contribution $c$.
-
-    It splits $\mathrm{Re}(\hat u_i^* \hat c_i)$, so that its shell integral is the
-    contribution's share of the rate of change of the kinetic energy.
-    """
+    r"""The budget spectrum $B(\kappa_m)$ of a spectral contribution $c$."""
 
     velocity_spectral: Expression
     contribution_spectral: Expression

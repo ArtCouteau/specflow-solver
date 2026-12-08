@@ -39,43 +39,7 @@ class _StartingPoint:
 
 
 class Simulation:
-    """Equations advanced by an integrator, which owns its time-step controller.
-
-    ``run`` starts fresh at time 0 from a given initial state and ``resume`` continues
-    the latest snapshot of the outputs. With outputs, the stops are the output times of
-    the snapshots and of every time series, each an index times its interval from time
-    0, those within the landing tolerance of the smallest interval merged into one, and
-    the end of each run; the integrator lands on them exactly, so that a resumed run
-    lands on the times of the uninterrupted one. A snapshot is written at each of its
-    output times and at the end, and stores the time step the integrator proposed from
-    its state; the online pass evaluates each time series at its own output times only,
-    the end included only when it is one. A fresh run with outputs writes a snapshot
-    and evaluates every time series at time 0; a resumed run does neither at its
-    starting time.
-
-    The case passes the stochastic processes the terms read as
-    ``stochastic_processes``, and the simulation does not know which term reads them:
-    each is started on a fresh run, resumed from the latest snapshot, advanced once
-    after every step and stored by every snapshot.
-
-    The run binds the inputs of every plan by name, anew at each evaluation: each
-    variable, ``time`` and ``time_step`` as 0-D tensors on the mesh's device and in its
-    dtype, and the values of each stochastic process. ``time_step`` is the time step
-    taken in the integrator's step plan, the previous proposal in its bounds plan,
-    which precedes each proposal, NaN before the first, and the integrator's proposed
-    time step in every other plan.
-
-    Before the first step, the run checks that its starting state holds every variable
-    and no other key, each a scalar or a vector of $d$ components with the mesh's
-    spectral shape, complex dtype and device, and that the step plan reads only inputs
-    the run binds. An error raised by the integrator names the step.
-
-    Raises:
-        ValueError: Two equations share a variable, two stochastic processes share a
-            name, a variable or a stochastic process is named ``time`` or
-            ``time_step``, a stochastic process is named like a variable, or a linear
-            operator reads an input.
-    """
+    """Equations advanced by an integrator, which owns its time-step controller."""
 
     def __init__(
         self,
@@ -95,39 +59,13 @@ class Simulation:
         self._check_linear_operators()
 
     def run(self, initial_state: State, end: float) -> dict[str, torch.Tensor]:
-        """Return the state at ``end``, integrated from ``initial_state`` at time 0.
-
-        The run starts fresh: at step 0, with the controller's initial time step and
-        every stochastic process started, and its outputs refuse a directory that holds
-        snapshots. The tensors of ``initial_state`` are copied once and never modified;
-        the run executes under inference mode, so the returned tensors are inference
-        tensors.
-
-        Raises:
-            ValueError: ``end`` is before 0, the initial state does not match the
-                equations and the mesh, or the step plan or a request of the outputs
-                reads an input the run does not bind.
-        """
+        """Return the state at ``end``, integrated from ``initial_state`` at time 0."""
         _check_end(0.0, end)
         self._check_state(initial_state)
         return self._integrate(_StartingPoint(initial_state, 0.0, 0, None, None), end)
 
     def resume(self, end: float) -> dict[str, torch.Tensor]:
-        """Return the state at ``end``, continuing the latest snapshot of the outputs.
-
-        The run starts from the snapshot's state, time, step, proposed time step and
-        stochastic processes, and executes under inference mode, so the returned
-        tensors are inference tensors.
-
-        Raises:
-            ValueError: The simulation has no outputs, ``end`` is before the
-                snapshot's time, the snapshot's state does not match the equations
-                and the mesh, the snapshot misses a stochastic process of the run
-                or holds another, the step plan or a request of the outputs reads an
-                input the run does not bind, or a time series has another interval
-                or holds other requests or rows of other shapes.
-            FileNotFoundError: The output directory holds no snapshot.
-        """
+        """Return the state at ``end``, continuing the latest snapshot."""
         outputs = self.outputs
         if outputs is None:
             raise ValueError("a simulation without outputs has nothing to resume")

@@ -1,15 +1,4 @@
-r"""Write the 3D Taylor-Green vortex at $32^3$ and Re 100, our own benchmark, to a file.
-
-The run is resolved at $32^3$: IFRK4 with a CFL time step, $\nu = 1/100$, up to
-$t = 1$. The file holds, every 0.05, the step, time, kinetic energy, enstrophy and
-dissipation rate, under a header that records the settings and the commit of the code.
-``tests/test_taylor_green_3d.py`` reruns this script and compares its output with
-``data/taylor_green_3d_32.dat``. Regenerate that file only when a change is meant to
-alter the numbers.
-
-Usage: ``python scripts/taylor_green_3d_32.py [OUTPUT]``, ``OUTPUT`` being
-``data/taylor_green_3d_32.dat`` by default.
-"""
+"""Write the 3D Taylor-Green vortex at $32^3$ and Re 100, our benchmark, to a file."""
 
 import math
 import sys

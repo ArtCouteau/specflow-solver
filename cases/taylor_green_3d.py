@@ -1,19 +1,4 @@
-"""The 3D Taylor-Green vortex at Re 1600, compared with the Incompact3d reference.
-
-The reference is the $512^3$ DNS of Dairay, Lamballais, Laizet and Vassilicos,
-J. Comput. Phys. 337 (2017) 252-274, in ``data/TGV_Re1600.dat``. The online pass
-writes every 0.02, to the time series ``time_series.h5`` of the output directory,
-``taylor_green_3d_<N>`` by default, the kinetic energy, dissipation rate and enstrophy,
-the energy spectrum, the budget spectra of advection and diffusion, the raw moments and
-histogram counts of the longitudinal derivatives, and the shell wavenumbers and counts,
-and every 0.1, to the time series ``planes.h5``, the velocity, the vorticity, the local
-dissipation and the local enstrophy in the plane $x_3 = 0$. The case logs the peak
-dissipation of ``time_series.h5``, its largest row, against the reference's at the end.
-The flow decays, so the window statistic of the spectra, moments and counts only shows
-the wiring.
-
-Usage: ``python cases/taylor_green_3d.py N [--output DIRECTORY] [--resume]``.
-"""
+"""The 3D Taylor-Green vortex at Re 1600, compared with the Incompact3d reference."""
 
 import argparse
 import logging
@@ -102,11 +87,7 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
 def requests(
     equation: Equation, budget_terms: Mapping[str, Term], shells: Shells
 ) -> dict[str, Expression]:
-    """Return the requests of the scalars time series, by dataset name.
-
-    ``budget_terms`` holds the terms of the equation whose budget spectra are
-    requested, by name.
-    """
+    """Return the requests of the scalars time series, by dataset name."""
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
     budgets = {

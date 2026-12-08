@@ -1,11 +1,4 @@
-r"""Operations on fields: elementwise, over component axes and in spectral space.
-
-Fields follow the layout of the mesh: the spatial axes last, component axes just
-before them, leading axes free. An operation over component axes contracts or keeps
-the last component axes, $j$ the last; a spectral operation goes through the mesh and
-its decomposition. The physics-free composites ``SymmetricPart`` and
-``AntisymmetricPart`` split a tensor field.
-"""
+"""Operations on fields: elementwise, over component axes and in spectral space."""
 
 import math
 from dataclasses import dataclass
@@ -150,11 +143,7 @@ class Diagonal(Operation):
 
 @dataclass(frozen=True)
 class OffDiagonal(Operation):
-    r"""The values $t_{ij}$ with $i \ne j$ of a tensor field.
-
-    They lie on one component axis of size $d (d - 1)$, in row-major order of
-    $(i, j)$.
-    """
+    r"""The values $t_{ij}$ with $i \ne j$ of a tensor field."""
 
     t: Expression
 
@@ -288,10 +277,7 @@ class Laplacian(Operation):
 
 @dataclass(frozen=True)
 class Curl2D(Operation):
-    r"""The scalar curl $\partial_x f_y - \partial_y f_x$ of a 2D spectral field.
-
-    It raises a ``ValueError`` on a mesh that is not 2D.
-    """
+    r"""The scalar curl $\partial_x f_y - \partial_y f_x$ of a 2D spectral field."""
 
     field_spectral: Expression
 
@@ -304,10 +290,7 @@ class Curl2D(Operation):
 
 @dataclass(frozen=True)
 class Curl3D(Operation):
-    """The curl of a 3D spectral vector field.
-
-    It raises a ``ValueError`` on a mesh that is not 3D.
-    """
+    """The curl of a 3D spectral vector field."""
 
     field_spectral: Expression
 
@@ -320,11 +303,7 @@ class Curl3D(Operation):
 
 @dataclass(frozen=True)
 class Project(Operation):
-    r"""The divergence-free part $f_i - \kappa_i \kappa_j f_j / \kappa^2$ of a field.
-
-    The field is a spectral vector field, and the projection is built on the
-    derivative wavenumbers, so that ``Divergence`` of the result is zero.
-    """
+    r"""The divergence-free part $f_i - \kappa_i \kappa_j f_j / \kappa^2$ of a field."""
 
     field_spectral: Expression
 
@@ -371,10 +350,7 @@ class ParsevalWeights(Operation):
 
 @dataclass(frozen=True)
 class SphericalMask(Operation):
-    """The mask of the local wavenumbers with $|n| < r$, $r$ being ``radius``.
-
-    It is 1 inside and 0 outside, in the mesh's dtype.
-    """
+    """The mask of the local wavenumbers with $|n| < r$, $r$ being ``radius``."""
 
     radius: float
 
@@ -387,12 +363,7 @@ class SphericalMask(Operation):
 
 @dataclass(frozen=True)
 class Plane(Operation):
-    """A copy of the plane at ``index`` along a spatial axis of a 3D field.
-
-    ``axis`` counts the spatial axes. The leading and component axes are kept, and the
-    copy holds only the plane, complete on rank 0, so that it does not keep the whole
-    field alive. It raises a ``ValueError`` on a mesh that is not 3D.
-    """
+    """A copy of the plane at ``index`` along a spatial axis of a 3D field."""
 
     field_physical: Expression
     axis: int = -1

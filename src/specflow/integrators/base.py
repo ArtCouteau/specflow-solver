@@ -1,15 +1,4 @@
-"""The interface of an integrator, which owns its time-step controller.
-
-An integrator builds, once at ``setup``, the plan ``step`` of the state after a step,
-from the expressions its scheme returns, and the plan ``bounds`` of the quantities its
-controller reads, when it reads any. The bounds plan precedes each proposal and reads
-the previous proposal as ``time_step``, NaN before the first. Each step evaluates the
-step plan once and replaces the state with its outputs, never modifying a tensor. It
-takes the time step its controller proposed from the current state, or is shortened to
-land exactly on the stop time when that is within the proposal times one plus
-``LANDING_TOLERANCE``. A shortened step is never handed to the controller, so it never
-becomes the controller's time step.
-"""
+"""The interface of an integrator, which owns its time-step controller."""
 
 import math
 from abc import ABC, abstractmethod
@@ -30,11 +19,7 @@ type RunInputs = Callable[[State, float, float], Mapping[str, torch.Tensor]]
 
 
 class Integrator(ABC):
-    """A time-integration scheme with its time-step controller.
-
-    Args:
-        controller: The controller proposing the time step of each step.
-    """
+    """A time-integration scheme with its time-step controller."""
 
     _inputs: RunInputs
     _plan: Plan
@@ -54,24 +39,7 @@ class Integrator(ABC):
         inputs: RunInputs,
         initial_time_step: float | None = None,
     ) -> None:
-        """Hold ``state`` and propose the first time step from it.
-
-        Builds the plan ``step`` from ``advanced`` and the plan ``bounds`` of the
-        quantities the controller reads, when it reads any, and resets the controller.
-
-        Args:
-            mesh: The mesh of the state, given to every plan.
-            equations: The equations evolving the state.
-            state: The state at ``time``, which every step replaces.
-            time: The time of ``state``, at which the first proposal binds the run's
-                inputs.
-            inputs: The run's inputs at a state, a time and a time step, by name,
-                built at each evaluation of a plan.
-            initial_time_step: The first time step, in place of the controller's.
-
-        Raises:
-            FloatingPointError: The CFL number of the first proposal is not finite.
-        """
+        """Hold ``state`` and propose the first time step from it."""
         self._state = state
         self._inputs = inputs
         variables = {e.variable: Input(e.variable) for e in equations}
@@ -84,19 +52,7 @@ class Integrator(ABC):
         self._propose(time)
 
     def step(self, time: float, stop: float) -> tuple[float, float]:
-        """Advance the state from ``time`` towards ``stop`` and propose the next step.
-
-        The step plan reads the run's inputs at the current state and ``time``, with
-        the time step taken as ``time_step``.
-
-        Returns:
-            The time step taken and the time reached: the proposal and ``time`` plus
-            it, or ``stop - time`` and ``stop`` when that is within the proposal
-            times one plus ``LANDING_TOLERANCE``.
-
-        Raises:
-            FloatingPointError: The CFL number of the next proposal is not finite.
-        """
+        """Advance the state towards ``stop`` and propose the next step."""
         if stop - time <= self._time_step * (1 + LANDING_TOLERANCE):
             time_step, reached = stop - time, stop
         else:
@@ -114,12 +70,7 @@ class Integrator(ABC):
         time: Expression,
         time_step: Expression,
     ) -> dict[str, Expression]:
-        """Return the expression of each variable after a step, by name.
-
-        ``equations`` evolve the state, ``state`` holds the expression of each
-        variable at the start of the step, by name, and ``time`` and ``time_step``
-        those of its time and its time step.
-        """
+        """Return the expression of each variable after a step, by name."""
 
     @property
     def state(self) -> State:

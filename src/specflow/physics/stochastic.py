@@ -1,10 +1,4 @@
-r"""Stochastic processes: random values evolving independently of the flow.
-
-A stochastic process holds real values on the CPU and a seeded CPU generator, so
-that its sequence is the same on every device and every rank. Terms read its
-values; the simulation alone starts, resumes and advances it, once after every
-step, and stores what ``saved`` returns in each snapshot.
-"""
+"""Stochastic processes: random values evolving independently of the flow."""
 
 import math
 from abc import ABC, abstractmethod
@@ -15,17 +9,7 @@ import torch
 
 
 class StochasticProcess(ABC):
-    """Real values on the CPU, advanced by a seeded CPU generator.
-
-    The values are zero until ``start`` or ``resume``; ``start``, ``resume`` and
-    ``advance`` overwrite them in place.
-
-    Args:
-        name: The key of the stochastic process in a snapshot.
-        numel: The number of values, positive.
-        dtype: A real floating dtype.
-        seed: The seed of the generator, restored by ``start``.
-    """
+    """Real values on the CPU, advanced by a seeded CPU generator."""
 
     def __init__(self, name: str, numel: int, dtype: torch.dtype, seed: int) -> None:
         if numel < 1:
@@ -48,13 +32,7 @@ class StochasticProcess(ABC):
         self._draw_initial()
 
     def resume(self, saved: Mapping[str, torch.Tensor]) -> None:
-        """Set the values and the generator from what ``saved`` returned, copying them.
-
-        Raises:
-            ValueError: Keys are missing or unexpected, the values have another
-                shape, or the generator state is not a ``torch.uint8`` state of
-                the generator's size.
-        """
+        """Set the values and the generator from a copy of what ``saved`` returned."""
         check_keys(
             saved.keys(),
             {"values", "generator"},
@@ -96,21 +74,7 @@ class StochasticProcess(ABC):
 
 
 class OrnsteinUhlenbeckProcess(StochasticProcess):
-    r"""Independent Ornstein-Uhlenbeck values, with the exact update of any step.
-
-    The values start from their steady distribution, of mean 0 and standard
-    deviation $\sigma$, and a step of $\Delta t$ maps them to
-    $a e^{-\Delta t / \tau} + \sigma \sqrt{1 - e^{-2 \Delta t / \tau}} \, \xi$.
-
-    Args:
-        name: The key of the stochastic process in a snapshot.
-        numel: The number of values, positive.
-        dtype: A real floating dtype.
-        seed: The seed of the generator, restored by ``start``.
-        correlation_time: The correlation time $\tau$, positive and finite.
-        deviation: The steady standard deviation $\sigma$ of each value,
-            non-negative and finite.
-    """
+    """Independent Ornstein-Uhlenbeck values, with the exact update of any step."""
 
     def __init__(
         self,
@@ -146,11 +110,7 @@ class OrnsteinUhlenbeckProcess(StochasticProcess):
 
 
 def check_keys(keys: Set[str], expected: Set[str], owner: str, noun: str) -> None:
-    """Check that ``keys`` are ``expected``, naming every missing and unexpected key.
-
-    Raises:
-        ValueError: Keys are missing or unexpected.
-    """
+    """Check that ``keys`` are ``expected``, naming every missing and unexpected key."""
     problems: list[str] = []
     missing = sorted(expected - keys)
     if missing:

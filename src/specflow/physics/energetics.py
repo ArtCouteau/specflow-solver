@@ -1,9 +1,4 @@
-"""Energies, dissipation and enstrophy of a spectral velocity, global and local.
-
-Each global diagnostic is a Parseval sum of ``numerics.averages``; it reduces the
-component and spatial axes and keeps the leading axes. Each local field is built at the
-mesh points, for the moments and histograms of ``numerics.distributions``.
-"""
+"""Energies, dissipation and enstrophy of a spectral velocity, global and local."""
 
 from dataclasses import dataclass
 from typing import override
@@ -48,13 +43,7 @@ class FluctuationKineticEnergy(Composite):
 
 @dataclass(frozen=True)
 class DissipationRate(Composite):
-    r"""The dissipation rate $\nu \langle \partial_j u_i \partial_j u_i \rangle$.
-
-    It is exactly minus the energy contribution of diffusion,
-    $\nu \langle u_i \nabla^2 u_i \rangle$, the Nyquist modes included, and equals
-    $2 \nu \langle S_{ij} S_{ij} \rangle$ for a divergence-free velocity whose
-    Nyquist modes vanish, since the strain rate leaves them out.
-    """
+    r"""The dissipation rate $\nu \langle \partial_j u_i \partial_j u_i \rangle$."""
 
     velocity_spectral: Expression
     viscosity: float
@@ -94,10 +83,7 @@ class DissipationPhysical(Composite):
 
 @dataclass(frozen=True)
 class EnstrophyPhysical(Composite):
-    r"""The local enstrophy $\tfrac12 \omega^2$ at the mesh points.
-
-    The vorticity is a scalar in 2D and a vector in 3D.
-    """
+    r"""The local enstrophy $\tfrac12 \omega^2$ at the mesh points."""
 
     vorticity_physical: Expression
 
