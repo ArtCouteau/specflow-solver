@@ -9,7 +9,8 @@ import h5py
 import numpy as np
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
+from specflow.graph.expressions import Expression
+from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -43,7 +44,9 @@ def run(directory: Path) -> np.ndarray:
         ),
     ]
     equation = Equation("velocity", terms, projection=Project)
-    velocity = Input("velocity")
+    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    state = State(mesh, {"velocity": mesh.decomposition.to_spectral(velocity_physical)})
+    velocity = state["velocity"]
     requests: dict[str, Expression] = {
         "energy": KineticEnergy(velocity),
         "enstrophy": Enstrophy(velocity),
@@ -53,9 +56,8 @@ def run(directory: Path) -> np.ndarray:
     outputs = Outputs(directory, END, time_series)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
 
-    simulation.run({"velocity": mesh.decomposition.to_spectral(velocity_physical)}, END)
+    simulation.run(state, END)
 
     with h5py.File(directory / f"{TIME_SERIES}.h5", "r") as series:
         columns = [np.asarray(series[name], dtype=np.float64) for name in COLUMNS]

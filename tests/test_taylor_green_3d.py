@@ -9,7 +9,8 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
+from specflow.graph.expressions import Expression
+from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -88,7 +89,9 @@ def run_taylor_green_3d(
     points: int, end: float, path: Path, device: torch.device
 ) -> dict[str, torch.Tensor]:
     mesh = make_mesh(points, device)
-    velocity = Input("velocity")
+    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    state = State(mesh, {"velocity": mesh.decomposition.to_spectral(velocity_physical)})
+    velocity = state["velocity"]
     requests: dict[str, Expression] = {
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
@@ -98,8 +101,6 @@ def run_taylor_green_3d(
     outputs = Outputs(path, END, time_series)
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [make_equation(mesh)], IFRK4(controller), outputs)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
-    state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
 
     simulation.run(state, end)
 

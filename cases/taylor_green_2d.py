@@ -8,8 +8,9 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import Plan
+from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -55,7 +56,8 @@ def main() -> None:
         velocity_physical = flows.taylor_green_2d_physical(mesh, VISCOSITY, time)
         return mesh.decomposition.to_spectral(velocity_physical)
 
-    requests = {"divergence": DivergenceRms(Input("velocity"))}
+    state = State(mesh, {"velocity": exact_spectral(0.0)})
+    requests = {"divergence": DivergenceRms(state["velocity"])}
     outputs = Outputs(
         arguments.output,
         SNAPSHOT_INTERVAL,
@@ -63,13 +65,16 @@ def main() -> None:
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
-    simulation.run({"velocity": exact_spectral(0.0)}, END)
+    simulation.run(state, END)
 
-    error = RelativeErrorVector(Input("velocity"), Input("exact"))
+    loaded = State(mesh, {"velocity": torch.zeros_like(state["velocity"].tensor)})
+    exact = Leaf("exact", torch.zeros_like(state["velocity"].tensor))
+    error = RelativeErrorVector(loaded["velocity"], exact)
     plan = Plan({"error": error}, mesh, name="error")
     for snapshot in snapshots(arguments.output, mesh):
-        exact = exact_spectral(snapshot.time)
-        error = plan.evaluate(**snapshot.inputs, exact=exact)["error"]
+        snapshot.load(loaded)
+        exact.tensor.copy_(exact_spectral(snapshot.time))
+        error = plan.evaluate()["error"]
         snapshot.write("error", error)
         logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
 

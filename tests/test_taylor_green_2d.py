@@ -6,8 +6,9 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep, Integrator
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import evaluate
+from specflow.graph.state import State
 from specflow.numerics.spectral import Divergence, Project
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -42,14 +43,14 @@ def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, 
     ]
     equation = Equation("velocity", terms, projection=Project)
     simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
-    state = {"velocity": exact_spectral(mesh, 0.0)}
+    state = State(mesh, {"velocity": exact_spectral(mesh, 0.0)})
 
     final = simulation.run(state, end)
 
     expected_spectral = exact_spectral(mesh, end)
     error = norm(mesh, final["velocity"] - expected_spectral)
     divergence_spectral = evaluate(
-        Divergence(Input("velocity")), mesh, velocity=final["velocity"]
+        Divergence(Leaf("velocity", final["velocity"])), mesh
     )
     divergence = norm(mesh, divergence_spectral)
     return error / norm(mesh, expected_spectral), divergence

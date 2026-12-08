@@ -8,8 +8,9 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import Plan
+from specflow.graph.state import State
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -49,16 +50,18 @@ def main() -> None:
 
     outputs = Outputs(arguments.output, SNAPSHOT_INTERVAL)
     simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-    simulation.run({"scalar": exact_spectral(0.0)}, END)
+    state = State(mesh, {"scalar": exact_spectral(0.0)})
+    simulation.run(state, END)
 
+    loaded = State(mesh, {"scalar": torch.zeros_like(state["scalar"].tensor)})
+    exact = Leaf("exact", torch.zeros_like(state["scalar"].tensor))
     plan = Plan(
-        {"error": RelativeErrorScalar(Input("scalar"), Input("exact"))},
-        mesh,
-        name="error",
+        {"error": RelativeErrorScalar(loaded["scalar"], exact)}, mesh, name="error"
     )
     for snapshot in snapshots(arguments.output, mesh):
-        exact = exact_spectral(snapshot.time)
-        error = plan.evaluate(**snapshot.inputs, exact=exact)["error"]
+        snapshot.load(loaded)
+        exact.tensor.copy_(exact_spectral(snapshot.time))
+        error = plan.evaluate()["error"]
         snapshot.write("error", error)
         logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
 

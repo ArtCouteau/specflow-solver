@@ -2,7 +2,7 @@ import math
 
 import torch
 
-from specflow.graph.expressions import Input, Multiply
+from specflow.graph.expressions import Leaf, Multiply
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -24,8 +24,10 @@ def cosine(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
 def product(
     mesh: Mesh, a_spectral: torch.Tensor, b_spectral: torch.Tensor
 ) -> torch.Tensor:
-    expression = TwoThirdsProduct(Input("a"), Input("b"), Multiply)
-    return evaluate(expression, mesh, a=a_spectral, b=b_spectral)
+    expression = TwoThirdsProduct(
+        Leaf("a", a_spectral), Leaf("b", b_spectral), Multiply
+    )
+    return evaluate(expression, mesh)
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:

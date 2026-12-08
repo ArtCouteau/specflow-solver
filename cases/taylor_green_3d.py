@@ -10,7 +10,8 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
+from specflow.graph.expressions import Expression
+from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -87,13 +88,12 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
 
 
 def requests(
-    equation: Equation, budget_terms: Mapping[str, Term]
+    state: State, equation: Equation, budget_terms: Mapping[str, Term]
 ) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
-    velocity = Input("velocity")
-    state, time = {"velocity": velocity}, Input("time")
+    velocity = state["velocity"]
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, time))
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
         for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
@@ -112,9 +112,9 @@ def requests(
     }
 
 
-def planes() -> dict[str, Expression]:
+def planes(state: State) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
-    velocity = Input("velocity")
+    velocity = state["velocity"]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
     gradient_physical = VelocityGradientPhysical(velocity)
     fields: dict[str, Expression] = {
@@ -146,22 +146,27 @@ def main() -> None:
     equation = Equation("velocity", [diffusion, advection], projection=Project)
 
     budget_terms = {"advection": advection, "diffusion": diffusion}
-    time_series = requests(equation, budget_terms)
+    if arguments.resume:
+        state = read_latest_snapshot(output, mesh)
+    else:
+        velocity_physical = flows.taylor_green_3d_physical(mesh)
+        state = State(
+            mesh, {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
+        )
+    time_series = requests(state, equation, budget_terms)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
         {
             TIME_SERIES: TimeSeries(time_series, REQUESTS_INTERVAL),
-            PLANES: TimeSeries(planes(), PLANES_INTERVAL),
+            PLANES: TimeSeries(planes(state), PLANES_INTERVAL),
         },
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
-        simulation.resume(read_latest_snapshot(output, mesh), END)
+        simulation.resume(state, END)
     else:
-        velocity_physical = flows.taylor_green_3d_physical(mesh)
-        state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
         simulation.run(state, END)
 
     peak_time, peak_dissipation = series_peak(output, "dissipation_rate")

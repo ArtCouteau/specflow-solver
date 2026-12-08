@@ -1,16 +1,16 @@
 import math
+from collections.abc import Callable
 
 import pytest
 import torch
 
-from specflow.graph.expressions import Expression, Input
+from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.spectral import Curl3D, Gradient, Project
 
 DIMENSIONS = [1, 2, 3]
 TOLERANCE = 1e-12
-FIELD = Input("field")
 
 
 def make_mesh(
@@ -41,9 +41,11 @@ def physical(mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
 
 
 def evaluated(
-    expression: Expression, mesh: Mesh, field_spectral: torch.Tensor
+    build: Callable[[Expression], Expression],
+    mesh: Mesh,
+    field_spectral: torch.Tensor,
 ) -> torch.Tensor:
-    return evaluate(expression, mesh, field=field_spectral)
+    return evaluate(build(Leaf("field", field_spectral)), mesh)
 
 
 def random_vector_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
@@ -61,9 +63,7 @@ def test_gradient_of_a_single_mode(dimension: int) -> None:
     mesh = make_mesh(16, dimension, length=0.7)
     integers = MODES[dimension]
     scalar_physical = torch.cos(phase(mesh, integers)).expand(2, *mesh.physical_shape)
-    gradient_spectral = evaluated(
-        Gradient(FIELD), mesh, spectral(mesh, scalar_physical)
-    )
+    gradient_spectral = evaluated(Gradient, mesh, spectral(mesh, scalar_physical))
     assert gradient_spectral.shape == (2, dimension, *mesh.spectral_shape)
     expected = -mode(mesh, integers) * torch.sin(phase(mesh, integers))
     torch.testing.assert_close(
@@ -75,9 +75,9 @@ def test_gradient_of_a_single_mode(dimension: int) -> None:
 def test_projection_removes_gradients(dimension: int) -> None:
     mesh = make_mesh(8, dimension, length=1.0)
     potential_spectral = random_vector_spectral(mesh)[0]
-    gradient_spectral = evaluated(Gradient(FIELD), mesh, potential_spectral)
+    gradient_spectral = evaluated(Gradient, mesh, potential_spectral)
     scale = gradient_spectral.abs().max().item()
-    projected_spectral = evaluated(Project(FIELD), mesh, gradient_spectral)
+    projected_spectral = evaluated(Project, mesh, gradient_spectral)
     assert projected_spectral.abs().max().item() <= TOLERANCE * scale
 
 
@@ -89,13 +89,13 @@ def test_projection_preserves_a_divergence_free_field_in_2d() -> None:
     )
     velocity_spectral = spectral(mesh, velocity_physical)
     torch.testing.assert_close(
-        evaluated(Project(FIELD), mesh, velocity_spectral), velocity_spectral
+        evaluated(Project, mesh, velocity_spectral), velocity_spectral
     )
 
 
 def test_projection_preserves_a_curl_in_3d() -> None:
     mesh = make_mesh(8, 3)
-    velocity_spectral = evaluated(Curl3D(FIELD), mesh, random_vector_spectral(mesh, 2))
+    velocity_spectral = evaluated(Curl3D, mesh, random_vector_spectral(mesh, 2))
     torch.testing.assert_close(
-        evaluated(Project(FIELD), mesh, velocity_spectral), velocity_spectral
+        evaluated(Project, mesh, velocity_spectral), velocity_spectral
     )
