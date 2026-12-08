@@ -9,7 +9,7 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.spectral import Project
-from specflow.numerics.shells import Shells
+from specflow.numerics.shells import ShellWavenumbers
 from specflow.physics.spectra import EnergySpectrum
 
 
@@ -59,8 +59,7 @@ def random_velocity_spectral(
     mesh: Mesh, spectrum: torch.Tensor, generator: torch.Generator
 ) -> torch.Tensor:
     """Return a random solenoidal velocity whose energy spectrum is ``spectrum``."""
-    shells = Shells()
-    count = len(shells.centres(mesh))
+    count = len(evaluate(ShellWavenumbers(), mesh))
     spectrum = spectrum.to(device=mesh.device, dtype=mesh.dtype)
     if spectrum.shape != (count,):
         raise ValueError(
@@ -83,11 +82,13 @@ def random_velocity_spectral(
     velocity_spectral = evaluate(
         Project(Input("noise")), mesh, noise=noise_spectral.mul_(resolved)
     )
-    spectrum_expression = EnergySpectrum(Input("velocity"), shells)
+    spectrum_expression = EnergySpectrum(Input("velocity"))
     current = evaluate(spectrum_expression, mesh, velocity=velocity_spectral)
     empty = (current == 0).logical_and_(spectrum > 0).cpu()
     starved = [shell for shell in range(count) if bool(empty[shell].item())]
     if starved:
         raise ValueError(f"spectrum is positive on shells without energy: {starved}")
     gains = spectrum.div(current.masked_fill(current == 0, 1.0)).sqrt_()
-    return velocity_spectral.mul_(gains[shells.indices(mesh)])
+    squared = integers.square().sum(dim=0).to(mesh.dtype)
+    indices = squared.sqrt_().round_().to(torch.int64)
+    return velocity_spectral.mul_(gains[indices])

@@ -10,7 +10,6 @@ from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, KineticEnergy
@@ -40,7 +39,7 @@ def energy_requests(mesh: Mesh) -> dict[str, Expression]:
     velocity = Input("velocity")
     return {
         "energy": KineticEnergy(velocity),
-        "spectrum": EnergySpectrum(velocity, Shells()),
+        "spectrum": EnergySpectrum(velocity),
         "dissipation": DissipationRate(velocity, VISCOSITY),
     }
 

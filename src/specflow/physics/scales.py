@@ -7,7 +7,6 @@ from typing import override
 from specflow.graph.expressions import Composite, Constant, Expression
 from specflow.mesh import Mesh
 from specflow.numerics.shells import (
-    Shells,
     ShellIntegral,
     ShellWavenumbers,
     WithoutShellZero,
@@ -99,14 +98,13 @@ class IntegralLength(Composite):
     """The integral length of an energy spectrum."""
 
     spectrum: Expression
-    shells: Shells
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
         fluctuation = WithoutShellZero(self.spectrum)
-        wavenumbers = WithoutShellZero(ShellWavenumbers(self.shells))
-        weighted = ShellIntegral(fluctuation / wavenumbers, self.shells)
-        energy = ShellIntegral(fluctuation, self.shells)
+        wavenumbers = WithoutShellZero(ShellWavenumbers())
+        weighted = ShellIntegral(fluctuation / wavenumbers)
+        energy = ShellIntegral(fluctuation)
         return math.pi / 2 * (weighted / ComponentRmsVelocity(energy) ** 2)
 
 
@@ -115,12 +113,11 @@ class LargeEddyTime(Composite):
     r"""The large-eddy time $T_L = L_u / u_\text{rms}$ of an energy spectrum."""
 
     spectrum: Expression
-    shells: Shells
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        energy = ShellIntegral(WithoutShellZero(self.spectrum), self.shells)
-        return IntegralLength(self.spectrum, self.shells) / ComponentRmsVelocity(energy)
+        energy = ShellIntegral(WithoutShellZero(self.spectrum))
+        return IntegralLength(self.spectrum) / ComponentRmsVelocity(energy)
 
 
 @dataclass(frozen=True)
