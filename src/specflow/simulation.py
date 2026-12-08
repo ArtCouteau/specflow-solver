@@ -3,13 +3,15 @@
 import logging
 import math
 import time as clock
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import torch
 
 from specflow.equation import Equation
 from specflow.graph.inputs import TIME, TIME_STEP, State, bind
+from specflow.graph.plan import Plan
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, SavedProcesses
@@ -64,13 +66,15 @@ class Simulation:
     time step in every other plan.
 
     Before the first step, the run checks that its starting state holds every variable
-    and no other key, each in the mesh's spectral shape, complex dtype and device, and
-    that the step plan reads only inputs the run binds.
+    and no other key, each a scalar or a vector of $d$ components with the mesh's
+    spectral shape, complex dtype and device, and that the step plan reads only inputs
+    the run binds. An error raised by the integrator names the step.
 
     Raises:
         ValueError: Two equations share a variable, two stochastic processes share a
             name, a variable or a stochastic process is named ``time`` or
-            ``time_step``, or a stochastic process is named like a variable.
+            ``time_step``, a stochastic process is named like a variable, or a linear
+            operator reads an input.
     """
 
     def __init__(
@@ -88,6 +92,7 @@ class Simulation:
         self.stochastic_processes = tuple(stochastic_processes)
         self._variables = self._check_variables()
         self._check_input_names()
+        self._check_linear_operators()
 
     def run(self, initial_state: State, end: float) -> dict[str, torch.Tensor]:
         """Return the state at ``end``, integrated from ``initial_state`` at time 0.
@@ -167,6 +172,17 @@ class Simulation:
                     f"stochastic process {process.name!r} is named like a variable"
                 )
 
+    def _check_linear_operators(self) -> None:
+        operators = {e.variable: e.linear_operator() for e in self.equations}
+        plan = Plan(
+            operators, self.mesh, name="linear operators", log_level=logging.DEBUG
+        )
+        if plan.input_names:
+            raise ValueError(
+                "a linear operator reads the inputs "
+                f"{', '.join(sorted(plan.input_names))}"
+            )
+
     def _inputs(
         self, state: State, time: float, time_step: float
     ) -> dict[str, torch.Tensor]:
@@ -191,11 +207,12 @@ class Simulation:
 
     def _check_tensor(self, key: str, tensor: torch.Tensor) -> None:
         mesh = self.mesh
-        expected = mesh.spectral_shape
-        if tensor.ndim < len(expected) or tensor.shape[-len(expected) :] != expected:
+        scalar = mesh.spectral_shape
+        vector = (mesh.dimension, *scalar)
+        if tensor.shape not in (scalar, vector):
             raise ValueError(
-                f"state key {key!r} has shape {tuple(tensor.shape)}, "
-                f"expected (..., {', '.join(map(str, expected))})"
+                f"state key {key!r} has shape {tuple(tensor.shape)}, expected "
+                f"{scalar} for a scalar or {vector} for a vector"
             )
         if tensor.dtype != mesh.complex_dtype:
             raise ValueError(
@@ -220,9 +237,10 @@ class Simulation:
                 process.resume(start.saved[process.name])
         state = {key: tensor.clone() for key, tensor in start.state.items()}
         time, step = start.time, start.step
-        integrator.setup(
-            self.mesh, self.equations, state, time, self._inputs, start.time_step
-        )
+        with _naming_step(step):
+            integrator.setup(
+                self.mesh, self.equations, state, time, self._inputs, start.time_step
+            )
         inputs = self._inputs(integrator.state, time, integrator.time_step)
         missing = sorted(integrator.input_names - inputs.keys())
         if missing:
@@ -242,7 +260,8 @@ class Simulation:
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
             while time < stop.time:
-                taken, time = integrator.step(time, stop.time)
+                with _naming_step(step + 1):
+                    taken, time = integrator.step(time, stop.time)
                 for process in self.stochastic_processes:
                     process.advance(taken)
                 step += 1
@@ -263,6 +282,14 @@ class Simulation:
                 )
                 wall_start, step_start = wall, step
         return dict(integrator.state)
+
+
+@contextmanager
+def _naming_step(step: int) -> Generator[None]:
+    try:
+        yield
+    except FloatingPointError as error:
+        raise FloatingPointError(f"{error}, step {step}") from error
 
 
 def _check_end(time: float, end: float) -> None:

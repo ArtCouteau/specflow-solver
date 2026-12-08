@@ -98,9 +98,11 @@ class ForcedModes:
         self.modes = 2 * len(indices) - len(self._plane)
         self.numel = 2 * self._directions.numel()
         self._local_modes, self._local_indices = _local(mesh, indices)
+        self._mesh = mesh
 
-    def force_spectral(self, mesh: Mesh, values: torch.Tensor) -> torch.Tensor:
-        """Return the force in spectral space, shaped from ``numel`` real values."""
+    def force_spectral(self, values: torch.Tensor) -> torch.Tensor:
+        """Return the force on the mesh of the modes, shaped from ``numel`` values."""
+        mesh = self._mesh
         coefficients = self._shaped(values)[:, self._local_modes]
         force_spectral = torch.zeros(
             (mesh.dimension, *mesh.spectral_shape),
@@ -125,14 +127,17 @@ class ForcedModes:
 
 @dataclass(frozen=True)
 class ShapedForcing(Operation):
-    """The force of an Ornstein-Uhlenbeck forcing, shaped from its process's values."""
+    """The force of an Ornstein-Uhlenbeck forcing, shaped from its process's values.
+
+    The force lies on the mesh the forced modes were built on.
+    """
 
     values: Expression
     forced_modes: ForcedModes
 
     @override
     def compute(self, mesh: Mesh, values: torch.Tensor) -> torch.Tensor:
-        return self.forced_modes.force_spectral(mesh, values)
+        return self.forced_modes.force_spectral(values)
 
 
 def _forced(

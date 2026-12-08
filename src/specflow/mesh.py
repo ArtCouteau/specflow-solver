@@ -45,6 +45,11 @@ class Mesh:
     Args:
         decomposition: Called with the points and the dimension, it returns the
             decomposition the mesh keeps; serial by default.
+
+    Raises:
+        ValueError: The points are odd or fewer than 2, the length is not positive
+            and finite, the dimension is not 1, 2 or 3, the dtype is neither float32
+            nor float64, or the decomposition is of other points or dimension.
     """
 
     points: int
@@ -73,6 +78,11 @@ class Mesh:
     ) -> None:
         _validate(points, length, dimension, dtype)
         split = decomposition(points, dimension)
+        if (split.points, split.dimension) != (points, dimension):
+            raise ValueError(
+                f"decomposition of a {split.dimension}D mesh with {split.points} "
+                f"points, expected a {dimension}D mesh with {points} points"
+            )
         integers = integer_wavenumbers(points, dimension, split.spectral_slices, device)
         nyquist = integers.abs() == points // 2
         wavenumbers = integers.to(dtype).mul_(2 * math.pi / length)

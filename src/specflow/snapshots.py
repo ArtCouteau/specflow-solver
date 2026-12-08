@@ -93,7 +93,9 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
 
     Raises:
         ValueError: The snapshot was written on a mesh of other points, length,
-            dimension or dtype.
+            dimension or dtype, holds its state in the older layout
+            ``state/<equation>/<variable>``, or a stochastic process saved no
+            ``values``.
     """
     with h5py.File(path, "r") as snapshot:
         attrs = snapshot.attrs
@@ -113,6 +115,11 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
                     f"snapshot {path} has {name} {stored[name]}, expected {value}"
                 )
         fields = read_group(snapshot, "state")
+        if any(isinstance(fields[key], h5py.Group) for key in fields):
+            raise ValueError(
+                f"snapshot {path} holds its state in the older layout "
+                "state/<equation>/<variable>, which can no longer be read"
+            )
         state = {str(key): _load_field(fields, str(key), mesh) for key in fields}
         stochastic_processes: dict[str, dict[str, torch.Tensor]] = {}
         if "stochastic_processes" in snapshot:
@@ -130,6 +137,12 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         time = read_number(attrs, "time")
         step = int(read_number(attrs, "step"))
         time_step = read_number(attrs, "time_step")
+    for name, saved in stochastic_processes.items():
+        if "values" not in saved:
+            raise ValueError(
+                f"snapshot {path} entry stochastic_processes/{name} misses the key "
+                "'values'"
+            )
     values = {name: saved["values"] for name, saved in stochastic_processes.items()}
     return Snapshot(
         path,
