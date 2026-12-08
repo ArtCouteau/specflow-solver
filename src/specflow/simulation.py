@@ -187,7 +187,8 @@ class Simulation:
         foreign = sorted(leaf.name for leaf in integrator.leaves - owned)
         if foreign:
             raise ValueError(
-                f"the step plan reads leaves the run does not own: {', '.join(foreign)}"
+                "the integrator's plans read leaves the run does not own: "
+                f"{', '.join(foreign)}"
             )
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]

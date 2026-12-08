@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import override
 
 from specflow.graph.expressions import Expression, Multiply
-from specflow.numerics.component_axes import Outer
+from specflow.numerics.components import Outer
 from specflow.numerics.dealiasing import DealiasedProduct
 from specflow.numerics.spectral import Divergence
 from specflow.terms.base import NonlinearTerm

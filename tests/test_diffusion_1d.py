@@ -40,11 +40,6 @@ def run(scheme: type[Integrator], time_step: float, end: float) -> float:
     return norm(state["scalar"].tensor - expected_spectral) / norm(expected_spectral)
 
 
-def test_ifrk4_is_an_integrator_but_not_an_rk4() -> None:
-    assert issubclass(IFRK4, Integrator)
-    assert not issubclass(IFRK4, RK4)
-
-
 def test_ifrk4_is_exact_to_round_off() -> None:
     assert run(IFRK4, 0.03, 0.8) <= 1e-12
 

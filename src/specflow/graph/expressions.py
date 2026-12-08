@@ -60,8 +60,8 @@ class Expression:
 class Leaf(Expression):
     """Data from outside the graph: a tensor its owner may update in place.
 
-    A leaf equals only itself. A plan merges two leaves of the same tensor and
-    reads the tensor each time it is evaluated.
+    A leaf equals only itself. A plan merges two leaves only when they share both
+    their tensor and their name, and reads the tensor each time it is evaluated.
     """
 
     name: str
@@ -158,7 +158,7 @@ class Scale(Operation):
     """The product $x c$ by a number $c$, ``factor``."""
 
     x: Expression
-    factor: float
+    factor: complex
 
     @override
     def compute(self, mesh: Mesh, x: torch.Tensor) -> torch.Tensor:

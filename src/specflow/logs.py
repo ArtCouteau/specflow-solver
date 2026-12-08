@@ -11,7 +11,9 @@ FILE_NAME = "specflow.file"
 def configure_logging(level: int = logging.INFO, file: Path | None = None) -> None:
     """Attach specflow's handlers and format to the `specflow` logger.
 
-    Calling it again replaces the handlers it attached, so none is duplicated.
+    The logger stops propagating to the root logger, so no record is printed
+    twice. Calling it again replaces the handlers it attached, so none is
+    duplicated.
 
     Args:
         level: Level of the `specflow` logger.
@@ -23,6 +25,7 @@ def configure_logging(level: int = logging.INFO, file: Path | None = None) -> No
             logger.removeHandler(handler)
             handler.close()
     logger.setLevel(level)
+    logger.propagate = False
     formatter = logging.Formatter(FORMAT)
     console = logging.StreamHandler()
     console.set_name(CONSOLE_NAME)

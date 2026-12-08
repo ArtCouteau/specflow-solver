@@ -28,12 +28,6 @@ def _centres(mesh: Mesh) -> torch.Tensor:
     return centres.mul_(_width(mesh))
 
 
-def _counts(mesh: Mesh) -> torch.Tensor:
-    """Return the number of modes in each shell, over all the wavenumbers."""
-    modes = mesh.parseval_weights.to(torch.int64)
-    return mesh.decomposition.binned_sum(modes, _indices(mesh), len(_centres(mesh)))
-
-
 @dataclass(frozen=True)
 class ShellSum(Operation):
     r"""The spectrum $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} f(n)$."""
@@ -98,4 +92,21 @@ class ShellCounts(Operation):
 
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
-        return _counts(mesh)
+        return ShellCounts._counts(mesh)
+
+    @staticmethod
+    def _counts(mesh: Mesh) -> torch.Tensor:
+        """Return the number of modes in each shell, over all the wavenumbers."""
+        modes = mesh.parseval_weights.to(torch.int64)
+        return mesh.decomposition.binned_sum(modes, _indices(mesh), len(_centres(mesh)))
+
+
+@dataclass(frozen=True)
+class ShellValueAtModes(Operation):
+    r"""The value $B(\kappa_m)$ of a spectrum at each local wavenumber of shell $m$."""
+
+    spectrum: Expression
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum[..., _indices(mesh)]

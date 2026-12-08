@@ -42,8 +42,7 @@ class Integrator(ABC):
         limiters: Sequence[TimeStepLimiter] = (),
         max_growth: float = 1.2,
     ) -> None:
-        if not (math.isfinite(time_step) and time_step > 0):
-            raise ValueError(f"time step must be positive and finite, got {time_step}")
+        Integrator._check_time_step(time_step)
         if not (math.isfinite(max_growth) and max_growth >= 1):
             raise ValueError(
                 f"max growth must be finite and at least 1, got {max_growth}"
@@ -76,6 +75,8 @@ class Integrator(ABC):
 
         A resumed run passes the snapshot's proposal as ``initial_time_step``.
         """
+        if initial_time_step is not None:
+            Integrator._check_time_step(initial_time_step)
         self._state = state
         variables = {e.variable: state[e.variable] for e in equations}
         advanced = self.advanced(equations, variables, state.time, self.time_step_taken)
@@ -102,7 +103,9 @@ class Integrator(ABC):
 
     def restore(self, proposed: float) -> None:
         """Hold a proposed time step, such as one a snapshot saved."""
+        Integrator._check_time_step(proposed)
         self.proposed_time_step.tensor.fill_(proposed)
+        self._proposed_by = RESTORED
 
     @abstractmethod
     def advanced(
@@ -126,8 +129,10 @@ class Integrator(ABC):
 
     @property
     def leaves(self) -> frozenset[Leaf]:
-        """The leaves the step plan reads, once built by ``setup``."""
-        return self._plan.leaves
+        """The leaves the step and bounds plans read, once ``setup`` builds them."""
+        if self._bounds is None:
+            return self._plan.leaves
+        return self._plan.leaves | self._bounds.leaves
 
     @property
     def limits(self) -> dict[str, Limit]:
@@ -148,6 +153,11 @@ class Integrator(ABC):
         and ``snapshot`` (the proposal a resumed run starts from).
         """
         return self._proposed_by
+
+    @staticmethod
+    def _check_time_step(time_step: float) -> None:
+        if not (math.isfinite(time_step) and time_step > 0):
+            raise ValueError(f"time step must be positive and finite, got {time_step}")
 
     def _propose(self, time: float) -> None:
         self._evaluate_rates(time)

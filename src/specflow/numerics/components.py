@@ -18,7 +18,7 @@ class Inner(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return contract_components(a, b, mesh.dimension)
+        return (a * b).sum(dim=-mesh.dimension - 1)
 
 
 @dataclass(frozen=True)
@@ -128,7 +128,7 @@ class Cross2D(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return cross_product_2d(a, b)
+        return a[..., 0, :, :] * b[..., 1, :, :] - a[..., 1, :, :] * b[..., 0, :, :]
 
 
 @dataclass(frozen=True)
@@ -140,7 +140,12 @@ class Cross3D(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return cross_product_3d(a, b)
+        a_x, a_y, a_z = a.unbind(dim=-4)
+        b_x, b_y, b_z = b.unbind(dim=-4)
+        return torch.stack(
+            [a_y * b_z - a_z * b_y, a_z * b_x - a_x * b_z, a_x * b_y - a_y * b_x],
+            dim=-4,
+        )
 
 
 @dataclass(frozen=True)
@@ -163,24 +168,3 @@ class AntisymmetricPart(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * (self.t - Transpose(self.t))
-
-
-def contract_components(
-    a: torch.Tensor, b: torch.Tensor, dimension: int
-) -> torch.Tensor:
-    """The sum of the product $a b$ over the last component axis."""
-    return (a * b).sum(dim=-dimension - 1)
-
-
-def cross_product_2d(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-    """The scalar cross product of two 2D vector fields."""
-    return a[..., 0, :, :] * b[..., 1, :, :] - a[..., 1, :, :] * b[..., 0, :, :]
-
-
-def cross_product_3d(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-    """The cross product of two 3D vector fields."""
-    a_x, a_y, a_z = a.unbind(dim=-4)
-    b_x, b_y, b_z = b.unbind(dim=-4)
-    return torch.stack(
-        [a_y * b_z - a_z * b_y, a_z * b_x - a_x * b_z, a_x * b_y - a_y * b_x], dim=-4
-    )

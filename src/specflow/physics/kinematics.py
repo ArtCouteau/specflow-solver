@@ -5,7 +5,7 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Constant, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.component_axes import (
+from specflow.numerics.components import (
     ComponentSum,
     Diagonal,
     OffDiagonal,
