@@ -11,7 +11,6 @@ from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
-from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import KineticEnergy
@@ -84,7 +83,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     )
     requests: dict[str, Expression] = {
         "kinetic_energy": KineticEnergy(velocity),
-        "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral, Shells()),
+        "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral),
         "proposed_time_step": Input("time_step"),
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}

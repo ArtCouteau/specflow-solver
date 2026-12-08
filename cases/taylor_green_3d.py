@@ -17,7 +17,7 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments
 from specflow.numerics.spectral import Plane, Project, ToPhysical
-from specflow.numerics.shells import ShellCounts, Shells, ShellWavenumbers
+from specflow.numerics.shells import ShellCounts, ShellWavenumbers
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import (
@@ -86,13 +86,13 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
 
 
 def requests(
-    equation: Equation, budget_terms: Mapping[str, Term], shells: Shells
+    equation: Equation, budget_terms: Mapping[str, Term]
 ) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, time))
         for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
@@ -100,14 +100,14 @@ def requests(
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
         "enstrophy": Enstrophy(velocity),
-        "energy_spectrum": EnergySpectrum(velocity, shells),
+        "energy_spectrum": EnergySpectrum(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
-        "shell_wavenumbers": ShellWavenumbers(shells),
-        "shell_counts": ShellCounts(shells),
+        "shell_wavenumbers": ShellWavenumbers(),
+        "shell_counts": ShellCounts(),
     }
 
 
@@ -145,7 +145,7 @@ def main() -> None:
     equation = Equation("velocity", [diffusion, advection], projection=Project)
 
     budget_terms = {"advection": advection, "diffusion": diffusion}
-    time_series = requests(equation, budget_terms, Shells())
+    time_series = requests(equation, budget_terms)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
