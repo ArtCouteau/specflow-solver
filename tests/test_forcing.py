@@ -45,7 +45,12 @@ def largest_wavenumber(mesh: Mesh) -> float:
 
 def make_forcing(mesh: Mesh, seed: int = SEED) -> ForcingOrnsteinUhlenbeck:
     forcing = ForcingOrnsteinUhlenbeck(
-        mesh, CORRELATION_TIME, AMPLITUDE, largest_wavenumber(mesh), seed
+        mesh,
+        CORRELATION_TIME,
+        AMPLITUDE,
+        largest_wavenumber(mesh),
+        seed,
+        name="forcing",
     )
     forcing.stochastic_process.start()
     return forcing

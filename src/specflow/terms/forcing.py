@@ -40,7 +40,7 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
         largest_wavenumber: float,
         seed: int,
         *,
-        name: str = "forcing",
+        name: str,
     ) -> None:
         self._forced_modes = ForcedModes(mesh, largest_wavenumber)
         if not (math.isfinite(amplitude) and amplitude >= 0):

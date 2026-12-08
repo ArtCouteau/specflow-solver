@@ -234,7 +234,12 @@ def main() -> None:
         TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
     )
     forcing = ForcingOrnsteinUhlenbeck(
-        mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, FORCING_SEED
+        mesh,
+        CORRELATION_TIME,
+        AMPLITUDE,
+        LARGEST_FORCED_WAVENUMBER,
+        FORCING_SEED,
+        name="forcing",
     )
     equation = Equation("velocity", [diffusion, advection, forcing], projection=Project)
     budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
