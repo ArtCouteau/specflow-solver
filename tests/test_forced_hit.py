@@ -11,7 +11,7 @@ import h5py
 import pytest
 import torch
 
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.distributions import StandardizedMoments
@@ -64,9 +64,7 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
 def skewness(window: dict[str, torch.Tensor], points: int) -> float:
     mesh = Mesh(points, 2 * math.pi, 3)
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    standardized = evaluate(
-        StandardizedMoments(Input("moments")), mesh, moments=moments
-    )
+    standardized = evaluate(StandardizedMoments(Leaf("moments", moments)), mesh)
     return standardized[2].item()
 
 

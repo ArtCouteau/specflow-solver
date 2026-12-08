@@ -10,7 +10,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph import State
-from specflow.graph.expressions import Expression, Input
+from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
@@ -162,18 +162,12 @@ def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
         (window[f"mean/{name}"], window[f"standard_error/{name}"])
         for name in ("injection_rate", "dissipation_rate")
     )
-    energy, dissipation_rate = Input("energy"), Input("dissipation_rate")
-    reynolds = evaluate(
-        TaylorReynoldsNumber(energy, dissipation_rate, viscosity),
-        mesh,
-        energy=window["mean/fluctuation_kinetic_energy"],
-        dissipation_rate=dissipation[0],
-    )
-    resolution = evaluate(
-        Resolution(dissipation_rate, viscosity), mesh, dissipation_rate=dissipation[0]
-    )
+    energy = Leaf("energy", window["mean/fluctuation_kinetic_energy"])
+    dissipation_rate = Leaf("dissipation_rate", dissipation[0])
+    reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
+    resolution = evaluate(Resolution(dissipation_rate, viscosity), mesh)
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    skewness = evaluate(StandardizedMoments(Input("moments")), mesh, moments=moments)[2]
+    skewness = evaluate(StandardizedMoments(Leaf("moments", moments)), mesh)[2]
     logger.info(
         f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
         f"dissipation {dissipation[0].item():.5g} +- {dissipation[1].item():.2g}, "

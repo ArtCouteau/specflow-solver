@@ -4,8 +4,9 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Leaf
 from specflow.graph.plan import Plan, evaluate
+from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
@@ -34,7 +35,7 @@ def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
     field_spectral.mul_(integers_squared < (POINTS / 3) ** 2)
-    return evaluate(Project(Input("field")), mesh, field=field_spectral)
+    return evaluate(Project(Leaf("field", field_spectral)), mesh)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -69,32 +70,29 @@ def navier_stokes(mesh: Mesh) -> Equation:
 def budget_spectra(
     mesh: Mesh, velocity_spectral: torch.Tensor
 ) -> dict[str, torch.Tensor]:
-    velocity = Input("velocity")
-    state, time = {"velocity": velocity}, Input("time")
+    state = State(mesh, {"velocity": velocity_spectral})
+    velocity = state["velocity"]
     equation = navier_stokes(mesh)
     names = ("diffusion", "advection")
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, time))
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
         for name, term in zip(names, equation.terms, strict=True)
     }
-    return Plan(budgets, mesh, name="budget spectra").evaluate(
-        velocity=velocity_spectral
-    )
+    return Plan(budgets, mesh, name="budget spectra").evaluate()
 
 
 def energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> dict[str, torch.Tensor]:
-    velocity = Input("velocity")
+    velocity = Leaf("velocity", velocity_spectral)
     requests = {
         "spectrum": EnergySpectrum(velocity),
         "energy": KineticEnergy(velocity),
         "fluctuation": FluctuationKineticEnergy(velocity),
     }
-    return Plan(requests, mesh, name="energies").evaluate(velocity=velocity_spectral)
+    return Plan(requests, mesh, name="energies").evaluate()
 
 
 def spectral_flux(mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-    flux = SpectralFlux(Input("spectrum"))
-    return evaluate(flux, mesh, spectrum=spectrum)
+    return evaluate(SpectralFlux(Leaf("spectrum", spectrum)), mesh)
 
 
 def assert_budget_close(
@@ -143,8 +141,8 @@ def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
-    dissipation_rate = DissipationRate(Input("velocity"), VISCOSITY)
-    dissipation = evaluate(dissipation_rate, mesh, velocity=velocity)
+    dissipation_rate = DissipationRate(Leaf("velocity", velocity), VISCOSITY)
+    dissipation = evaluate(dissipation_rate, mesh)
     total = diffusion.sum(-1) * shell_width(mesh)
     assert_budget_close(total, -dissipation, dissipation)
 
@@ -168,9 +166,9 @@ def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate
     mesh = make_mesh(dimension, 3.0)
     velocity = velocity_spectral(mesh, 2, seed=0)
     forcing = velocity_spectral(mesh, 2, seed=1)
-    budget = BudgetSpectrum(Input("velocity"), Input("forcing"))
+    budget = BudgetSpectrum(Leaf("velocity", velocity), Leaf("forcing", forcing))
 
-    rate = evaluate(ShellIntegral(budget), mesh, velocity=velocity, forcing=forcing)
+    rate = evaluate(ShellIntegral(budget), mesh)
 
     to_physical = mesh.decomposition.to_physical
     product_physical = to_physical(velocity) * to_physical(forcing)
@@ -189,14 +187,10 @@ def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() ->
     zero = torch.zeros_like(z)
     velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
     forcing_physical = torch.stack([0.4 * torch.cos(2 * z + phase), zero, zero])
-    budget = BudgetSpectrum(Input("velocity"), Input("forcing"))
+    velocity = Leaf("velocity", mesh.decomposition.to_spectral(velocity_physical))
+    forcing = Leaf("forcing", mesh.decomposition.to_spectral(forcing_physical))
 
-    rate = evaluate(
-        ShellIntegral(budget),
-        mesh,
-        velocity=mesh.decomposition.to_spectral(velocity_physical),
-        forcing=mesh.decomposition.to_spectral(forcing_physical),
-    )
+    rate = evaluate(ShellIntegral(BudgetSpectrum(velocity, forcing)), mesh)
 
     expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
     assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)

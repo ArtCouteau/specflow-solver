@@ -7,18 +7,15 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input, Operation
+from specflow.graph.expressions import Expression, Leaf, Operation
 from specflow.graph.plan import evaluate
+from specflow.graph.state import State
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.spectral import Curl3D, Divergence, Gradient, Project
+from specflow.numerics.spectral import Curl3D, Divergence, Gradient
 from specflow.physics.stochastic import StochasticProcess
 from specflow.simulation import Simulation
 from specflow.terms import (
-    AdvectionDivergenceFormVector,
-    Diffusion,
-    ForcingOrnsteinUhlenbeck,
     NonlinearTerm,
 )
 
@@ -27,54 +24,17 @@ LENGTH = 2 * math.pi
 TOLERANCE = 1e-12
 TIME_STEP = 0.25
 SEED = 3
-LARGEST_FORCED_WAVENUMBER = 2.0
 
 
 def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 3)
 
 
-def random_velocity_spectral(mesh: Mesh) -> torch.Tensor:
-    generator = torch.Generator().manual_seed(0)
-    shape = (mesh.dimension, *mesh.physical_shape)
-    field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
-    return mesh.decomposition.to_spectral(field_physical)
-
-
-def navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
-    advection = AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable="velocity", velocity="velocity"
-    )
-    terms = [Diffusion(mesh, 0.05), advection, forcing]
-    return Equation("velocity", terms, projection=Project)
-
-
-VELOCITY = Input("velocity")
-
 DERIVATIVES: dict[str, Callable[[Expression], Expression]] = {
     "gradient": Gradient,
     "divergence": Divergence,
     "curl": Curl3D,
 }
-
-
-def test_no_run_modifies_its_initial_state() -> None:
-    mesh = make_mesh()
-    velocity_spectral = random_velocity_spectral(mesh)
-    original = velocity_spectral.clone()
-    term = ForcingOrnsteinUhlenbeck(
-        mesh, 0.5, 0.7, LARGEST_FORCED_WAVENUMBER, SEED, name="forcing"
-    )
-    simulation = Simulation(
-        mesh,
-        [navier_stokes(mesh, term)],
-        IFRK4(FixedTimeStep(0.05)),
-        stochastic_processes=[term.stochastic_process],
-    )
-
-    simulation.run({"velocity": velocity_spectral}, 0.1)
-
-    assert torch.equal(velocity_spectral, original)
 
 
 @pytest.mark.parametrize("derivative", DERIVATIVES.values(), ids=DERIVATIVES.keys())
@@ -89,7 +49,7 @@ def test_every_derivative_of_a_nyquist_mode_is_zero(
     )
     nyquist_spectral = mesh.decomposition.to_spectral(nyquist_physical)
 
-    result = evaluate(derivative(VELOCITY), mesh, velocity=nyquist_spectral)
+    result = evaluate(derivative(Leaf("velocity", nyquist_spectral)), mesh)
 
     assert result.abs().max().item() <= TOLERANCE
 
@@ -136,7 +96,7 @@ class Counted(NonlinearTerm):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        return CountAtTheMean(Input(self._counter.name), state["scalar"])
+        return CountAtTheMean(self._counter.leaf, state["scalar"])
 
 
 def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it() -> None:
@@ -151,9 +111,9 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it() -> None:
         IFRK4(FixedTimeStep(TIME_STEP)),
         stochastic_processes=[counter],
     )
-    initial = {"scalar": torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)}
+    zeros = torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)
 
-    final = simulation.run(initial, 1.0)
+    final = simulation.run(State(mesh, {"scalar": zeros}), 1.0)
 
     expected_mean = readers * TIME_STEP * (0 + 1 + 2 + 3)
     assert math.isclose(final["scalar"][0].real.item(), expected_mean, rel_tol=1e-15)

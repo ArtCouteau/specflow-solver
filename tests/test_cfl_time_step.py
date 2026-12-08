@@ -5,7 +5,7 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Input
+from specflow.graph.state import State
 from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -45,10 +45,11 @@ def make_simulation(
     return Simulation(mesh, [equation], IFRK4(controller), outputs)
 
 
-def taylor_green_with_mean_flow(mesh: Mesh) -> dict[str, torch.Tensor]:
+def taylor_green_with_mean_flow(mesh: Mesh) -> State:
     velocity_physical = flows.taylor_green_2d_physical(mesh, VISCOSITY, 0.0)
     mean = torch.tensor(MEAN_FLOW, dtype=mesh.dtype).reshape(2, 1, 1)
-    return {"velocity": mesh.decomposition.to_spectral(velocity_physical + mean)}
+    velocity_spectral = mesh.decomposition.to_spectral(velocity_physical + mean)
+    return State(mesh, {"velocity": velocity_spectral})
 
 
 def cfl_number(mesh: Mesh, snapshot: Snapshot) -> float:
@@ -85,7 +86,8 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    velocity = Input("velocity")
+    state = taylor_green_with_mean_flow(mesh)
+    velocity = state["velocity"]
     time_series = {
         "energies": TimeSeries(
             {"kinetic_energy": KineticEnergy(velocity)}, INTERVALS["energies"]
@@ -96,7 +98,7 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
     }
     outputs = Outputs(tmp_path, INTERVAL, time_series)
 
-    make_simulation(mesh, outputs).run(taylor_green_with_mean_flow(mesh), 1)
+    make_simulation(mesh, outputs).run(state, 1)
 
     rows = {"energies": 11, "enstrophies": 7}
     for name, interval in INTERVALS.items():
