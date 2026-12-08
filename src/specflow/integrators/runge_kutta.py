@@ -31,7 +31,7 @@ class RK4(Integrator):
         }
 
 
-class IFRK4(RK4):
+class IFRK4(Integrator):
     """The Lawson integrating-factor RK4, applying the linear operator exactly."""
 
     @override

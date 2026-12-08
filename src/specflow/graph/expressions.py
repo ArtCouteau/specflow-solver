@@ -1,6 +1,7 @@
 """Expressions, the nodes of a computation graph."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -181,3 +182,13 @@ class Constant(Operation):
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
         return torch.tensor(self.value, dtype=mesh.dtype, device=mesh.device)
+
+
+def total(expressions: Sequence[Expression]) -> Expression:
+    """Return the sum of the expressions, left to right, zero for none."""
+    if not expressions:
+        return Constant(0.0)
+    result = expressions[0]
+    for expression in expressions[1:]:
+        result = result + expression
+    return result
