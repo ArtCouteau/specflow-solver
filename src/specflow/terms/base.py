@@ -3,16 +3,15 @@
 A linear term is diagonal in spectral space: its contribution is its multiplier
 times the equation's variable, and the multiplier enters the linear operator.
 A nonlinear term builds its contribution as an expression of the state and the time,
-and of the values of the stochastic processes it declares, each read as the input
-named after its process, which the run binds once per step. A term's expression is
-the only statement of what it reads.
+and of the values of any stochastic process, read as the input named after the
+process, which the run binds once per step. A term's expression is the only statement
+of what it reads.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from specflow.graph.expressions import Expression
-from specflow.physics.stochastic import StochasticProcess
 
 
 class LinearTerm(ABC):
@@ -29,11 +28,6 @@ class LinearTerm(ABC):
 
 class NonlinearTerm(ABC):
     """A term evaluated from the state and the time."""
-
-    @property
-    @abstractmethod
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        """The stochastic processes whose values the term reads."""
 
     @abstractmethod
     def contribution(

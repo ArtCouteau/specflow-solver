@@ -8,12 +8,12 @@ from dataclasses import dataclass
 
 import torch
 
-from specflow.equation import Equation, unique_processes
+from specflow.equation import Equation
 from specflow.graph.inputs import TIME, TIME_STEP, State, bind
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter, SavedProcesses
-from specflow.physics.stochastic import StochasticProcess
+from specflow.physics.stochastic import StochasticProcess, check_keys
 
 SCALAR_INPUTS = (TIME, TIME_STEP)
 
@@ -47,10 +47,14 @@ class Simulation:
     lands on the times of the uninterrupted one. A snapshot is written at each of its
     output times and at the end, and stores the time step the integrator proposed from
     its state; the online pass evaluates each time series at its own output times only,
-    the end included only when it is one. Each stochastic process the terms read is
-    advanced once after every step, and every snapshot stores it. A fresh run with
-    outputs writes a snapshot and evaluates every time series at time 0; a resumed run
-    does neither at its starting time.
+    the end included only when it is one. A fresh run with outputs writes a snapshot
+    and evaluates every time series at time 0; a resumed run does neither at its
+    starting time.
+
+    The case passes the stochastic processes the terms read as
+    ``stochastic_processes``, and the simulation does not know which term reads them:
+    each is started on a fresh run, resumed from the latest snapshot, advanced once
+    after every step and stored by every snapshot.
 
     The run binds the inputs of every plan by name, anew at each evaluation: each
     variable, ``time`` and ``time_step`` as 0-D tensors on the mesh's device and in its
@@ -75,13 +79,14 @@ class Simulation:
         equations: Sequence[Equation],
         integrator: Integrator,
         outputs: Outputs | None = None,
+        stochastic_processes: Sequence[StochasticProcess] = (),
     ) -> None:
         self.mesh = mesh
         self.equations = tuple(equations)
         self.integrator = integrator
         self.outputs = outputs
+        self.stochastic_processes = tuple(stochastic_processes)
         self._variables = self._check_variables()
-        self._processes = self._collect_processes()
         self._check_input_names()
 
     def run(self, initial_state: State, end: float) -> dict[str, torch.Tensor]:
@@ -112,11 +117,10 @@ class Simulation:
         Raises:
             ValueError: The simulation has no outputs, ``end`` is before the
                 snapshot's time, the snapshot's state does not match the equations
-                and the mesh, a stochastic process is missing from the snapshot, the
-                snapshot holds a stochastic process that no term reads, the step
-                plan or a request of the outputs reads an input the run does not
-                bind, or a time series has another interval or holds other requests
-                or rows of other shapes.
+                and the mesh, the snapshot misses a stochastic process of the run
+                or holds another, the step plan or a request of the outputs reads an
+                input the run does not bind, or a time series has another interval
+                or holds other requests or rows of other shapes.
             FileNotFoundError: The output directory holds no snapshot.
         """
         outputs = self.outputs
@@ -145,24 +149,15 @@ class Simulation:
             variables.append(equation.variable)
         return tuple(variables)
 
-    def _collect_processes(self) -> tuple[StochasticProcess, ...]:
-        processes = unique_processes(
-            process
-            for equation in self.equations
-            for process in equation.stochastic_processes
-        )
-        names: set[str] = set()
-        for process in processes:
-            if process.name in names:
-                raise ValueError(f"stochastic process name {process.name!r} used twice")
-            names.add(process.name)
-        return processes
-
     def _check_input_names(self) -> None:
         for variable in self._variables:
             if variable in SCALAR_INPUTS:
                 raise ValueError(f"variable name {variable!r} is reserved")
-        for process in self._processes:
+        names: set[str] = set()
+        for process in self.stochastic_processes:
+            if process.name in names:
+                raise ValueError(f"stochastic process name {process.name!r} used twice")
+            names.add(process.name)
             if process.name in SCALAR_INPUTS:
                 raise ValueError(
                     f"stochastic process name {process.name!r} is reserved"
@@ -175,23 +170,15 @@ class Simulation:
     def _inputs(
         self, state: State, time: float, time_step: float
     ) -> dict[str, torch.Tensor]:
-        values = {process.name: process.values for process in self._processes}
+        values = {process.name: process.values for process in self.stochastic_processes}
         return bind(self.mesh, state, time, time_step, values)
 
     def _check_saved(self, saved: SavedProcesses) -> None:
-        read = {process.name for process in self._processes}
-        for name in sorted(read - saved.keys()):
-            raise ValueError(
-                f"stochastic process {name!r} is missing from the latest snapshot"
-            )
-        for name in sorted(saved.keys() - read):
-            raise ValueError(
-                f"the latest snapshot holds the stochastic process {name!r}, "
-                f"which no term reads"
-            )
+        names = {process.name for process in self.stochastic_processes}
+        check_keys(saved.keys(), names, "the latest snapshot", "stochastic processes")
 
     def _saved(self) -> dict[str, Mapping[str, torch.Tensor]]:
-        return {process.name: process.saved for process in self._processes}
+        return {process.name: process.saved for process in self.stochastic_processes}
 
     def _check_state(self, state: State) -> None:
         for variable in self._variables:
@@ -226,7 +213,7 @@ class Simulation:
         integrator = self.integrator
         outputs = self.outputs
         resumed = start.saved is not None
-        for process in self._processes:
+        for process in self.stochastic_processes:
             if start.saved is None:
                 process.start()
             else:
@@ -256,7 +243,7 @@ class Simulation:
         for stop in stops:
             while time < stop.time:
                 taken, time = integrator.step(time, stop.time)
-                for process in self._processes:
+                for process in self.stochastic_processes:
                     process.advance(taken)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")

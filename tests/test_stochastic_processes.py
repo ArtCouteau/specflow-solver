@@ -13,9 +13,11 @@ SEED = 3
 def make_process(
     numel: int = 6, seed: int = SEED, dtype: torch.dtype = torch.float64
 ) -> OrnsteinUhlenbeckProcess:
-    return OrnsteinUhlenbeckProcess(
+    process = OrnsteinUhlenbeckProcess(
         "forcing", numel, dtype, seed, CORRELATION_TIME, DEVIATION
     )
+    process.start()
+    return process
 
 
 @pytest.mark.parametrize("time_step", [None, 0.01, 0.5, 5.0])

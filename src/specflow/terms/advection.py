@@ -1,12 +1,11 @@
 """Transport by the velocity, in each of its forms."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import override
 
 from specflow.graph.expressions import Expression
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Divergence
-from specflow.physics.stochastic import StochasticProcess
 from specflow.physics.transport import MomentumFlux, ScalarFlux
 from specflow.terms.base import NonlinearTerm
 
@@ -27,11 +26,6 @@ class Advection(NonlinearTerm):
         self._dealiasing = dealiasing
         self._variable = variable
         self._velocity = velocity
-
-    @property
-    @override
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        return ()
 
 
 class AdvectionDivergenceForm(Advection):

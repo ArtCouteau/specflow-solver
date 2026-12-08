@@ -1,7 +1,7 @@
 """Forcing of the velocity by an Ornstein-Uhlenbeck process."""
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import override
 
@@ -9,18 +9,18 @@ import torch
 
 from specflow.graph.expressions import Expression, Input, Operation
 from specflow.mesh import Mesh, integer_wavenumbers
-from specflow.physics.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
+from specflow.physics.stochastic import OrnsteinUhlenbeckProcess
 from specflow.terms.base import NonlinearTerm
 
 
 class ForcingOrnsteinUhlenbeck(NonlinearTerm):
     r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$.
 
-    The forcing builds its own Ornstein-Uhlenbeck process, named ``forcing``, with
-    the real and imaginary parts of each component of each forced mode as values,
-    and shapes them into a solenoidal force, Hermitian on the plane
+    The forcing builds its own Ornstein-Uhlenbeck process, ``stochastic_process``,
+    with the real and imaginary parts of each component of each forced mode as values,
+    and its forced modes shape them into a solenoidal force, Hermitian on the plane
     $\kappa_z = 0$, wherever its contribution is evaluated. The contribution reads the
-    values as the input ``forcing`` and no state key.
+    values as the input named after the stochastic process and no state key.
 
     Args:
         mesh: A 2D or 3D mesh.
@@ -29,6 +29,7 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
         largest_wavenumber: The dimensional $\kappa_f$, met within a relative
             $10^{-10}$; it must force at least one mode and no Nyquist mode.
         seed: The seed of the stochastic process's generator.
+        name: The name of the stochastic process.
     """
 
     def __init__(
@@ -38,14 +39,50 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
         amplitude: float,
         largest_wavenumber: float,
         seed: int,
+        *,
+        name: str = "forcing",
     ) -> None:
-        if mesh.dimension == 1:
-            raise ValueError("forcing needs a 2D or 3D mesh, got 1D")
+        self._forced_modes = ForcedModes(mesh, largest_wavenumber)
         if not (math.isfinite(amplitude) and amplitude >= 0):
             raise ValueError(
                 f"amplitude must be non-negative and finite, got {amplitude}"
             )
-        self._mesh = mesh
+        modes = self._forced_modes.modes
+        deviation = amplitude / math.sqrt(2 * modes * (mesh.dimension - 1))
+        self.stochastic_process = OrnsteinUhlenbeckProcess(
+            name,
+            self._forced_modes.numel,
+            mesh.dtype,
+            seed,
+            correlation_time,
+            deviation,
+        )
+
+    @override
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
+        values = Input(self.stochastic_process.name)
+        return ShapedForcing(values, self._forced_modes)
+
+
+class ForcedModes:
+    r"""The modes with $0 < |\kappa| \le \kappa_f$, which shape values into a force.
+
+    ``modes`` counts the forced modes over the full set of wavenumbers, complex
+    conjugates included, and ``numel`` the real values shaped: the real and imaginary
+    parts of each component of each forced mode with $\kappa_z \ge 0$. Two forced modes
+    are equal only when they are the same object.
+
+    Args:
+        mesh: A 2D or 3D mesh.
+        largest_wavenumber: The dimensional $\kappa_f$, met within a relative
+            $10^{-10}$; it must force at least one mode and no Nyquist mode.
+    """
+
+    def __init__(self, mesh: Mesh, largest_wavenumber: float) -> None:
+        if mesh.dimension == 1:
+            raise ValueError("forcing needs a 2D or 3D mesh, got 1D")
         integers = integer_wavenumbers(mesh.points, mesh.dimension)
         forced = _forced(mesh, integers, largest_wavenumber)
         positions = torch.full(forced.shape, -1, dtype=torch.int64)
@@ -58,32 +95,12 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
         partners = (mesh.points - indices[on_plane]).remainder_(mesh.points)
         partners[:, -1] = 0
         self._partners = positions[tuple(partners.unbind(dim=1))]
-        modes = 2 * len(indices) - len(self._plane)
-        deviation = amplitude / math.sqrt(2 * modes * (mesh.dimension - 1))
+        self.modes = 2 * len(indices) - len(self._plane)
+        self.numel = 2 * self._directions.numel()
         self._local_modes, self._local_indices = _local(mesh, indices)
-        self._process = OrnsteinUhlenbeckProcess(
-            "forcing",
-            2 * self._directions.numel(),
-            mesh.dtype,
-            seed,
-            correlation_time,
-            deviation,
-        )
 
-    @property
-    @override
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        return (self._process,)
-
-    @override
-    def contribution(
-        self, state: Mapping[str, Expression], time: Expression
-    ) -> Expression:
-        return ShapedForcing(Input(self._process.name), self)
-
-    def force_spectral(self, values: torch.Tensor) -> torch.Tensor:
-        """Return the force in spectral space, shaped from its process's values."""
-        mesh = self._mesh
+    def force_spectral(self, mesh: Mesh, values: torch.Tensor) -> torch.Tensor:
+        """Return the force in spectral space, shaped from ``numel`` real values."""
         coefficients = self._shaped(values)[:, self._local_modes]
         force_spectral = torch.zeros(
             (mesh.dimension, *mesh.spectral_shape),
@@ -108,14 +125,14 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
 
 @dataclass(frozen=True)
 class ShapedForcing(Operation):
-    """The force of an Ornstein-Uhlenbeck forcing, from its process's values."""
+    """The force of an Ornstein-Uhlenbeck forcing, shaped from its process's values."""
 
     values: Expression
-    forcing: ForcingOrnsteinUhlenbeck
+    forced_modes: ForcedModes
 
     @override
     def compute(self, mesh: Mesh, values: torch.Tensor) -> torch.Tensor:
-        return self.forcing.force_spectral(values)
+        return self.forced_modes.force_spectral(mesh, values)
 
 
 def _forced(
