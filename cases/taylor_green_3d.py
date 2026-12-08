@@ -48,7 +48,7 @@ from specflow.physics.kinematics import (
 )
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceForm, Diffusion, Term
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion, Term
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
 LENGTH = 2 * math.pi
@@ -157,11 +157,13 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
     diffusion = Diffusion(VISCOSITY)
-    advection = AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity")
+    advection = AdvectionDivergenceFormVector(
+        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+    )
     equation = Equation("velocity", [diffusion, advection], projection=Project)
 
     budget_terms = {"advection": advection, "diffusion": diffusion}
-    time_series = requests(equation, budget_terms, Shells(mesh))
+    time_series = requests(equation, budget_terms, Shells())
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,

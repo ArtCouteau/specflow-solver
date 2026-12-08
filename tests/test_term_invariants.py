@@ -50,7 +50,6 @@ from specflow.numerics.operations import (
     InfiniteUnlessPositive,
     Inner,
     Laplacian,
-    NewComponentAxis,
     OffDiagonal,
     Outer,
     ParsevalWeights,
@@ -60,8 +59,8 @@ from specflow.numerics.operations import (
     RealPart,
     RemoveMean,
     SphericalMask,
-    SquaredMagnitude,
-    SquaredNorm,
+    SquaredNormScalar,
+    SquaredNormVector,
     ToPhysical,
     ToSpectral,
     Transpose,
@@ -79,7 +78,8 @@ from specflow.numerics.shells import (
 from specflow.physics.stochastic import StochasticProcess
 from specflow.simulation import Simulation
 from specflow.terms import (
-    AdvectionDivergenceForm,
+    AdvectionDivergenceFormScalar,
+    AdvectionDivergenceFormVector,
     Diffusion,
     ForcingOrnsteinUhlenbeck,
     NonlinearTerm,
@@ -107,8 +107,16 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
     return mesh.decomposition.to_spectral(field_physical)
 
 
-def advection(mesh: Mesh) -> AdvectionDivergenceForm:
-    return AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity")
+def advection(mesh: Mesh) -> AdvectionDivergenceFormVector:
+    return AdvectionDivergenceFormVector(
+        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+    )
+
+
+def scalar_advection(mesh: Mesh) -> AdvectionDivergenceFormScalar:
+    return AdvectionDivergenceFormScalar(
+        TwoThirdsDealiasing(mesh), variable="scalar", velocity="velocity"
+    )
 
 
 def forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
@@ -146,7 +154,7 @@ def operands(mesh: Mesh) -> dict[str, torch.Tensor]:
         "scalar_physical": velocity_physical[0].clone(),
         "gradient_physical": gradient_physical,
         "spectrum": torch.randn(
-            len(Shells(mesh).wavenumbers), generator=generator, dtype=mesh.dtype
+            len(Shells().centres(mesh)), generator=generator, dtype=mesh.dtype
         ),
         "moments": torch.tensor([0.1, 1.2, 0.3, 4.0], dtype=mesh.dtype),
         "counts": torch.tensor([1, 2, 3, 4, 5, 1]),
@@ -174,7 +182,7 @@ OPERATIONS: dict[str, tuple[int, Build]] = {
     "power": (3, lambda mesh: Power(VELOCITY_PHYSICAL, 2.0)),
     "exp": (3, lambda mesh: Exp(SCALAR_PHYSICAL)),
     "absolute": (3, lambda mesh: Absolute(VELOCITY)),
-    "squared magnitude": (3, lambda mesh: SquaredMagnitude(VELOCITY)),
+    "squared norm scalar": (3, lambda mesh: SquaredNormScalar(SCALAR)),
     "conjugate": (3, lambda mesh: Conjugate(VELOCITY)),
     "real part": (3, lambda mesh: RealPart(VELOCITY)),
     "constant": (3, lambda mesh: Constant(0.5)),
@@ -189,8 +197,7 @@ OPERATIONS: dict[str, tuple[int, Build]] = {
     "diagonal": (3, lambda mesh: Diagonal(GRADIENT_PHYSICAL)),
     "off diagonal": (3, lambda mesh: OffDiagonal(GRADIENT_PHYSICAL)),
     "component sum": (3, lambda mesh: ComponentSum(VELOCITY_PHYSICAL)),
-    "new component axis": (3, lambda mesh: NewComponentAxis(SCALAR_PHYSICAL)),
-    "squared norm": (3, lambda mesh: SquaredNorm(VELOCITY)),
+    "squared norm vector": (3, lambda mesh: SquaredNormVector(VELOCITY)),
     "real inner": (3, lambda mesh: RealInner(VELOCITY, OTHER)),
     "cross 2d": (2, lambda mesh: Cross2D(VELOCITY_PHYSICAL, VELOCITY_PHYSICAL)),
     "cross 3d": (3, lambda mesh: Cross3D(VELOCITY_PHYSICAL, VELOCITY_PHYSICAL)),
@@ -218,12 +225,12 @@ OPERATIONS: dict[str, tuple[int, Build]] = {
         3,
         lambda mesh: ProbabilityDensity(Input("counts"), Input("edges")),
     ),
-    "shell sum": (3, lambda mesh: ShellSum(SCALAR, Shells(mesh))),
-    "shell integral": (3, lambda mesh: ShellIntegral(SPECTRUM, Shells(mesh))),
-    "spectral flux": (3, lambda mesh: SpectralFlux(SPECTRUM, Shells(mesh))),
+    "shell sum": (3, lambda mesh: ShellSum(SCALAR, Shells())),
+    "shell integral": (3, lambda mesh: ShellIntegral(SPECTRUM, Shells())),
+    "spectral flux": (3, lambda mesh: SpectralFlux(SPECTRUM, Shells())),
     "without shell zero": (3, lambda mesh: WithoutShellZero(SPECTRUM)),
-    "shell wavenumbers": (3, lambda mesh: ShellWavenumbers(Shells(mesh))),
-    "shell counts": (3, lambda mesh: ShellCounts(Shells(mesh))),
+    "shell wavenumbers": (3, lambda mesh: ShellWavenumbers(Shells())),
+    "shell counts": (3, lambda mesh: ShellCounts(Shells())),
     "shaped forcing": (
         3,
         lambda mesh: ShapedForcing(
@@ -241,6 +248,12 @@ def advection_and_processes(
     return advection(mesh), ()
 
 
+def scalar_advection_and_processes(
+    mesh: Mesh,
+) -> tuple[NonlinearTerm, Sequence[StochasticProcess]]:
+    return scalar_advection(mesh), ()
+
+
 def forcing_and_processes(
     mesh: Mesh,
 ) -> tuple[NonlinearTerm, Sequence[StochasticProcess]]:
@@ -250,6 +263,7 @@ def forcing_and_processes(
 
 TERMS: dict[str, BuildTerm] = {
     "advection": advection_and_processes,
+    "scalar advection": scalar_advection_and_processes,
     "forcing": forcing_and_processes,
 }
 
@@ -278,19 +292,23 @@ def test_no_term_modifies_the_state(name: str) -> None:
     mesh = make_mesh()
     term, processes = TERMS[name](mesh)
     velocity_spectral = random_velocity_spectral(mesh)
-    original = velocity_spectral.clone()
+    scalar_spectral = random_velocity_spectral(mesh, seed=1)[0]
+    originals = velocity_spectral.clone(), scalar_spectral.clone()
     values = {p.name: p.values for p in processes}
 
-    contribution = term.contribution({"velocity": VELOCITY}, Input("time"))
+    state = {"velocity": VELOCITY, "scalar": SCALAR}
+    contribution = term.contribution(state, Input("time"))
     evaluate(
         contribution,
         mesh,
         velocity=velocity_spectral,
+        scalar=scalar_spectral,
         time=time_tensor(mesh, 0.0),
         **values,
     )
 
-    assert torch.equal(velocity_spectral, original)
+    assert torch.equal(velocity_spectral, originals[0])
+    assert torch.equal(scalar_spectral, originals[1])
 
 
 def test_no_run_modifies_its_initial_state() -> None:

@@ -3,49 +3,51 @@
 from collections.abc import Mapping
 from typing import override
 
-from specflow.graph.expressions import Expression
+from specflow.graph.expressions import Expression, Multiply
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Divergence
-from specflow.physics.transport import MomentumFlux, ScalarFlux
+from specflow.numerics.operations import Divergence, Outer
 from specflow.terms.base import NonlinearTerm
 
 
 class Advection(NonlinearTerm):
     """The nonlinear term of transport by the velocity, in a form left to a subclass.
 
-    The velocity advects itself and any other variable is a scalar. The product is
-    dealiased; the term is not projected.
+    ``variable`` is the state key of the advected variable and ``velocity`` that of the
+    advecting velocity. The product is dealiased; the term is not projected.
     """
 
     def __init__(
-        self,
-        dealiasing: TwoThirdsDealiasing,
-        variable: str,
-        velocity: str = "velocity",
+        self, dealiasing: TwoThirdsDealiasing, *, variable: str, velocity: str
     ) -> None:
         self._dealiasing = dealiasing
         self._variable = variable
         self._velocity = velocity
 
 
-class AdvectionDivergenceForm(Advection):
-    r"""Advection in divergence form.
+class AdvectionDivergenceFormVector(Advection):
+    r"""Advection of a vector in divergence form, $-\partial_j (q_i u_j)$.
 
-    The velocity advects itself, $-\partial_j (u_i u_j)$, and a scalar is advected as
-    $-\partial_j (u_j \theta)$.
+    When the variable is the velocity, it advects itself and is transformed once.
     """
 
     @override
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        velocity_spectral = state[self._velocity]
-        if self._variable == self._velocity:
-            flux_spectral = self._dealiasing.product(
-                MomentumFlux, velocity_spectral, velocity_spectral
-            )
-        else:
-            flux_spectral = self._dealiasing.product(
-                ScalarFlux, state[self._variable], velocity_spectral
-            )
+        flux_spectral = self._dealiasing.product(
+            Outer, state[self._variable], state[self._velocity]
+        )
+        return -Divergence(flux_spectral)
+
+
+class AdvectionDivergenceFormScalar(Advection):
+    r"""Advection of a scalar in divergence form, $-\partial_j (u_j \theta)$."""
+
+    @override
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
+        flux_spectral = self._dealiasing.product(
+            Multiply, state[self._variable], state[self._velocity]
+        )
         return -Divergence(flux_spectral)

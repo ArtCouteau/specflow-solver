@@ -18,7 +18,7 @@ from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum
 from specflow.simulation import Simulation
 from specflow.terms import (
-    AdvectionDivergenceForm,
+    AdvectionDivergenceFormVector,
     Diffusion,
     ForcingOrnsteinUhlenbeck,
 )
@@ -44,7 +44,9 @@ def make_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
 def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(0.05),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
         forcing,
     ]
     return Equation("velocity", terms, projection=Project)
@@ -81,9 +83,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     )
     requests: dict[str, Expression] = {
         "kinetic_energy": KineticEnergy(velocity),
-        "forcing_budget_spectrum": BudgetSpectrum(
-            velocity, forcing_spectral, Shells(mesh)
-        ),
+        "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral, Shells()),
         "proposed_time_step": Input("time_step"),
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}

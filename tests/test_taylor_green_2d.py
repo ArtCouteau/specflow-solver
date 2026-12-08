@@ -11,7 +11,7 @@ from specflow.graph.plan import evaluate
 from specflow.numerics.operations import Divergence, Project
 from specflow.physics import flows
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceForm, Diffusion
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 16
 LENGTH = 1.0
@@ -36,7 +36,9 @@ def run(scheme: type[RK4], time_step: float, end: float) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
     ]
     equation = Equation("velocity", terms, projection=Project)
     simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))

@@ -40,14 +40,14 @@ class Absolute(Operation):
 
 
 @dataclass(frozen=True)
-class SquaredMagnitude(Operation):
-    """The squared magnitude $|x|^2$, real."""
+class SquaredNormScalar(Operation):
+    """The squared norm $|f|^2$ of a scalar field, real."""
 
-    x: Expression
+    f: Expression
 
     @override
-    def compute(self, mesh: Mesh, x: torch.Tensor) -> torch.Tensor:
-        return x.abs().square_()
+    def compute(self, mesh: Mesh, f: torch.Tensor) -> torch.Tensor:
+        return f.abs().square_()
 
 
 @dataclass(frozen=True)
@@ -178,22 +178,8 @@ class ComponentSum(Operation):
 
 
 @dataclass(frozen=True)
-class NewComponentAxis(Operation):
-    """The field with a component axis of size 1 inserted before its spatial axes.
-
-    It broadcasts a scalar field over the components of a vector field.
-    """
-
-    f: Expression
-
-    @override
-    def compute(self, mesh: Mesh, f: torch.Tensor) -> torch.Tensor:
-        return f.unsqueeze(-mesh.dimension - 1)
-
-
-@dataclass(frozen=True)
-class SquaredNorm(Operation):
-    """The squared norm $|f_i|^2$, summed over the last component axis."""
+class SquaredNormVector(Operation):
+    """The squared norm $|f_i|^2$ of a vector field, summed over its component axis."""
 
     f: Expression
 

@@ -42,7 +42,7 @@ def energy_requests(mesh: Mesh) -> dict[str, Expression]:
     velocity = Input("velocity")
     return {
         "energy": KineticEnergy(velocity),
-        "spectrum": EnergySpectrum(velocity, Shells(mesh)),
+        "spectrum": EnergySpectrum(velocity, Shells()),
         "dissipation": DissipationRate(velocity, VISCOSITY),
     }
 

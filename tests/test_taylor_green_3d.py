@@ -21,7 +21,7 @@ from specflow.outputs import (
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceForm, Diffusion
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
@@ -77,7 +77,9 @@ def make_mesh(points: int, device: torch.device) -> Mesh:
 def make_equation(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
     ]
     return Equation("velocity", terms, projection=Project)
 
