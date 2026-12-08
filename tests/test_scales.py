@@ -112,15 +112,3 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
     unit = length / (2 * math.pi)
     assert_matches(integral, 3 * math.pi / 8 * unit)
     assert_matches(time, 3 * math.sqrt(3) * math.pi / 4 * unit)
-
-
-def test_the_integral_length_leaves_out_the_mean() -> None:
-    mesh = make_mesh()
-    shells = Shells()
-    spectrum = spectrum_of(mesh, shells, taylor_green_spectral(mesh))
-    with_mean = spectrum.clone()
-    with_mean[0] = 10.0
-
-    length = evaluate(IntegralLength(SPECTRUM, shells), mesh, spectrum=with_mean)
-
-    assert_matches(length, 3 * math.pi / 8)

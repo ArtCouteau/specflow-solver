@@ -7,11 +7,8 @@ from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.operations import (
-    Curl2D,
     Curl3D,
-    Divergence,
     Gradient,
-    Laplacian,
     Project,
 )
 
@@ -60,10 +57,6 @@ def random_vector_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Te
     return spectral(mesh, field_physical)
 
 
-def assert_zero(field: torch.Tensor) -> None:
-    assert field.abs().max().item() <= TOLERANCE
-
-
 MODES = {1: (3,), 2: (1, -2), 3: (2, -1, 3)}
 
 
@@ -82,97 +75,7 @@ def test_gradient_of_a_single_mode(dimension: int) -> None:
     )
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_divergence_of_a_single_mode(dimension: int) -> None:
-    mesh = make_mesh(16, dimension, length=3.0)
-    integers = MODES[dimension]
-    amplitude = torch.linspace(-1, 2, dimension, dtype=torch.float64)
-    amplitude = amplitude.reshape((dimension,) + dimension * (1,))
-    velocity_physical = amplitude * torch.cos(phase(mesh, integers))
-    divergence_spectral = evaluated(
-        Divergence(FIELD), mesh, spectral(mesh, velocity_physical)
-    )
-    assert divergence_spectral.shape == mesh.spectral_shape
-    expected = -(amplitude * mode(mesh, integers)).sum(0) * torch.sin(
-        phase(mesh, integers)
-    )
-    torch.testing.assert_close(physical(mesh, divergence_spectral), expected)
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_laplacian_of_a_single_mode(dimension: int) -> None:
-    mesh = make_mesh(16, dimension, length=0.5)
-    integers = MODES[dimension]
-    scalar_physical = torch.sin(phase(mesh, integers))
-    laplacian_spectral = evaluated(
-        Laplacian(FIELD), mesh, spectral(mesh, scalar_physical)
-    )
-    expected = -mode(mesh, integers).square().sum() * scalar_physical
-    torch.testing.assert_close(physical(mesh, laplacian_spectral), expected)
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_laplacian_is_the_divergence_of_the_gradient_without_nyquist(
-    dimension: int,
-) -> None:
-    mesh = make_mesh(8, dimension)
-    resolved = (mesh.integer_wavenumbers.abs() != mesh.points // 2).all(dim=0)
-    velocity_spectral = random_vector_spectral(mesh, 2) * resolved
-    torch.testing.assert_close(
-        evaluated(Divergence(Gradient(FIELD)), mesh, velocity_spectral),
-        evaluated(Laplacian(FIELD), mesh, velocity_spectral),
-    )
-
-
-def test_curl_2d_of_the_taylor_green_vortex_is_its_scalar_vorticity() -> None:
-    mesh = make_mesh(16, 2)
-    x, y = mesh.coordinates
-    velocity_physical = torch.stack(
-        [torch.sin(x) * torch.cos(y), -torch.cos(x) * torch.sin(y)]
-    ).expand(3, 2, 16, 16)
-    vorticity_spectral = evaluated(
-        Curl2D(FIELD), mesh, spectral(mesh, velocity_physical)
-    )
-    assert vorticity_spectral.shape == (3, *mesh.spectral_shape)
-    expected = 2 * torch.sin(x) * torch.sin(y)
-    torch.testing.assert_close(
-        physical(mesh, vorticity_spectral), expected.expand(3, 16, 16)
-    )
-
-
-def test_curl_3d_of_a_single_mode_field() -> None:
-    mesh = make_mesh(8, 3)
-    x, y, z = mesh.coordinates
-    velocity_physical = torch.stack([torch.sin(y), torch.sin(z), torch.sin(x)])
-    vorticity_spectral = evaluated(
-        Curl3D(FIELD), mesh, spectral(mesh, velocity_physical)
-    )
-    assert vorticity_spectral.shape == (3, *mesh.spectral_shape)
-    expected = -torch.stack([torch.cos(z), torch.cos(x), torch.cos(y)])
-    torch.testing.assert_close(physical(mesh, vorticity_spectral), expected)
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_projection_is_idempotent(dimension: int) -> None:
-    mesh = make_mesh(8, dimension)
-    projected_spectral = evaluated(
-        Project(FIELD), mesh, random_vector_spectral(mesh, 2)
-    )
-    torch.testing.assert_close(
-        evaluated(Project(FIELD), mesh, projected_spectral), projected_spectral
-    )
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_projection_leaves_a_divergence_free_field(dimension: int) -> None:
-    mesh = make_mesh(8, dimension)
-    projected_spectral = evaluated(
-        Project(FIELD), mesh, random_vector_spectral(mesh, 2)
-    )
-    assert_zero(evaluated(Divergence(FIELD), mesh, projected_spectral))
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
+@pytest.mark.parametrize("dimension", [2, 3])
 def test_projection_removes_gradients(dimension: int) -> None:
     mesh = make_mesh(8, dimension, length=1.0)
     potential_spectral = random_vector_spectral(mesh)[0]

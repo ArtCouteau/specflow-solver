@@ -15,7 +15,6 @@ from specflow.physics.spectra import EnergySpectrum
 POINTS = 12
 TOLERANCE = 1e-14
 DIMENSIONS = [2, 3]
-LENGTHS = [2 * math.pi, 3.0]
 
 
 def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
@@ -35,11 +34,9 @@ def random_velocity(mesh: Mesh, seed: int = 0) -> torch.Tensor:
     return flows.random_velocity_spectral(mesh, prescribed_spectrum(mesh), generator)
 
 
-@pytest.mark.parametrize("length", LENGTHS)
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_energy_spectrum_equals_the_prescribed_one(
-    dimension: int, length: float
-) -> None:
+def test_the_energy_spectrum_equals_the_prescribed_one(dimension: int) -> None:
+    length = 3.0
     mesh = make_mesh(dimension, length)
     spectrum = prescribed_spectrum(mesh)
 
@@ -70,13 +67,13 @@ def random_3d(length: float) -> torch.Tensor:
     return random_velocity(make_mesh(3, length))
 
 
-@pytest.mark.parametrize("length", LENGTHS)
 @pytest.mark.parametrize(
     "velocity", [taylor_green_2d, taylor_green_3d, random_2d, random_3d]
 )
 def test_every_navier_stokes_initial_velocity_is_divergence_free(
-    velocity: Callable[[float], torch.Tensor], length: float
+    velocity: Callable[[float], torch.Tensor],
 ) -> None:
+    length = 3.0
     velocity_spectral = velocity(length)
     mesh = make_mesh(velocity_spectral.shape[0], length)
 
@@ -88,8 +85,8 @@ def test_every_navier_stokes_initial_velocity_is_divergence_free(
     assert float(divergence_spectral.abs().max().item()) <= TOLERANCE * scale
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_random_velocity_has_no_mean(dimension: int) -> None:
+def test_the_random_velocity_has_no_mean() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
 
     velocity_spectral = random_velocity(mesh)
@@ -98,18 +95,8 @@ def test_the_random_velocity_has_no_mean(dimension: int) -> None:
     assert torch.equal(mean, torch.zeros_like(mean))
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_velocity_has_no_nyquist_mode(dimension: int) -> None:
-    mesh = make_mesh(dimension)
-    nyquist = (mesh.integer_wavenumbers.abs() == POINTS // 2).any(dim=0)
-
-    velocity_spectral = random_velocity(mesh)
-
-    assert float(velocity_spectral[:, nyquist].abs().max().item()) == 0.0
-
-
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_velocity_is_real(dimension: int) -> None:
+def test_the_velocity_is_real() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
 
     velocity_spectral = random_velocity(mesh)

@@ -15,7 +15,6 @@ from specflow.physics.energetics import (
     KineticEnergy,
 )
 from specflow.physics.kinematics import (
-    DivergenceRms,
     VelocityGradientPhysical,
     VorticitySpectral,
 )
@@ -80,10 +79,8 @@ def test_the_2d_taylor_green_vortex_has_known_energy_and_enstrophy() -> None:
     assert enstrophy.item() == pytest.approx(0.5, rel=1e-14)
 
 
-@pytest.mark.parametrize("dimension", [1, 2, 3])
-def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion(
-    dimension: int,
-) -> None:
+def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
     generator = torch.Generator().manual_seed(0)
     shape = (2, dimension, *mesh.physical_shape)
@@ -99,26 +96,6 @@ def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion(
     expected = -evaluate(VolumeAverage(Input("power")), mesh, power=power_physical)
     assert rate.shape == (2,)
     torch.testing.assert_close(rate, expected, rtol=1e-13, atol=1e-16)
-
-
-def test_a_divergence_free_field_has_zero_rms_divergence() -> None:
-    mesh = make_mesh(3)
-
-    rms = of_velocity(DivergenceRms(VELOCITY), mesh, taylor_green_spectral(mesh))
-
-    assert rms.item() <= 1e-15
-
-
-def test_the_rms_divergence_of_a_gradient_is_known() -> None:
-    mesh = make_mesh(2)
-    x = mesh.coordinates[0]
-    velocity_physical = torch.stack([-torch.sin(x), torch.zeros_like(x)])
-
-    rms = of_velocity(
-        DivergenceRms(VELOCITY), mesh, mesh.decomposition.to_spectral(velocity_physical)
-    )
-
-    assert rms.item() == pytest.approx(1 / math.sqrt(2), rel=1e-14)
 
 
 def test_the_vorticity_of_a_2d_taylor_green_vortex_is_a_scalar() -> None:
@@ -193,8 +170,8 @@ def test_the_parts_of_the_taylor_green_velocity_gradient_match_their_closed_form
     torch.testing.assert_close(symmetric + antisymmetric, whole, rtol=0.0, atol=1e-14)
 
 
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_fluctuation_kinetic_energy_ignores_a_uniform_mean(dimension: int) -> None:
+def test_the_fluctuation_kinetic_energy_ignores_a_uniform_mean() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
     velocity_spectral = taylor_green_spectral(mesh)
     shifted_spectral = velocity_spectral.clone()

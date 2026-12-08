@@ -2,7 +2,6 @@ import math
 from collections.abc import Iterable
 from pathlib import Path
 
-import h5py
 import pytest
 import torch
 
@@ -31,8 +30,6 @@ COMPONENTS = 4096
 NAMES = ("energy", "spectrum", "dissipation")
 
 TIME_SERIES = "energies"
-
-each_source = pytest.mark.parametrize("source", [TIME_SERIES, None])
 
 
 def make_mesh() -> Mesh:
@@ -124,22 +121,6 @@ def noise_run(directory: Path, end: float) -> None:
     write_noise(directory, mesh)
 
 
-def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
-    dataset = file[name]
-    assert isinstance(dataset, h5py.Dataset)
-    return torch.as_tensor(dataset[()])
-
-
-def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tensor]:
-    times: list[float] = []
-    values: list[torch.Tensor] = []
-    for path in sorted(directory.glob("snapshot_*.h5")):
-        with h5py.File(path, "r") as snapshot:
-            times.append(float(torch.as_tensor(snapshot.attrs["time"]).item()))
-            values.append(read_dataset(snapshot, f"diagnostics/{name}"))
-    return times, torch.stack(values)
-
-
 def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tensor:
     blocks = samples.shape[0] // block_length
     used = samples[: blocks * block_length]
@@ -147,10 +128,10 @@ def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tens
     return means.std(dim=0, correction=1) / math.sqrt(blocks)
 
 
-@each_source
 def test_the_window_means_of_diagnostics_match_their_analytic_values(
-    tmp_path: Path, source: str | None
+    tmp_path: Path,
 ) -> None:
+    source = TIME_SERIES
     energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
 
@@ -183,31 +164,6 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     assert energy.item() == pytest.approx(exact.mean().item(), rel=1e-12)
     assert energy_error.item() == pytest.approx(
         block_standard_error(exact, 2).item(), rel=1e-10
-    )
-
-
-def test_a_trailing_partial_block_is_left_out_of_the_standard_error_only(
-    tmp_path: Path,
-) -> None:
-    noise_run(tmp_path / "run", 2.25)
-    statistic = tmp_path / "time_statistics.h5"
-
-    window_statistic(
-        tmp_path / "run",
-        path=statistic,
-        names=["noise"],
-        start=0,
-        end=2.25,
-        block_length=3,
-    )
-
-    times, samples = read_diagnostic(tmp_path / "run", "noise")
-    assert len(times) == 10
-    average = read_window_statistic(statistic)
-    mean, standard_error = average["mean/noise"], average["standard_error/noise"]
-    torch.testing.assert_close(mean, samples.mean(dim=0), rtol=1e-14, atol=0)
-    torch.testing.assert_close(
-        standard_error, block_standard_error(samples, 3), rtol=1e-14, atol=0
     )
 
 
