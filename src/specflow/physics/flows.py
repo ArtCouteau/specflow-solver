@@ -9,7 +9,7 @@ from specflow.graph.expressions import Leaf
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.spectral import Project
-from specflow.numerics.shells import ShellValueAtModes, ShellWavenumbers
+from specflow.numerics.shells import ShellBroadcast, ShellWavenumbers
 from specflow.physics.spectra import EnergySpectrum
 
 
@@ -87,5 +87,5 @@ def random_velocity_spectral(
     if starved:
         raise ValueError(f"spectrum is positive on shells without energy: {starved}")
     gains = spectrum.div(current.masked_fill(current == 0, 1.0)).sqrt_()
-    gains_spectral = evaluate(ShellValueAtModes(Leaf("gains", gains)), mesh)
+    gains_spectral = evaluate(ShellBroadcast(Leaf("gains", gains)), mesh)
     return velocity_spectral.mul_(gains_spectral)

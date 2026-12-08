@@ -102,8 +102,8 @@ class ShellCounts(Operation):
 
 
 @dataclass(frozen=True)
-class ShellValueAtModes(Operation):
-    r"""The value $B(\kappa_m)$ of a spectrum at each local wavenumber of shell $m$."""
+class ShellBroadcast(Operation):
+    r"""The spectrum broadcast to its modes: $B(\kappa_m)$ at each mode of shell $m$."""
 
     spectrum: Expression
 
