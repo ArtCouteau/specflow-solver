@@ -206,12 +206,7 @@ def main() -> None:
     equation = Equation(VELOCITY, [diffusion, advection, forcing], projection=Project)
     budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
     integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
-    simulation = Simulation(
-        mesh,
-        [equation],
-        integrator,
-        stochastic_processes=[forcing.stochastic_process],
-    )
+    simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     time_series = requests(state, equation, budget_terms, viscosity)
     outputs = Outputs(

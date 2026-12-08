@@ -15,7 +15,6 @@ from specflow.mesh import Mesh
 
 LANDING_TOLERANCE = 1e-10
 GIVEN = "time_step"
-RESTORED = "snapshot"
 GROWTH = "max_growth"
 
 
@@ -50,7 +49,7 @@ class Integrator(ABC):
             )
         names = [limiter.name for limiter in limiters]
         for name in names:
-            if names.count(name) > 1 or name in (GIVEN, RESTORED, GROWTH):
+            if names.count(name) > 1 or name in (GIVEN, GROWTH):
                 raise ValueError(f"limiter name {name!r} is used twice or reserved")
         self.initial_time_step = time_step
         self.limiters = tuple(limiters)
@@ -107,12 +106,6 @@ class Integrator(ABC):
             self._hold(proposed, proposed_by)
         return self.time_step
 
-    def restore(self, proposed: float) -> None:
-        """Hold a proposed time step, such as one a snapshot saved."""
-        Integrator._check_time_step(proposed)
-        self.proposed_time_step.tensor.fill_(proposed)
-        self._proposed_by = RESTORED
-
     @abstractmethod
     def advanced(
         self,
@@ -155,8 +148,8 @@ class Integrator(ABC):
     def proposed_by(self) -> str:
         """What set the proposal: a limiter's name or a reserved name.
 
-        The reserved names are ``max_growth``, ``time_step`` (the first time step
-        given to ``setup``) and ``snapshot`` (a proposal held by ``restore``).
+        The reserved names are ``max_growth`` and ``time_step`` (the first time
+        step given to ``setup``).
         """
         return self._proposed_by
 
@@ -179,5 +172,6 @@ class Integrator(ABC):
         self._rates = rates
 
     def _hold(self, proposed: float, proposed_by: str) -> None:
-        self.restore(proposed)
+        Integrator._check_time_step(proposed)
+        self.proposed_time_step.tensor.fill_(proposed)
         self._proposed_by = proposed_by

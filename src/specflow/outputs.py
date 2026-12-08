@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from specflow.graph.expressions import Expression
+from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 from specflow.snapshots import (
@@ -163,6 +163,11 @@ class OutputWriter:
         self._plans = plans
         self._index = index
         self._commit = commit
+
+    @property
+    def captures(self) -> frozenset[Capture]:
+        """The captures the plans of the requests read."""
+        return frozenset().union(*(plan.captures for plan in self._plans.values()))
 
     def sample(
         self,

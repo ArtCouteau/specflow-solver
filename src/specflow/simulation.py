@@ -14,8 +14,9 @@ from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, OutputWriter, SavedProcesses
-from specflow.physics.stochastic import StochasticProcess, check_keys
+from specflow.outputs import Outputs, OutputWriter
+from specflow.physics.stochastic import stochastic_processes_read_by
+from specflow.snapshots import Snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +34,15 @@ class _StartingPoint:
     time: float
     step: int
     time_step: float
-    saved: SavedProcesses | None
+    snapshot: Snapshot | None
 
 
 class Simulation:
     """Equations advanced by an integrator, which owns its time-step limiters.
 
     The simulation builds its ``state`` from its equations' variables; the
-    requests of its outputs are built on it.
+    requests of its outputs are built on it. A run advances the stochastic
+    processes that the integrator's plans and the outputs' plans read.
     """
 
     def __init__(
@@ -48,14 +50,11 @@ class Simulation:
         mesh: Mesh,
         equations: Sequence[Equation],
         integrator: Integrator,
-        stochastic_processes: Sequence[StochasticProcess] = (),
     ) -> None:
         self.mesh = mesh
         self.equations = tuple(equations)
         self.integrator = integrator
-        self.stochastic_processes = tuple(stochastic_processes)
         self.state = State(mesh, self._check_variables())
-        self._check_process_names()
         self._check_linear_operators()
 
     def run(
@@ -85,13 +84,8 @@ class Simulation:
         Simulation._check_end(snapshot.time, end)
         values = snapshot.values(self.state)
         self._check_values(values)
-        self._check_saved(snapshot.stochastic_processes)
         start = _StartingPoint(
-            values,
-            snapshot.time,
-            snapshot.step,
-            snapshot.time_step,
-            snapshot.stochastic_processes,
+            values, snapshot.time, snapshot.step, snapshot.time_step, snapshot
         )
         self._integrate(start, end, outputs)
 
@@ -105,17 +99,6 @@ class Simulation:
             variables.append(equation.variable)
         return tuple(variables)
 
-    def _check_process_names(self) -> None:
-        names: set[str] = set()
-        for process in self.stochastic_processes:
-            if process.name in names:
-                raise ValueError(f"stochastic process name {process.name!r} used twice")
-            names.add(process.name)
-            if process.name in self.state:
-                raise ValueError(
-                    f"stochastic process {process.name!r} is named like a variable"
-                )
-
     def _check_linear_operators(self) -> None:
         operators = {e.variable: e.linear_operator() for e in self.equations}
         plan = Plan(
@@ -127,13 +110,6 @@ class Simulation:
                 "a linear operator reads only geometry and constants, not "
                 f"{', '.join(names)}"
             )
-
-    def _check_saved(self, saved: SavedProcesses) -> None:
-        names = {process.name for process in self.stochastic_processes}
-        check_keys(saved.keys(), names, "the latest snapshot", "stochastic processes")
-
-    def _saved(self) -> dict[str, Mapping[str, torch.Tensor]]:
-        return {process.name: process.saved for process in self.stochastic_processes}
 
     def _check_values(self, values: Mapping[str, torch.Tensor]) -> None:
         for variable in self.state.variables:
@@ -163,26 +139,10 @@ class Simulation:
         self, start: _StartingPoint, end: float, outputs: Outputs | None
     ) -> None:
         integrator = self.integrator
-        resumed = start.saved is not None
-        for process in self.stochastic_processes:
-            if start.saved is None:
-                process.start()
-            else:
-                process.resume(start.saved[process.name])
+        resumed = start.snapshot is not None
         values = start.values
         time, step = start.time, start.step
         integrator.setup(self.mesh, self.equations, self.state, start.time_step)
-        owned = {
-            *(p.capture for p in self.stochastic_processes),
-            integrator.time_step_taken,
-            integrator.proposed_time_step,
-        }
-        foreign = sorted(capture.name for capture in integrator.captures - owned)
-        if foreign:
-            raise ValueError(
-                "the integrator's plans read captures the run does not own: "
-                f"{', '.join(foreign)}"
-            )
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
@@ -194,6 +154,15 @@ class Simulation:
             )
             due = {stop.samples for stop in stops}
             writer = outputs.open(self.mesh, due, values, resumed)
+        captures = integrator.captures
+        if writer is not None:
+            captures |= writer.captures
+        processes = stochastic_processes_read_by(captures)
+        if start.snapshot is None:
+            for process in processes:
+                process.start()
+        else:
+            start.snapshot.resume_processes(processes)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
             while time < stop.time:
@@ -204,7 +173,7 @@ class Simulation:
                     taken, time = proposed, time + proposed
                 with Simulation._naming_step(step + 1):
                     values = integrator.step(values, taken, time)
-                    for process in self.stochastic_processes:
+                    for process in processes:
                         process.advance(taken)
                     integrator.propose_time_step(values)
                 step += 1
@@ -214,7 +183,8 @@ class Simulation:
             if writer is not None and stop.snapshot:
                 proposed = integrator.time_step
                 variables = {name: values[name] for name in self.state.variables}
-                writer.write(variables, self._saved(), time, step, proposed)
+                saved = {process.name: process.saved for process in processes}
+                writer.write(variables, saved, time, step, proposed)
                 wall = clock.perf_counter()
                 limits = "".join(
                     f"{name} {limit.value:.3g}, "

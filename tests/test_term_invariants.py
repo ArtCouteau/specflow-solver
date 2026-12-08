@@ -108,12 +108,7 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
     counter = Counter()
     terms = [Counted(counter) for _ in range(readers)]
     equation = Equation("scalar", terms)
-    simulation = Simulation(
-        mesh,
-        [equation],
-        IFRK4(TIME_STEP),
-        stochastic_processes=[counter],
-    )
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
     zeros = torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)
 
     outputs = Outputs(tmp_path, 1.0)
