@@ -3,7 +3,7 @@ import math
 import torch
 
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, RK4, FixedTimeStep
+from specflow.integrators import IFRK4, RK4, FixedTimeStep, Integrator
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.graph.expressions import Input
@@ -32,7 +32,7 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
     return math.sqrt(mesh.decomposition.sum(squares).sum().item())
 
 
-def run(scheme: type[RK4], time_step: float, end: float) -> tuple[float, float]:
+def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
         Diffusion(VISCOSITY),

@@ -5,6 +5,7 @@ from typing import override
 import torch
 
 from specflow.equation import Equation
+from specflow.graph import total
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
@@ -66,6 +67,17 @@ def test_contributions_sum_to_the_tendency() -> None:
         evaluate(nonlinear, mesh, **inputs),
         evaluate(source.contribution(state, time), mesh, **inputs),
     )
+
+
+def test_the_total_of_expressions_is_their_sum_and_zero_when_empty() -> None:
+    mesh = make_mesh(8, 1)
+    inputs = {name: random_spectral(mesh, seed=seed) for seed, name in enumerate("abc")}
+    expressions = [Input("a"), 2.0 * Input("b"), Input("c") ** 2]
+
+    total_value = evaluate(total(expressions), mesh, **inputs)
+    expected = inputs["a"] + 2.0 * inputs["b"] + inputs["c"] ** 2
+    assert_close(total_value, expected)
+    assert_close(evaluate(total([]), mesh), torch.zeros((), dtype=mesh.dtype))
 
 
 def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() -> None:

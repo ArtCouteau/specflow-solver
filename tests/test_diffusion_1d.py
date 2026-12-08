@@ -3,7 +3,7 @@ import math
 import torch
 
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, RK4, FixedTimeStep
+from specflow.integrators import IFRK4, RK4, FixedTimeStep, Integrator
 from specflow.mesh import Mesh
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -27,7 +27,7 @@ def norm(field_spectral: torch.Tensor) -> float:
     return field_spectral.abs().square().sum().sqrt().item()
 
 
-def run(scheme: type[RK4], time_step: float, end: float) -> float:
+def run(scheme: type[Integrator], time_step: float, end: float) -> float:
     mesh = make_mesh()
     equation = Equation("scalar", [Diffusion(DIFFUSIVITY)])
     simulation = Simulation(mesh, [equation], scheme(FixedTimeStep(time_step)))
@@ -37,6 +37,11 @@ def run(scheme: type[RK4], time_step: float, end: float) -> float:
 
     expected_spectral = exact_spectral(mesh, end)
     return norm(final["scalar"] - expected_spectral) / norm(expected_spectral)
+
+
+def test_ifrk4_is_an_integrator_but_not_an_rk4() -> None:
+    assert issubclass(IFRK4, Integrator)
+    assert not issubclass(IFRK4, RK4)
 
 
 def test_ifrk4_is_exact_to_round_off() -> None:
