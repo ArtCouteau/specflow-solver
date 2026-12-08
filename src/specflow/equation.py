@@ -1,9 +1,8 @@
 """The evolution law of one variable: a sum of terms, optionally projected."""
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from specflow.graph.expressions import Constant, Expression
-from specflow.physics.stochastic import StochasticProcess
 from specflow.terms import NonlinearTerm, Term
 
 type Projection = Callable[[Expression], Expression]
@@ -12,7 +11,6 @@ type Projection = Callable[[Expression], Expression]
 class Equation:
     """The tendency of one variable: its linear operator plus its nonlinear tendency.
 
-    ``stochastic_processes`` lists once each stochastic process the terms read.
     ``projection`` builds the projection of an expression, such as ``Project``. Only
     the nonlinear tendency and the contributions are projected; the linear operator
     commutes with the projection. Each method builds expressions: ``state`` holds the
@@ -30,11 +28,6 @@ class Equation:
         self.projection = projection
         self._linear_terms = [t for t in self.terms if not isinstance(t, NonlinearTerm)]
         self._nonlinear_terms = [t for t in self.terms if isinstance(t, NonlinearTerm)]
-        self.stochastic_processes = unique_processes(
-            process
-            for term in self._nonlinear_terms
-            for process in term.stochastic_processes
-        )
 
     def linear_operator(self) -> Expression:
         """Return the sum of the linear terms' multipliers, zero without any."""
@@ -78,16 +71,6 @@ class Equation:
         if self.projection is None:
             return expression
         return self.projection(expression)
-
-
-def unique_processes(
-    processes: Iterable[StochasticProcess],
-) -> tuple[StochasticProcess, ...]:
-    """Keep each stochastic process once, in order of first appearance."""
-    unique: dict[int, StochasticProcess] = {}
-    for process in processes:
-        unique.setdefault(id(process), process)
-    return tuple(unique.values())
 
 
 def _sum(expressions: Sequence[Expression]) -> Expression:

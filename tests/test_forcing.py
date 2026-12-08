@@ -12,7 +12,6 @@ from specflow.numerics.operations import Divergence, Project
 from specflow.numerics.shells import Shells, ShellIntegral
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
-from specflow.physics.stochastic import StochasticProcess
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
@@ -45,9 +44,11 @@ def largest_wavenumber(mesh: Mesh) -> float:
 
 
 def make_forcing(mesh: Mesh, seed: int = SEED) -> ForcingOrnsteinUhlenbeck:
-    return ForcingOrnsteinUhlenbeck(
+    forcing = ForcingOrnsteinUhlenbeck(
         mesh, CORRELATION_TIME, AMPLITUDE, largest_wavenumber(mesh), seed
     )
+    forcing.stochastic_process.start()
+    return forcing
 
 
 def forced_modes(mesh: Mesh) -> torch.Tensor:
@@ -79,12 +80,7 @@ def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equat
 
 def contribution(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> torch.Tensor:
     expression = forcing.contribution({}, Input("time"))
-    return evaluate(expression, mesh, forcing=process(forcing).values)
-
-
-def process(forcing: ForcingOrnsteinUhlenbeck) -> StochasticProcess:
-    (only,) = forcing.stochastic_processes
-    return only
+    return evaluate(expression, mesh, forcing=forcing.stochastic_process.values)
 
 
 @pytest.mark.parametrize("length", LENGTHS)
@@ -109,7 +105,7 @@ def test_the_contribution_is_zero_outside_the_forced_modes(
 def test_the_contribution_is_solenoidal_and_real(dimension: int, length: float) -> None:
     mesh = make_mesh(dimension, length)
     forcing = make_forcing(mesh)
-    process(forcing).advance(0.1)
+    forcing.stochastic_process.advance(0.1)
 
     forcing_spectral = contribution(mesh, forcing)
 
@@ -157,13 +153,16 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     shells = Shells()
     velocity_spectral = random_velocity_spectral(mesh)
     forcing = make_forcing(mesh)
-    process(forcing).advance(0.1)
+    forcing.stochastic_process.advance(0.1)
     equation = forced_navier_stokes(mesh, forcing)
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
     nonlinear = equation.nonlinear_tendency(state, time)
     tendency = nonlinear + equation.linear_operator() * velocity
-    inputs = {"velocity": velocity_spectral, "forcing": process(forcing).values}
+    inputs = {
+        "velocity": velocity_spectral,
+        "forcing": forcing.stochastic_process.values,
+    }
 
     names = ("diffusion", "advection", "forcing")
     budgets = {
@@ -194,7 +193,7 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(
     for seed in range(draws):
         forcing = make_forcing(mesh, seed)
         if time_step is not None:
-            process(forcing).advance(time_step)
+            forcing.stochastic_process.advance(time_step)
         force = Input("force")
         energy = evaluate(KineticEnergy(force), mesh, force=contribution(mesh, forcing))
         samples[seed] = 2 * energy
@@ -215,7 +214,7 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
         forcing = make_forcing(mesh, seed)
         before = contribution(mesh, forcing)
         for _ in range(substeps):
-            process(forcing).advance(lag / substeps)
+            forcing.stochastic_process.advance(lag / substeps)
         after = contribution(mesh, forcing)
         budget = BudgetSpectrum(Input("before"), Input("after"), shells)
         rate = evaluate(ShellIntegral(budget, shells), mesh, before=before, after=after)

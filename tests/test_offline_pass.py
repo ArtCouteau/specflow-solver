@@ -54,9 +54,19 @@ def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
 
 
 def forced_run(
-    mesh: Mesh, equation: Equation, outputs: Outputs | None, end: float = 0.3
+    mesh: Mesh,
+    equation: Equation,
+    forcing: ForcingOrnsteinUhlenbeck,
+    outputs: Outputs | None,
+    end: float = 0.3,
 ) -> dict[str, torch.Tensor]:
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(0.05)), outputs)
+    simulation = Simulation(
+        mesh,
+        [equation],
+        IFRK4(FixedTimeStep(0.05)),
+        outputs,
+        stochastic_processes=[forcing.stochastic_process],
+    )
     velocity_physical = flows.taylor_green_2d_physical(mesh, 0.05, 0)
     initial = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
     return simulation.run(initial, end)
@@ -78,7 +88,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         "proposed_time_step": Input("time_step"),
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}
-    forced_run(mesh, equation, Outputs(tmp_path, 0.1, time_series))
+    forced_run(mesh, equation, forcing, Outputs(tmp_path, 0.1, time_series))
     online = read_time_series(tmp_path)
     plan = Plan(requests, mesh, name="offline")
 

@@ -8,7 +8,7 @@ step, and stores what ``saved`` returns in each snapshot.
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from typing import override
 
 import torch
@@ -51,17 +51,16 @@ class StochasticProcess(ABC):
         """Set the values and the generator from what ``saved`` returned, copying them.
 
         Raises:
-            ValueError: A key is missing or unexpected, the values have another
+            ValueError: Keys are missing or unexpected, the values have another
                 shape, or the generator state is not a ``torch.uint8`` state of
                 the generator's size.
         """
-        expected = {"values", "generator"}
-        for key in sorted(expected - saved.keys()):
-            raise ValueError(f"stochastic process {self.name!r} is missing {key!r}")
-        for key in sorted(saved.keys() - expected):
-            raise ValueError(
-                f"stochastic process {self.name!r} holds the unexpected key {key!r}"
-            )
+        check_keys(
+            saved.keys(),
+            {"values", "generator"},
+            f"stochastic process {self.name!r}",
+            "keys",
+        )
         values = saved["values"]
         if values.shape != self.values.shape:
             raise ValueError(
@@ -133,7 +132,6 @@ class OrnsteinUhlenbeckProcess(StochasticProcess):
         super().__init__(name, numel, dtype, seed)
         self._correlation_time = correlation_time
         self._deviation = deviation
-        self.start()
 
     @override
     def advance(self, time_step: float) -> None:
@@ -145,3 +143,22 @@ class OrnsteinUhlenbeckProcess(StochasticProcess):
     @override
     def _draw_initial(self) -> None:
         self.values.copy_(self._normal()).mul_(self._deviation)
+
+
+def check_keys(keys: Set[str], expected: Set[str], owner: str, noun: str) -> None:
+    """Check that ``keys`` are ``expected``, naming every missing and unexpected key.
+
+    Raises:
+        ValueError: Keys are missing or unexpected.
+    """
+    problems: list[str] = []
+    missing = sorted(expected - keys)
+    if missing:
+        problems.append(f"misses the {noun} {', '.join(map(repr, missing))}")
+    unexpected = sorted(keys - expected)
+    if unexpected:
+        problems.append(
+            f"holds the unexpected {noun} {', '.join(map(repr, unexpected))}"
+        )
+    if problems:
+        raise ValueError(f"{owner} {' and '.join(problems)}")

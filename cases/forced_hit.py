@@ -248,7 +248,13 @@ def main() -> None:
         },
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
+    simulation = Simulation(
+        mesh,
+        [equation],
+        IFRK4(controller),
+        outputs,
+        stochastic_processes=[forcing.stochastic_process],
+    )
     if arguments.resume:
         simulation.resume(END)
     else:

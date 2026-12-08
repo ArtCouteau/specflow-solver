@@ -84,13 +84,14 @@ from specflow.terms import (
     ForcingOrnsteinUhlenbeck,
     NonlinearTerm,
 )
-from specflow.terms.forcing import ShapedForcing
+from specflow.terms.forcing import ForcedModes, ShapedForcing
 
 POINTS = 12
 LENGTH = 2 * math.pi
 TOLERANCE = 1e-12
 TIME_STEP = 0.25
 SEED = 3
+LARGEST_FORCED_WAVENUMBER = 2.0
 
 type Build = Callable[[Mesh], Expression]
 
@@ -119,11 +120,17 @@ def scalar_advection(mesh: Mesh) -> AdvectionDivergenceFormScalar:
 
 
 def forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
-    return ForcingOrnsteinUhlenbeck(mesh, 0.5, 0.7, 2.0, SEED)
+    return ForcingOrnsteinUhlenbeck(mesh, 0.5, 0.7, LARGEST_FORCED_WAVENUMBER, SEED)
 
 
-def navier_stokes(mesh: Mesh) -> Equation:
-    terms = [Diffusion(0.05), advection(mesh), forcing(mesh)]
+def started_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
+    term = forcing(mesh)
+    term.stochastic_process.start()
+    return term
+
+
+def navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
+    terms = [Diffusion(0.05), advection(mesh), forcing]
     return Equation("velocity", terms, projection=Project)
 
 
@@ -137,7 +144,7 @@ def operands(mesh: Mesh) -> dict[str, torch.Tensor]:
     gradient_physical = evaluate(
         ToPhysical(Gradient(VELOCITY)), mesh, velocity=velocity_spectral
     )
-    (process,) = forcing(make_mesh()).stochastic_processes
+    process = started_forcing(make_mesh()).stochastic_process
     generator = torch.Generator().manual_seed(1)
     return {
         "velocity": velocity_spectral,
@@ -224,13 +231,40 @@ OPERATIONS: dict[str, tuple[int, Build]] = {
     "without shell zero": (3, lambda mesh: WithoutShellZero(SPECTRUM)),
     "shell wavenumbers": (3, lambda mesh: ShellWavenumbers(Shells())),
     "shell counts": (3, lambda mesh: ShellCounts(Shells())),
-    "shaped forcing": (3, lambda mesh: ShapedForcing(Input("values"), forcing(mesh))),
+    "shaped forcing": (
+        3,
+        lambda mesh: ShapedForcing(
+            Input("values"), ForcedModes(mesh, LARGEST_FORCED_WAVENUMBER)
+        ),
+    ),
 }
 
-TERMS: dict[str, Callable[[Mesh], NonlinearTerm]] = {
-    "advection": advection,
-    "scalar advection": scalar_advection,
-    "forcing": forcing,
+type BuildTerm = Callable[[Mesh], tuple[NonlinearTerm, Sequence[StochasticProcess]]]
+
+
+def advection_and_processes(
+    mesh: Mesh,
+) -> tuple[NonlinearTerm, Sequence[StochasticProcess]]:
+    return advection(mesh), ()
+
+
+def scalar_advection_and_processes(
+    mesh: Mesh,
+) -> tuple[NonlinearTerm, Sequence[StochasticProcess]]:
+    return scalar_advection(mesh), ()
+
+
+def forcing_and_processes(
+    mesh: Mesh,
+) -> tuple[NonlinearTerm, Sequence[StochasticProcess]]:
+    term = started_forcing(mesh)
+    return term, (term.stochastic_process,)
+
+
+TERMS: dict[str, BuildTerm] = {
+    "advection": advection_and_processes,
+    "scalar advection": scalar_advection_and_processes,
+    "forcing": forcing_and_processes,
 }
 
 DERIVATIVES: dict[str, Callable[[Expression], Expression]] = {
@@ -256,11 +290,11 @@ def test_no_operation_modifies_its_operands(name: str) -> None:
 @pytest.mark.parametrize("name", TERMS)
 def test_no_term_modifies_the_state(name: str) -> None:
     mesh = make_mesh()
-    term = TERMS[name](mesh)
+    term, processes = TERMS[name](mesh)
     velocity_spectral = random_velocity_spectral(mesh)
     scalar_spectral = random_velocity_spectral(mesh, seed=1)[0]
     originals = velocity_spectral.clone(), scalar_spectral.clone()
-    values = {p.name: p.values for p in term.stochastic_processes}
+    values = {p.name: p.values for p in processes}
 
     state = {"velocity": VELOCITY, "scalar": SCALAR}
     contribution = term.contribution(state, Input("time"))
@@ -281,7 +315,13 @@ def test_no_run_modifies_its_initial_state() -> None:
     mesh = make_mesh()
     velocity_spectral = random_velocity_spectral(mesh)
     original = velocity_spectral.clone()
-    simulation = Simulation(mesh, [navier_stokes(mesh)], IFRK4(FixedTimeStep(0.05)))
+    term = forcing(mesh)
+    simulation = Simulation(
+        mesh,
+        [navier_stokes(mesh, term)],
+        IFRK4(FixedTimeStep(0.05)),
+        stochastic_processes=[term.stochastic_process],
+    )
 
     simulation.run({"velocity": velocity_spectral}, 0.1)
 
@@ -378,11 +418,6 @@ class Counted(NonlinearTerm):
     def __init__(self, counter: Counter) -> None:
         self._counter = counter
 
-    @property
-    @override
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        return (self._counter,)
-
     @override
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
@@ -398,7 +433,12 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
     counter = Counter()
     terms = [Counted(counter) for _ in range(readers)]
     equation = Equation("scalar", terms)
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)))
+    simulation = Simulation(
+        mesh,
+        [equation],
+        IFRK4(FixedTimeStep(TIME_STEP)),
+        stochastic_processes=[counter],
+    )
     initial = {"scalar": torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)}
 
     final = simulation.run(initial, 1.0)
@@ -410,8 +450,8 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
 
 def test_the_forcing_is_frozen_over_the_stages_of_a_step() -> None:
     mesh = make_mesh()
-    term = forcing(mesh)
-    (process,) = term.stochastic_processes
+    term = started_forcing(mesh)
+    process = term.stochastic_process
     contribution = term.contribution({}, Input("time"))
 
     def evaluated(time: float) -> torch.Tensor:
