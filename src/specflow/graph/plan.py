@@ -68,7 +68,8 @@ class Plan:
         """Return the tensor of each request from the arguments' values, by name.
 
         A missing argument is refused, and the values the plan does not read are
-        ignored. Each capture is read as it is now.
+        ignored. Each capture is read as it is now. A request computed when the
+        plan was built is returned as a copy.
         """
         missing = sorted(self.arguments - values.keys())
         if missing:
@@ -88,7 +89,12 @@ class Plan:
                 computed[index] = node.compute(self._mesh, **operands)
             for freed in self._frees[index]:
                 del computed[freed]
-        return {request: computed[index] for request, index in self._outputs.items()}
+        return {
+            request: computed[index].clone()
+            if index in self._folded
+            else computed[index]
+            for request, index in self._outputs.items()
+        }
 
     def description(self) -> str:
         """Return the table of the nodes, with what built them, outputs and frees."""

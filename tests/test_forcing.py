@@ -134,7 +134,7 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     forcing.stochastic_process.advance(0.1)
     equation = forced_navier_stokes(mesh, forcing)
     state = State(mesh, ["velocity"])
-    values = state.populate(time=0.0, velocity=velocity_spectral)
+    values = state.populate({"velocity": velocity_spectral}, 0.0)
     velocity, time = state["velocity"], state["time"]
     nonlinear = equation.nonlinear_tendency(state, time)
     tendency = nonlinear + equation.linear_operator() * velocity

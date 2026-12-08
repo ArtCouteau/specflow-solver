@@ -71,7 +71,7 @@ def contribution(
     symbols = State(mesh, state)
     (term,) = equation.terms
     expression = equation.contribution(term, symbols, symbols["time"])
-    return evaluate(expression, mesh, symbols.populate(time=0.0, **state))
+    return evaluate(expression, mesh, symbols.populate(state, 0.0))
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:

@@ -88,13 +88,14 @@ class Outputs:
         """Return the writer of a run, checking the directory and every request.
 
         The requests may read only the arguments of ``values``, the run's first.
+        Besides the sets of time series due, the writer plans all of them at once.
         """
         series = {
             name: _SeriesWriter(self.path / f"{name}.h5", time_series)
             for name, time_series in self.time_series.items()
         }
         sets = {frozenset(names) for names in due if names}
-        if resumed:
+        if series:
             sets.add(frozenset(series))
         plans = {names: self._plan(names, mesh) for names in sets}
         for plan in plans.values():
@@ -107,14 +108,6 @@ class Outputs:
         indices = snapshot_indices(self.path)
         commit = code_commit()
         if resumed:
-            with h5py.File(latest_snapshot_path(self.path), "r") as snapshot:
-                latest_step = int(read_number(snapshot.attrs, "step"))
-            results = plans[frozenset(series)].evaluate(values)
-            for writer in series.values():
-                writer.check(results)
-            if mesh.decomposition.rank == 0:
-                for writer in series.values():
-                    writer.cut_back(latest_step)
             return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1, commit)
         if indices:
             raise FileExistsError(
@@ -168,6 +161,21 @@ class OutputWriter:
     def captures(self) -> frozenset[Capture]:
         """The captures the plans of the requests read."""
         return frozenset().union(*(plan.captures for plan in self._plans.values()))
+
+    def resume(self, values: Mapping[str, torch.Tensor]) -> None:
+        """Check the time series at the first ``values`` of a resumed run.
+
+        Their rows after the latest snapshot are cut off.
+        """
+        with h5py.File(latest_snapshot_path(self._path), "r") as snapshot:
+            latest_step = int(read_number(snapshot.attrs, "step"))
+        if self._series:
+            results = self._plans[frozenset(self._series)].evaluate(values)
+            for writer in self._series.values():
+                writer.check(results)
+        if self._mesh.decomposition.rank == 0:
+            for writer in self._series.values():
+                writer.cut_back(latest_step)
 
     def sample(
         self,

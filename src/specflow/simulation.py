@@ -15,7 +15,7 @@ from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, OutputWriter
-from specflow.physics.stochastic import stochastic_processes_read_by
+from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
 from specflow.snapshots import Snapshot
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,6 @@ class _StartingPoint:
     values: dict[str, torch.Tensor]
     time: float
     step: int
-    time_step: float
     snapshot: Snapshot | None
 
 
@@ -62,32 +61,29 @@ class Simulation:
         initial: Mapping[str, torch.Tensor],
         end: float,
         outputs: Outputs | None = None,
-    ) -> None:
+    ) -> dict[str, torch.Tensor]:
         """Integrate from the initial variables, at time 0, to ``end``.
 
-        The tensors given are left untouched; ``outputs`` is how a run is seen.
+        The tensors given are left untouched. Return the values at ``end``.
         """
         Simulation._check_end(0.0, end)
-        values = self.state.populate(time=0.0, **initial)
+        values = self.state.populate(initial, 0.0)
         self._check_values(values)
-        first_time_step = self.integrator.initial_time_step
-        start = _StartingPoint(values, 0.0, 0, first_time_step, None)
-        self._integrate(start, end, outputs)
+        return self._integrate(_StartingPoint(values, 0.0, 0, None), end, outputs)
 
-    def resume(self, end: float, outputs: Outputs) -> None:
+    def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
         """Integrate from the latest snapshot of ``outputs`` to ``end``.
 
-        The variables, the stochastic processes, the step count and the proposed
-        time step are restored from that snapshot.
+        The variables, the stochastic processes and the step count are restored
+        from that snapshot, and so is the proposed time step if the integrator
+        has limiters. Return the values at ``end``.
         """
         snapshot = outputs.latest_snapshot(self.mesh)
         Simulation._check_end(snapshot.time, end)
         values = snapshot.values(self.state)
         self._check_values(values)
-        start = _StartingPoint(
-            values, snapshot.time, snapshot.step, snapshot.time_step, snapshot
-        )
-        self._integrate(start, end, outputs)
+        start = _StartingPoint(values, snapshot.time, snapshot.step, snapshot)
+        return self._integrate(start, end, outputs)
 
     def _check_variables(self) -> tuple[str, ...]:
         variables: list[str] = []
@@ -137,12 +133,13 @@ class Simulation:
     @torch.inference_mode()
     def _integrate(
         self, start: _StartingPoint, end: float, outputs: Outputs | None
-    ) -> None:
+    ) -> dict[str, torch.Tensor]:
         integrator = self.integrator
-        resumed = start.snapshot is not None
+        snapshot = start.snapshot
+        resumed = snapshot is not None
         values = start.values
         time, step = start.time, start.step
-        integrator.setup(self.mesh, self.equations, self.state, start.time_step)
+        integrator.setup(self.mesh, self.equations, self.state)
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
@@ -158,11 +155,21 @@ class Simulation:
         if writer is not None:
             captures |= writer.captures
         processes = stochastic_processes_read_by(captures)
-        if start.snapshot is None:
+        if snapshot is None:
             for process in processes:
                 process.start()
         else:
-            start.snapshot.resume_processes(processes)
+            check_keys(
+                snapshot.stochastic_processes.keys(),
+                {process.name for process in processes},
+                "the latest snapshot",
+                "stochastic processes",
+            )
+            snapshot.resume_processes(processes)
+            if writer is not None:
+                writer.resume(values)
+        with Simulation._naming_step(step):
+            integrator.start(values, None if snapshot is None else snapshot.time_step)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
             while time < stop.time:
@@ -197,6 +204,7 @@ class Simulation:
                     f"{per_step:.3g} s per step"
                 )
                 wall_start, step_start = wall, step
+        return values
 
     @staticmethod
     @contextmanager

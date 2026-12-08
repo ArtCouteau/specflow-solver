@@ -80,7 +80,7 @@ def budget_spectra(
         )
         for name, term in zip(names, equation.terms, strict=True)
     }
-    values = state.populate(time=0.0, velocity=velocity_spectral)
+    values = state.populate({"velocity": velocity_spectral}, 0.0)
     return Plan(budgets, mesh, name="budget spectra").evaluate(values)
 
 

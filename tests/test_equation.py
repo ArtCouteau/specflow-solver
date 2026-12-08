@@ -48,7 +48,7 @@ def test_contributions_sum_to_the_tendency() -> None:
     source = Source("scalar", random_spectral(mesh, seed=1))
     equation = Equation("scalar", [Diffusion(0.3), source])
     state = State(mesh, ["scalar"])
-    values = state.populate(time=0.5, scalar=random_spectral(mesh))
+    values = state.populate({"scalar": random_spectral(mesh)}, 0.5)
     time = state["time"]
 
     nonlinear = equation.nonlinear_tendency(state, time)
@@ -70,7 +70,7 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     diffusion = Diffusion(0.3)
     equation = Equation("velocity", [diffusion, source], projection=Project)
     state = State(mesh, ["velocity"])
-    values = state.populate(time=0.0, velocity=velocity_spectral)
+    values = state.populate({"velocity": velocity_spectral}, 0.0)
     time = state["time"]
 
     nonlinear = equation.nonlinear_tendency(state, time)

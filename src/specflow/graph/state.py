@@ -49,22 +49,28 @@ class State(Mapping[str, Argument]):
         return tuple(name for name in self._arguments if name != TIME)
 
     def populate(
-        self, *, time: float, **variables: torch.Tensor
+        self, variables: Mapping[str, torch.Tensor], time: float
     ) -> dict[str, torch.Tensor]:
-        """Return the values of the state: the tensors given, and the time as 0-D.
+        """Return the values of the state from tensors given from outside a run.
 
-        The names must be exactly the variables'. The values are zero on the
-        Nyquist modes, with a warning for each variable that was not.
+        The names must be exactly the variables', and the time is a 0-D tensor.
+        The values are zero on the Nyquist modes, with a warning for each variable
+        that was not.
         """
-        if variables.keys() != set(self.variables):
+        if TIME in variables:
+            raise ValueError(f"the variables hold {TIME!r}; the time is given apart")
+        if set(variables) != set(self.variables):
             raise ValueError(
                 f"the state has the variables {sorted(self.variables)}, "
                 f"got {sorted(variables)}"
             )
         mesh = self.mesh
         values = {name: State._masked(name, v, mesh) for name, v in variables.items()}
-        tensor = torch.tensor(time, dtype=mesh.dtype, device=mesh.device)
-        return {**values, TIME: tensor}
+        return {**values, TIME: self.time_value(time)}
+
+    def time_value(self, time: float) -> torch.Tensor:
+        """Return the value of the time: a 0-D tensor in the mesh's dtype."""
+        return torch.tensor(time, dtype=self.mesh.dtype, device=self.mesh.device)
 
     @staticmethod
     def _masked(name: str, variable: torch.Tensor, mesh: Mesh) -> torch.Tensor:

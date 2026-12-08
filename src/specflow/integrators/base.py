@@ -21,11 +21,10 @@ GROWTH = "max_growth"
 class Integrator(ABC):
     """A time-integration scheme with its time-step limiters.
 
-    The first proposal of a run is the first time step ``setup`` is given:
-    ``time_step`` on a fresh run, the snapshot's proposal on a resumed one.
-    Without limiters the proposal stays there; with limiters every later one is
-    the smallest of the limiters' bounds and of ``max_growth`` times the previous
-    proposal.
+    Without limiters it always proposes ``time_step``. With limiters, the first
+    proposal of a run is ``time_step``, or the snapshot's proposal on resuming,
+    and every later one is the smallest of the limiters' bounds and of
+    ``max_growth`` times the previous proposal.
 
     It owns the capture of the time step taken, which its step plan reads, and the
     capture of the proposed time step, which outputs may read; both are 0-D float64
@@ -63,15 +62,8 @@ class Integrator(ABC):
         self._rates: dict[str, float] = {}
         self._proposed_by = GIVEN
 
-    def setup(
-        self,
-        mesh: Mesh,
-        equations: Sequence[Equation],
-        state: State,
-        first_time_step: float,
-    ) -> None:
-        """Build the step and bounds plans on ``state`` and hold the first proposal."""
-        Integrator._check_time_step(first_time_step)
+    def setup(self, mesh: Mesh, equations: Sequence[Equation], state: State) -> None:
+        """Build the step and bounds plans on ``state``."""
         self._state = state
         variables = {e.variable: state[e.variable] for e in equations}
         advanced = self.advanced(
@@ -81,7 +73,22 @@ class Integrator(ABC):
         rates = {limiter.name: limiter.rate(state) for limiter in self.limiters}
         self._bounds = Plan(rates, mesh, name="bounds") if rates else None
         self._rates = {}
-        self._hold(first_time_step, GIVEN)
+
+    def start(
+        self,
+        values: Mapping[str, torch.Tensor],
+        restored_time_step: float | None = None,
+    ) -> None:
+        """Check the bounds at the first ``values`` and hold the first proposal.
+
+        A resumed run passes the snapshot's proposal as ``restored_time_step``,
+        which only an integrator with limiters continues from.
+        """
+        self._evaluate_rates(values)
+        if restored_time_step is None or not self.limiters:
+            self._hold(self.initial_time_step, GIVEN)
+        else:
+            self._hold(restored_time_step, GIVEN)
 
     def step(
         self, values: Mapping[str, torch.Tensor], time_step: float, time: float
@@ -93,7 +100,7 @@ class Integrator(ABC):
         """
         self.time_step_taken.tensor.fill_(time_step)
         variables = self._plan.evaluate(values)
-        return self._state.populate(time=time, **variables)
+        return {**variables, TIME: self._state.time_value(time)}
 
     def propose_time_step(self, values: Mapping[str, torch.Tensor]) -> float:
         """Propose the next time step from ``values``, and return it."""
@@ -132,7 +139,7 @@ class Integrator(ABC):
     def limits(self) -> dict[str, Limit]:
         """Each limiter's value at the proposed time step and its bound, by name.
 
-        It is empty until the first proposal from values.
+        It is empty until ``start``.
         """
         proposed = self.time_step
         limits: dict[str, Limit] = {}
@@ -148,8 +155,8 @@ class Integrator(ABC):
     def proposed_by(self) -> str:
         """What set the proposal: a limiter's name or a reserved name.
 
-        The reserved names are ``max_growth`` and ``time_step`` (the first time
-        step given to ``setup``).
+        The reserved names are ``max_growth`` and ``time_step`` (the first
+        proposal of a run).
         """
         return self._proposed_by
 

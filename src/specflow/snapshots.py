@@ -49,7 +49,7 @@ class Snapshot:
 
     def values(self, state: State) -> dict[str, torch.Tensor]:
         """Return the values of the snapshot, whose variables must be the state's."""
-        return state.populate(time=self.time, **self.state)
+        return state.populate(self.state, self.time)
 
     def resume_processes(
         self, stochastic_processes: Iterable[StochasticProcess]
