@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Expression:
-    """A node of a computation graph: a leaf, an input, an operation or a composite."""
+    """A node of a computation graph: a leaf, an operation or a composite."""
 
     def __add__(self, other: Expression | float) -> Expression:
         if isinstance(other, Expression):
@@ -74,13 +74,6 @@ class Leaf(Expression):
     @override
     def __hash__(self) -> int:
         return object.__hash__(self)
-
-
-@dataclass(frozen=True)
-class Input(Expression):
-    """A leaf bound by name to a tensor when a plan is evaluated."""
-
-    name: str
 
 
 @dataclass(frozen=True)

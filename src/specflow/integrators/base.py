@@ -2,7 +2,7 @@
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import torch
 
@@ -15,10 +15,6 @@ from specflow.mesh import Mesh
 
 LANDING_TOLERANCE = 1e-10
 
-type RunInputs = Callable[
-    [Mapping[str, torch.Tensor], float, float], Mapping[str, torch.Tensor]
-]
-
 
 class Integrator(ABC):
     """A time-integration scheme with its time-step controller.
@@ -28,7 +24,6 @@ class Integrator(ABC):
     tensors on the CPU.
     """
 
-    _inputs: RunInputs
     _plan: Plan
     _bounds: Plan | None
     _state: State
@@ -48,12 +43,10 @@ class Integrator(ABC):
         equations: Sequence[Equation],
         state: State,
         time: float,
-        inputs: RunInputs,
         initial_time_step: float | None = None,
     ) -> None:
         """Hold ``state``, at ``time``, and propose the first time step from it."""
         self._state = state
-        self._inputs = inputs
         variables = {e.variable: state[e.variable] for e in equations}
         advanced = self.advanced(equations, variables, state.time, self.time_step_taken)
         self._plan = Plan(advanced, mesh, name="step")
@@ -71,8 +64,7 @@ class Integrator(ABC):
         else:
             time_step, reached = proposed, time + proposed
         self.time_step_taken.tensor.fill_(time_step)
-        inputs = self._inputs(self._state.tensors, time, time_step)
-        self._state.update(self._plan.evaluate(**inputs), reached)
+        self._state.update(self._plan.evaluate(), reached)
         self._propose(reached)
         return time_step, reached
 
@@ -99,11 +91,6 @@ class Integrator(ABC):
     def time_step(self) -> float:
         """The time step proposed from the current state."""
         return self.proposed_time_step.tensor.item()
-
-    @property
-    def input_names(self) -> frozenset[str]:
-        """The names of the inputs the step plan reads, once built by ``setup``."""
-        return self._plan.input_names
 
     @property
     def leaves(self) -> frozenset[Leaf]:

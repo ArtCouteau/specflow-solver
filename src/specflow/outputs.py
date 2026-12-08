@@ -81,7 +81,6 @@ class Outputs:
     def open(
         self,
         mesh: Mesh,
-        inputs: Mapping[str, torch.Tensor],
         due: Iterable[Collection[str]],
         resumed: bool = False,
     ) -> "OutputWriter":
@@ -94,19 +93,12 @@ class Outputs:
         if resumed:
             sets.add(frozenset(series))
         plans = {names: self._plan(names, mesh) for names in sets}
-        for names, plan in plans.items():
-            missing = sorted(plan.input_names - inputs.keys())
-            if missing:
-                raise ValueError(
-                    f"the time series {', '.join(sorted(names))} read inputs the run "
-                    f"does not bind: {', '.join(missing)}"
-                )
         indices = snapshot_indices(self.path)
         commit = code_commit()
         if resumed:
             with h5py.File(latest_snapshot_path(self.path), "r") as snapshot:
                 latest_step = int(read_number(snapshot.attrs, "step"))
-            results = plans[frozenset(series)].evaluate(**inputs)
+            results = plans[frozenset(series)].evaluate()
             for writer in series.values():
                 writer.check(results)
             if mesh.decomposition.rank == 0:
@@ -154,15 +146,9 @@ class OutputWriter:
         self._index = index
         self._commit = commit
 
-    def sample(
-        self,
-        names: Collection[str],
-        inputs: Mapping[str, torch.Tensor],
-        time: float,
-        step: int,
-    ) -> None:
+    def sample(self, names: Collection[str], time: float, step: int) -> None:
         """Buffer the results of chosen time series, at an output time of theirs."""
-        results = self._plans[frozenset(names)].evaluate(**inputs)
+        results = self._plans[frozenset(names)].evaluate()
         for name in names:
             self._series[name].sample(results, time, step)
 
