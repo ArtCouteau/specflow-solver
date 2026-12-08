@@ -9,7 +9,7 @@ import torch
 from specflow.graph.expressions import Composite, Expression, Leaf, Operation
 from specflow.mesh import Mesh
 
-PLAIN_TYPES = (bool, int, float, str, tuple, type(None))
+PLAIN_TYPES = (bool, int, float, complex, str, tuple, type(None))
 
 logger = logging.getLogger(__name__)
 

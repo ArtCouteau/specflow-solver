@@ -5,13 +5,9 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Expression, Operation
+from specflow.graph.expressions import Composite, Expression, Operation, Scale
 from specflow.mesh import Mesh
-from specflow.numerics.component_axes import (
-    cross_product_2d,
-    cross_product_3d,
-    contract_components,
-)
+from specflow.numerics.components import Cross2D, Cross3D, Inner
 
 
 @dataclass(frozen=True)
@@ -52,17 +48,15 @@ class Gradient(Operation):
 
 
 @dataclass(frozen=True)
-class Divergence(Operation):
+class Divergence(Composite):
     """The divergence of a spectral field, contracting its last component axis."""
 
     field_spectral: Expression
 
     @override
-    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        divergence_spectral = contract_components(
-            field_spectral, mesh.derivative_wavenumbers, mesh.dimension
-        )
-        return divergence_spectral.mul_(1j)
+    def expand(self, mesh: Mesh) -> Expression:
+        wavenumbers = mesh.leaves.derivative_wavenumbers
+        return Scale(Inner(self.field_spectral, wavenumbers), factor=1j)
 
 
 @dataclass(frozen=True)
@@ -77,47 +71,44 @@ class Laplacian(Operation):
 
 
 @dataclass(frozen=True)
-class Curl2D(Operation):
+class Curl2D(Composite):
     r"""The scalar curl $\partial_x f_y - \partial_y f_x$ of a 2D spectral field."""
 
     field_spectral: Expression
 
     @override
-    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+    def expand(self, mesh: Mesh) -> Expression:
         if mesh.dimension != 2:
             raise ValueError(f"Curl2D needs a 2D mesh, got {mesh.dimension}D")
-        return cross_product_2d(mesh.derivative_wavenumbers, field_spectral).mul_(1j)
+        wavenumbers = mesh.leaves.derivative_wavenumbers
+        return Scale(Cross2D(wavenumbers, self.field_spectral), factor=1j)
 
 
 @dataclass(frozen=True)
-class Curl3D(Operation):
+class Curl3D(Composite):
     """The curl of a 3D spectral vector field."""
 
     field_spectral: Expression
 
     @override
-    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+    def expand(self, mesh: Mesh) -> Expression:
         if mesh.dimension != 3:
             raise ValueError(f"Curl3D needs a 3D mesh, got {mesh.dimension}D")
-        return cross_product_3d(mesh.derivative_wavenumbers, field_spectral).mul_(1j)
+        wavenumbers = mesh.leaves.derivative_wavenumbers
+        return Scale(Cross3D(wavenumbers, self.field_spectral), factor=1j)
 
 
 @dataclass(frozen=True)
-class Project(Operation):
+class Project(Composite):
     r"""The divergence-free part $f_i - \kappa_i \kappa_j f_j / \kappa^2$ of a field."""
 
     field_spectral: Expression
 
     @override
-    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        derivative_wavenumbers = mesh.derivative_wavenumbers
-        coefficient_spectral = contract_components(
-            derivative_wavenumbers, field_spectral, mesh.dimension
-        ).mul_(mesh.inverse_wavenumbers_squared)
-        longitudinal_spectral = (
-            coefficient_spectral.unsqueeze(-mesh.dimension - 1) * derivative_wavenumbers
-        )
-        return longitudinal_spectral.neg_().add_(field_spectral)
+    def expand(self, mesh: Mesh) -> Expression:
+        divergence = Divergence(self.field_spectral)
+        potential = divergence * mesh.leaves.inverse_wavenumbers_squared
+        return self.field_spectral + Gradient(potential)
 
 
 @dataclass(frozen=True)

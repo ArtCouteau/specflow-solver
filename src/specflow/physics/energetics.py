@@ -6,7 +6,7 @@ from typing import override
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import ParsevalSum
-from specflow.numerics.component_axes import Contraction, SquaredNormVector
+from specflow.numerics.components import Contraction, SquaredNormVector
 from specflow.numerics.elementwise import SquaredNormScalar
 from specflow.numerics.spectral import RemoveMean
 from specflow.physics.kinematics import (

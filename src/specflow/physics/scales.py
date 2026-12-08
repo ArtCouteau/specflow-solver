@@ -28,7 +28,8 @@ class ComponentRmsVelocity(Composite):
 class TaylorMicroscale(Composite):
     r"""The Taylor microscale $\lambda = \sqrt{15 \nu u_\text{rms}^2 / \varepsilon}$.
 
-    Infinite at zero dissipation.
+    Infinite at zero dissipation when the energy is positive, and NaN when both
+    are zero; a negative dissipation is unphysical.
     """
 
     fluctuation_kinetic_energy: Expression
@@ -46,7 +47,8 @@ class TaylorMicroscale(Composite):
 class TaylorReynoldsNumber(Composite):
     r"""The Reynolds number $Re_\lambda = u_\text{rms} \lambda / \nu$.
 
-    Infinite at zero dissipation.
+    Infinite at zero dissipation when the energy is positive, and NaN when both
+    are zero; a negative dissipation is unphysical.
     """
 
     fluctuation_kinetic_energy: Expression
@@ -65,7 +67,7 @@ class TaylorReynoldsNumber(Composite):
 class KolmogorovLength(Composite):
     r"""The Kolmogorov length $\eta = (\nu^3 / \varepsilon)^{1/4}$.
 
-    Infinite at zero dissipation.
+    Infinite at zero dissipation; a negative dissipation is unphysical.
     """
 
     dissipation_rate: Expression
@@ -81,7 +83,7 @@ class KolmogorovLength(Composite):
 class KolmogorovTime(Composite):
     r"""The Kolmogorov time $\tau_\eta = (\nu / \varepsilon)^{1/2}$.
 
-    Infinite at zero dissipation.
+    Infinite at zero dissipation; a negative dissipation is unphysical.
     """
 
     dissipation_rate: Expression

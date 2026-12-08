@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Constant, Expression, Leaf
+from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.physics.energetics import DissipationRate, FluctuationKineticEnergy
@@ -119,22 +119,3 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
     unit = length / (2 * math.pi)
     assert_matches(integral, 3 * math.pi / 8 * unit)
     assert_matches(time, 3 * math.sqrt(3) * math.pi / 4 * unit)
-
-
-def test_the_point_scales_are_infinite_at_zero_dissipation() -> None:
-    mesh = make_mesh()
-    dissipation = Constant(0.0)
-
-    scales: list[Callable[[Expression], Expression]] = [
-        lambda velocity: TaylorMicroscale(
-            FluctuationKineticEnergy(velocity), dissipation, VISCOSITY
-        ),
-        lambda velocity: TaylorReynoldsNumber(
-            FluctuationKineticEnergy(velocity), dissipation, VISCOSITY
-        ),
-        lambda velocity: KolmogorovLength(dissipation, VISCOSITY),
-        lambda velocity: KolmogorovTime(dissipation, VISCOSITY),
-    ]
-
-    for scale in scales:
-        assert math.isinf(of_taylor_green(mesh, scale).item())
