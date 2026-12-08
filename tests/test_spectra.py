@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
@@ -35,7 +35,7 @@ def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
     field_spectral.mul_(integers_squared < (POINTS / 3) ** 2)
-    return evaluate(Project(Leaf("field", field_spectral)), mesh)
+    return evaluate(Project(Capture("field", field_spectral)), mesh)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -59,7 +59,7 @@ def shell_width(mesh: Mesh) -> float:
 
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(mesh, VISCOSITY),
+        Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
@@ -70,29 +70,32 @@ def navier_stokes(mesh: Mesh) -> Equation:
 def budget_spectra(
     mesh: Mesh, velocity_spectral: torch.Tensor
 ) -> dict[str, torch.Tensor]:
-    state = State(mesh, {"velocity": velocity_spectral})
+    state = State(mesh, ["velocity"])
     velocity = state["velocity"]
     equation = navier_stokes(mesh)
     names = ("diffusion", "advection")
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
+        name: BudgetSpectrum(
+            velocity, equation.contribution(term, state, state["time"])
+        )
         for name, term in zip(names, equation.terms, strict=True)
     }
-    return Plan(budgets, mesh, name="budget spectra").evaluate()
+    values = state.populate({"velocity": velocity_spectral}, 0.0)
+    return Plan(budgets, mesh, name="budget spectra").evaluate(values)
 
 
 def energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> dict[str, torch.Tensor]:
-    velocity = Leaf("velocity", velocity_spectral)
+    velocity = Capture("velocity", velocity_spectral)
     requests = {
         "spectrum": EnergySpectrum(velocity),
         "energy": KineticEnergy(velocity),
         "fluctuation": FluctuationKineticEnergy(velocity),
     }
-    return Plan(requests, mesh, name="energies").evaluate()
+    return Plan(requests, mesh, name="energies").evaluate({})
 
 
 def spectral_flux(mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-    return evaluate(SpectralFlux(Leaf("spectrum", spectrum)), mesh)
+    return evaluate(SpectralFlux(Capture("spectrum", spectrum)), mesh)
 
 
 def assert_budget_close(
@@ -141,7 +144,7 @@ def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
-    dissipation_rate = DissipationRate(Leaf("velocity", velocity), VISCOSITY)
+    dissipation_rate = DissipationRate(Capture("velocity", velocity), VISCOSITY)
     dissipation = evaluate(dissipation_rate, mesh)
     total = diffusion.sum(-1) * shell_width(mesh)
     assert_budget_close(total, -dissipation, dissipation)
@@ -166,7 +169,7 @@ def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate
     mesh = make_mesh(dimension, 3.0)
     velocity = velocity_spectral(mesh, 2, seed=0)
     forcing = velocity_spectral(mesh, 2, seed=1)
-    budget = BudgetSpectrum(Leaf("velocity", velocity), Leaf("forcing", forcing))
+    budget = BudgetSpectrum(Capture("velocity", velocity), Capture("forcing", forcing))
 
     rate = evaluate(ShellIntegral(budget), mesh)
 
@@ -187,8 +190,8 @@ def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() ->
     zero = torch.zeros_like(z)
     velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
     forcing_physical = torch.stack([0.4 * torch.cos(2 * z + phase), zero, zero])
-    velocity = Leaf("velocity", mesh.decomposition.to_spectral(velocity_physical))
-    forcing = Leaf("forcing", mesh.decomposition.to_spectral(forcing_physical))
+    velocity = Capture("velocity", mesh.decomposition.to_spectral(velocity_physical))
+    forcing = Capture("forcing", mesh.decomposition.to_spectral(forcing_physical))
 
     rate = evaluate(ShellIntegral(BudgetSpectrum(velocity, forcing)), mesh)
 

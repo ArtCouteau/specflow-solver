@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Leaf
+from specflow.graph.expressions import Expression
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import IFRK4
@@ -36,7 +36,7 @@ def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 1)
 
 
-def energy_requests(velocity: Leaf) -> dict[str, Expression]:
+def energy_requests(velocity: Expression) -> dict[str, Expression]:
     return {
         "energy": KineticEnergy(velocity),
         "spectrum": EnergySpectrum(velocity),
@@ -81,24 +81,23 @@ def run(
     end: float,
     source: str | None = None,
 ) -> None:
-    equation = Equation("velocity", [Diffusion(mesh, VISCOSITY)])
-    state = State(mesh, {"velocity": exact_spectral(mesh, 0)})
+    equation = Equation("velocity", [Diffusion(VISCOSITY)])
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
+    velocity = simulation.state["velocity"]
     time_series = None
     if source is not None:
-        time_series = {source: TimeSeries(energy_requests(state["velocity"]), INTERVAL)}
+        time_series = {source: TimeSeries(energy_requests(velocity), INTERVAL)}
     outputs = Outputs(directory, INTERVAL, time_series)
-    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP), outputs)
-    simulation.run(state, end)
+    simulation.run({"velocity": exact_spectral(mesh, 0)}, end, outputs)
 
 
 def write_energies(
     directory: Path, mesh: Mesh, indices: Iterable[int] | None = None
 ) -> None:
-    loaded = State(mesh, {"velocity": exact_spectral(mesh, 0)})
-    plan = Plan(energy_requests(loaded["velocity"]), mesh, name="energies")
+    state = State(mesh, ["velocity"])
+    plan = Plan(energy_requests(state["velocity"]), mesh, name="energies")
     for snapshot in snapshots(directory, mesh, indices):
-        snapshot.load(loaded)
-        for name, value in plan.evaluate().items():
+        for name, value in plan.evaluate(snapshot.values(state)).items():
             snapshot.write(name, value)
 
 

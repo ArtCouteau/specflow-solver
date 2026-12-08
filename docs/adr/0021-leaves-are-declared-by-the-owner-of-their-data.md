@@ -1,5 +1,5 @@
 ---
-Status: accepted, amends ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0016 and ADR-0018
+Status: superseded by ADR-0022
 ---
 
 # Leaves are declared by the owner of their data

@@ -14,8 +14,9 @@ from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, OutputWriter, SavedProcesses
-from specflow.physics.stochastic import StochasticProcess, check_keys
+from specflow.outputs import Outputs, OutputWriter
+from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
+from specflow.snapshots import Snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -29,62 +30,60 @@ class _Stop:
 
 @dataclass(frozen=True)
 class _StartingPoint:
-    state: State
+    values: dict[str, torch.Tensor]
     time: float
     step: int
-    time_step: float | None
-    saved: SavedProcesses | None
+    snapshot: Snapshot | None
 
 
 class Simulation:
-    """Equations advanced by an integrator, which owns its time-step limiters."""
+    """Equations advanced by an integrator, which owns its time-step limiters.
+
+    The simulation builds its ``state`` from its equations' variables; the
+    requests of its outputs are built on it. A run advances the stochastic
+    processes that the integrator's plans and the outputs' plans read.
+    """
 
     def __init__(
         self,
         mesh: Mesh,
         equations: Sequence[Equation],
         integrator: Integrator,
-        outputs: Outputs | None = None,
-        stochastic_processes: Sequence[StochasticProcess] = (),
     ) -> None:
         self.mesh = mesh
         self.equations = tuple(equations)
         self.integrator = integrator
-        self.outputs = outputs
-        self.stochastic_processes = tuple(stochastic_processes)
-        self._variables = self._check_variables()
-        self._check_process_names()
+        self.state = State(mesh, self._check_variables())
         self._check_linear_operators()
 
-    def run(self, state: State, end: float) -> None:
-        """Evolve ``state`` from time 0 to ``end``, in place."""
-        Simulation._check_end(0.0, end)
-        self._check_state(state)
-        self._check_time(state, 0.0)
-        self._integrate(_StartingPoint(state, 0.0, 0, None, None), end)
+    def run(
+        self,
+        initial: Mapping[str, torch.Tensor],
+        end: float,
+        outputs: Outputs | None = None,
+    ) -> dict[str, torch.Tensor]:
+        """Integrate from the initial variables, at time 0, to ``end``.
 
-    def resume(self, state: State, end: float) -> None:
-        """Evolve the state read from the latest snapshot to ``end``, in place.
-
-        The stochastic processes, the step count and the proposed time step are
-        restored from that snapshot, whose time must be the state's.
+        The tensors given are left untouched. Return the values at ``end``.
         """
-        outputs = self.outputs
-        if outputs is None:
-            raise ValueError("a simulation without outputs has nothing to resume")
+        Simulation._check_end(0.0, end)
+        values = self.state.populate(initial, 0.0)
+        self._check_values(values)
+        return self._integrate(_StartingPoint(values, 0.0, 0, None), end, outputs)
+
+    def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
+        """Integrate from the latest snapshot of ``outputs`` to ``end``.
+
+        The variables, the stochastic processes and the step count are restored
+        from that snapshot, and so is the proposed time step if the integrator
+        has limiters. Return the values at ``end``.
+        """
         snapshot = outputs.latest_snapshot(self.mesh)
         Simulation._check_end(snapshot.time, end)
-        self._check_state(state)
-        self._check_time(state, snapshot.time)
-        self._check_saved(snapshot.stochastic_processes)
-        start = _StartingPoint(
-            state,
-            snapshot.time,
-            snapshot.step,
-            snapshot.time_step,
-            snapshot.stochastic_processes,
-        )
-        self._integrate(start, end)
+        values = snapshot.values(self.state)
+        self._check_values(values)
+        start = _StartingPoint(values, snapshot.time, snapshot.step, snapshot)
+        return self._integrate(start, end, outputs)
 
     def _check_variables(self) -> tuple[str, ...]:
         variables: list[str] = []
@@ -96,51 +95,21 @@ class Simulation:
             variables.append(equation.variable)
         return tuple(variables)
 
-    def _check_process_names(self) -> None:
-        names: set[str] = set()
-        for process in self.stochastic_processes:
-            if process.name in names:
-                raise ValueError(f"stochastic process name {process.name!r} used twice")
-            names.add(process.name)
-            if process.name in self._variables:
-                raise ValueError(
-                    f"stochastic process {process.name!r} is named like a variable"
-                )
-
     def _check_linear_operators(self) -> None:
         operators = {e.variable: e.linear_operator() for e in self.equations}
         plan = Plan(
             operators, self.mesh, name="linear operators", log_level=logging.DEBUG
         )
-        foreign = sorted(leaf.name for leaf in plan.leaves - set(self.mesh.leaves))
-        if foreign:
+        names = sorted([*plan.arguments, *(capture.name for capture in plan.captures)])
+        if names:
             raise ValueError(
-                "a linear operator reads leaves other than the mesh's: "
-                f"{', '.join(foreign)}"
+                "a linear operator reads only geometry and constants, not "
+                f"{', '.join(names)}"
             )
 
-    def _check_saved(self, saved: SavedProcesses) -> None:
-        names = {process.name for process in self.stochastic_processes}
-        check_keys(saved.keys(), names, "the latest snapshot", "stochastic processes")
-
-    def _saved(self) -> dict[str, Mapping[str, torch.Tensor]]:
-        return {process.name: process.saved for process in self.stochastic_processes}
-
-    def _check_state(self, state: State) -> None:
-        for variable in self._variables:
-            if variable not in state:
-                raise ValueError(f"state is missing the variable {variable!r}")
-        for key, leaf in state.items():
-            if key not in self._variables:
-                raise ValueError(f"state key {key!r} is evolved by no equation")
-            self._check_tensor(key, leaf.tensor)
-
-    def _check_time(self, state: State, time: float) -> None:
-        expected = torch.tensor(time, dtype=self.mesh.dtype, device=self.mesh.device)
-        if not torch.equal(state.time.tensor, expected):
-            raise ValueError(
-                f"state is at time {state.time.tensor.item():.6g}, expected {time:.6g}"
-            )
+    def _check_values(self, values: Mapping[str, torch.Tensor]) -> None:
+        for variable in self.state.variables:
+            self._check_tensor(variable, values[variable])
 
     def _check_tensor(self, key: str, tensor: torch.Tensor) -> None:
         mesh = self.mesh
@@ -148,48 +117,29 @@ class Simulation:
         vector = (mesh.dimension, *scalar)
         if tensor.shape not in (scalar, vector):
             raise ValueError(
-                f"state key {key!r} has shape {tuple(tensor.shape)}, expected "
+                f"variable {key!r} has shape {tuple(tensor.shape)}, expected "
                 f"{scalar} for a scalar or {vector} for a vector"
             )
         if tensor.dtype != mesh.complex_dtype:
             raise ValueError(
-                f"state key {key!r} has dtype {tensor.dtype}, "
+                f"variable {key!r} has dtype {tensor.dtype}, "
                 f"expected {mesh.complex_dtype}"
             )
         if tensor.device != mesh.device:
             raise ValueError(
-                f"state key {key!r} is on device {tensor.device}, "
-                f"expected {mesh.device}"
+                f"variable {key!r} is on device {tensor.device}, expected {mesh.device}"
             )
 
     @torch.inference_mode()
-    def _integrate(self, start: _StartingPoint, end: float) -> None:
+    def _integrate(
+        self, start: _StartingPoint, end: float, outputs: Outputs | None
+    ) -> dict[str, torch.Tensor]:
         integrator = self.integrator
-        outputs = self.outputs
-        resumed = start.saved is not None
-        for process in self.stochastic_processes:
-            if start.saved is None:
-                process.start()
-            else:
-                process.resume(start.saved[process.name])
-        state = start.state
+        snapshot = start.snapshot
+        resumed = snapshot is not None
+        values = start.values
         time, step = start.time, start.step
-        with Simulation._naming_step(step):
-            integrator.setup(self.mesh, self.equations, state, time, start.time_step)
-        owned = {
-            *self.mesh.leaves,
-            *(p.leaf for p in self.stochastic_processes),
-            *state.values(),
-            state.time,
-            integrator.time_step_taken,
-            integrator.proposed_time_step,
-        }
-        foreign = sorted(leaf.name for leaf in integrator.leaves - owned)
-        if foreign:
-            raise ValueError(
-                "the integrator's plans read leaves the run does not own: "
-                f"{', '.join(foreign)}"
-            )
+        integrator.setup(self.mesh, self.equations, self.state)
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
@@ -200,33 +150,61 @@ class Simulation:
                 time, end, outputs.snapshot_interval, intervals, resumed
             )
             due = {stop.samples for stop in stops}
-            writer = outputs.open(self.mesh, due, resumed)
+            writer = outputs.open(self.mesh, due, values, resumed)
+        captures = integrator.captures
+        if writer is not None:
+            captures |= writer.captures
+        processes = stochastic_processes_read_by(captures)
+        if snapshot is None:
+            for process in processes:
+                process.start()
+        else:
+            check_keys(
+                snapshot.stochastic_processes.keys(),
+                {process.name for process in processes},
+                "the latest snapshot",
+                "stochastic processes",
+            )
+            snapshot.resume_processes(processes)
+            if writer is not None:
+                writer.resume(values)
+        with Simulation._naming_step(step):
+            integrator.start(values, None if snapshot is None else snapshot.time_step)
         wall_start, step_start = clock.perf_counter(), step
         for stop in stops:
             while time < stop.time:
+                proposed = integrator.time_step
+                if stop.time - time <= proposed * (1 + LANDING_TOLERANCE):
+                    taken, time = stop.time - time, stop.time
+                else:
+                    taken, time = proposed, time + proposed
                 with Simulation._naming_step(step + 1):
-                    taken, time = integrator.step(time, stop.time)
-                for process in self.stochastic_processes:
-                    process.advance(taken)
+                    values = integrator.step(values, taken, time)
+                    for process in processes:
+                        process.advance(taken)
+                    integrator.propose_time_step(values)
                 step += 1
                 logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
             if writer is not None and stop.samples:
-                writer.sample(stop.samples, time, step)
+                writer.sample(stop.samples, values, time, step)
             if writer is not None and stop.snapshot:
                 proposed = integrator.time_step
-                writer.write(state.tensors, self._saved(), time, step, proposed)
+                variables = {name: values[name] for name in self.state.variables}
+                saved = {process.name: process.saved for process in processes}
+                writer.write(variables, saved, time, step, proposed)
                 wall = clock.perf_counter()
-                values = "".join(
+                limits = "".join(
                     f"{name} {limit.value:.3g}, "
                     for name, limit in integrator.limits.items()
                 )
                 per_step = (wall - wall_start) / max(step - step_start, 1)
                 logger.info(
                     f"step {step}, time {time:.6g}, time_step {proposed:.6g} "
-                    f"set by {integrator.proposed_by}, {values}"
+                    f"set by {integrator.proposed_by}, {limits}"
                     f"{per_step:.3g} s per step"
                 )
                 wall_start, step_start = wall, step
+        return values
 
     @staticmethod
     @contextmanager

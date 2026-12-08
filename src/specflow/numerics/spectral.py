@@ -8,6 +8,8 @@ import torch
 from specflow.graph.expressions import Composite, Expression, Operation, Scale
 from specflow.mesh import Mesh
 from specflow.numerics.components import Cross2D, Cross3D, Inner
+from specflow.numerics.elementwise import SafeReciprocal
+from specflow.numerics.geometry import Wavenumbers, WavenumbersSquared
 
 
 @dataclass(frozen=True)
@@ -23,13 +25,17 @@ class ToPhysical(Operation):
 
 @dataclass(frozen=True)
 class ToSpectral(Operation):
-    """The Fourier coefficients of a field at the mesh points."""
+    """The Fourier coefficients of a field at the mesh points.
+
+    They are zero on the Nyquist modes, as in every spectral field (ADR-0024).
+    """
 
     field_physical: Expression
 
     @override
     def compute(self, mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
-        return mesh.decomposition.to_spectral(field_physical)
+        field_spectral = mesh.decomposition.to_spectral(field_physical)
+        return field_spectral.mul_(mesh.nyquist_mask)
 
 
 @dataclass(frozen=True)
@@ -41,9 +47,7 @@ class Gradient(Operation):
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
         derivative_axis = -mesh.dimension - 1
-        gradient_spectral = (
-            field_spectral.unsqueeze(derivative_axis) * mesh.derivative_wavenumbers
-        )
+        gradient_spectral = field_spectral.unsqueeze(derivative_axis) * mesh.wavenumbers
         return gradient_spectral.mul_(1j)
 
 
@@ -55,7 +59,7 @@ class Divergence(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        wavenumbers = mesh.leaves.derivative_wavenumbers
+        wavenumbers = Wavenumbers()
         return Scale(Inner(self.field_spectral, wavenumbers), factor=1j)
 
 
@@ -80,7 +84,7 @@ class Curl2D(Composite):
     def expand(self, mesh: Mesh) -> Expression:
         if mesh.dimension != 2:
             raise ValueError(f"Curl2D needs a 2D mesh, got {mesh.dimension}D")
-        wavenumbers = mesh.leaves.derivative_wavenumbers
+        wavenumbers = Wavenumbers()
         return Scale(Cross2D(wavenumbers, self.field_spectral), factor=1j)
 
 
@@ -94,7 +98,7 @@ class Curl3D(Composite):
     def expand(self, mesh: Mesh) -> Expression:
         if mesh.dimension != 3:
             raise ValueError(f"Curl3D needs a 3D mesh, got {mesh.dimension}D")
-        wavenumbers = mesh.leaves.derivative_wavenumbers
+        wavenumbers = Wavenumbers()
         return Scale(Cross3D(wavenumbers, self.field_spectral), factor=1j)
 
 
@@ -107,7 +111,7 @@ class Project(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         divergence = Divergence(self.field_spectral)
-        potential = divergence * mesh.leaves.inverse_wavenumbers_squared
+        potential = divergence * SafeReciprocal(WavenumbersSquared())
         return self.field_spectral + Gradient(potential)
 
 

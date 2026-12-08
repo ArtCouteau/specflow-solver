@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.norms import RmsScalar
@@ -23,11 +23,11 @@ def random_physical(mesh: Mesh, *shape: int, seed: int) -> torch.Tensor:
 
 
 def volume_average(mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
-    return evaluate(VolumeAverage(Leaf("field", field_physical)), mesh)
+    return evaluate(VolumeAverage(Capture("field", field_physical)), mesh)
 
 
 def parseval_sum(mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-    return evaluate(ParsevalSum(Leaf("field", field_spectral)), mesh)
+    return evaluate(ParsevalSum(Capture("field", field_spectral)), mesh)
 
 
 def test_the_volume_average_of_a_product_is_the_parseval_sum_of_its_values() -> None:
@@ -52,6 +52,6 @@ def test_the_rms_of_a_sine_is_one_over_root_two() -> None:
     field_physical = torch.sin(mesh.coordinates[0])
     field_spectral = mesh.decomposition.to_spectral(field_physical)
 
-    rms = evaluate(RmsScalar(Leaf("field", field_spectral)), mesh)
+    rms = evaluate(RmsScalar(Capture("field", field_spectral)), mesh)
 
     assert rms.item() == pytest.approx(1 / math.sqrt(2), rel=1e-14)

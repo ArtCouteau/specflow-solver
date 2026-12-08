@@ -2,7 +2,7 @@ import math
 
 import torch
 
-from specflow.graph.expressions import Leaf, Multiply
+from specflow.graph.expressions import Capture, Multiply
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -25,7 +25,7 @@ def product(
     mesh: Mesh, a_spectral: torch.Tensor, b_spectral: torch.Tensor
 ) -> torch.Tensor:
     expression = TwoThirdsProduct(
-        Leaf("a", a_spectral), Leaf("b", b_spectral), Multiply
+        Capture("a", a_spectral), Capture("b", b_spectral), Multiply
     )
     return evaluate(expression, mesh)
 

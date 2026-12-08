@@ -2,18 +2,20 @@
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Set
+from collections.abc import Iterable, Mapping, Set
+from dataclasses import dataclass, field
 from typing import override
 
 import torch
 
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 
 
 class StochasticProcess(ABC):
     """Real values on the CPU, advanced by a seeded CPU generator.
 
-    The ``leaf`` of the values reads them as ``advance`` updates them in place.
+    The ``capture`` of the values reads them as ``advance`` updates them in place;
+    a run finds the process through it in the plans that read it.
     """
 
     def __init__(self, name: str, numel: int, dtype: torch.dtype, seed: int) -> None:
@@ -25,7 +27,7 @@ class StochasticProcess(ABC):
         self._seed = seed
         self._generator = torch.Generator()
         self.values = torch.zeros(numel, dtype=dtype)
-        self.leaf = Leaf(name, self.values)
+        self.capture = StochasticProcessValues(name, self.values, self)
 
     @property
     def saved(self) -> Mapping[str, torch.Tensor]:
@@ -77,6 +79,30 @@ class StochasticProcess(ABC):
         return torch.randn(
             self.values.shape, generator=self._generator, dtype=self.values.dtype
         )
+
+
+@dataclass(frozen=True, eq=False)
+class StochasticProcessValues(Capture):
+    """The capture of a stochastic process's values, which knows its process."""
+
+    process: StochasticProcess = field(repr=False)
+
+
+def stochastic_processes_read_by(
+    captures: Iterable[Capture],
+) -> tuple[StochasticProcess, ...]:
+    """Return the processes whose values are among ``captures``, by name.
+
+    Two processes of one name are refused, since they would share a snapshot group.
+    """
+    processes: dict[str, StochasticProcess] = {}
+    for capture in captures:
+        if not isinstance(capture, StochasticProcessValues):
+            continue
+        process = capture.process
+        if processes.setdefault(process.name, process) is not process:
+            raise ValueError(f"stochastic process name {process.name!r} used twice")
+    return tuple(processes[name] for name in sorted(processes))
 
 
 class OrnsteinUhlenbeckProcess(StochasticProcess):

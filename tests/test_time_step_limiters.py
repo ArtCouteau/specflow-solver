@@ -5,7 +5,6 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.state import State
 from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLLimiter, Integrator
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -20,6 +19,7 @@ from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 16
 LENGTH = 1.0
+VELOCITY = "velocity"
 VISCOSITY = 0.025
 MEAN_FLOW = (0.5, 0.25)
 TARGET = 0.45
@@ -33,32 +33,30 @@ def make_mesh() -> Mesh:
 
 
 def make_integrator() -> Integrator:
-    return IFRK4(INITIAL, [CFLLimiter("velocity", TARGET)])
+    return IFRK4(INITIAL, [CFLLimiter(VELOCITY, TARGET)])
 
 
-def make_simulation(
-    mesh: Mesh, outputs: Outputs | None, integrator: Integrator | None = None
-) -> Simulation:
+def make_simulation(mesh: Mesh, integrator: Integrator | None = None) -> Simulation:
     terms = [
-        Diffusion(mesh, VISCOSITY),
+        Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
-    equation = Equation("velocity", terms, projection=Project)
+    equation = Equation(VELOCITY, terms, projection=Project)
     integrator = make_integrator() if integrator is None else integrator
-    return Simulation(mesh, [equation], integrator, outputs)
+    return Simulation(mesh, [equation], integrator)
 
 
-def taylor_green_with_mean_flow(mesh: Mesh) -> State:
+def taylor_green_with_mean_flow(mesh: Mesh) -> dict[str, torch.Tensor]:
     velocity_physical = flows.taylor_green_2d_physical(mesh, VISCOSITY, 0.0)
     mean = torch.tensor(MEAN_FLOW, dtype=mesh.dtype).reshape(2, 1, 1)
     velocity_spectral = mesh.decomposition.to_spectral(velocity_physical + mean)
-    return State(mesh, {"velocity": velocity_spectral})
+    return {VELOCITY: velocity_spectral}
 
 
 def cfl_number(mesh: Mesh, snapshot: Snapshot) -> float:
-    velocity_physical = mesh.decomposition.to_physical(snapshot.state["velocity"])
+    velocity_physical = mesh.decomposition.to_physical(snapshot.state[VELOCITY])
     speed = velocity_physical.abs().sum(dim=0).max().item()
     return snapshot.time_step * speed / mesh.spacing
 
@@ -71,8 +69,8 @@ def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     mesh = make_mesh()
     integrator = make_integrator()
 
-    make_simulation(mesh, Outputs(tmp_path, INTERVAL), integrator).run(
-        taylor_green_with_mean_flow(mesh), 1
+    make_simulation(mesh, integrator).run(
+        taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL)
     )
 
     written = snapshots(mesh, tmp_path)
@@ -87,11 +85,11 @@ def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
 ) -> None:
     mesh = make_mesh()
     integrator = make_integrator()
-    state = taylor_green_with_mean_flow(mesh)
-    cfl = CFLNumber(state["velocity"], integrator.proposed_time_step)
+    simulation = make_simulation(mesh, integrator)
+    cfl = CFLNumber(simulation.state[VELOCITY], integrator.proposed_time_step)
     outputs = Outputs(tmp_path, INTERVAL, {"cfl": TimeSeries({"cfl": cfl}, INTERVAL)})
 
-    make_simulation(mesh, outputs, integrator).run(state, 1)
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
 
     recorded = read_dataset(tmp_path / "cfl.h5", "cfl")
     expected = [cfl_number(mesh, snapshot) for snapshot in snapshots(mesh, tmp_path)]
@@ -111,8 +109,8 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
     tmp_path: Path,
 ) -> None:
     mesh = make_mesh()
-    state = taylor_green_with_mean_flow(mesh)
-    velocity = state["velocity"]
+    simulation = make_simulation(mesh)
+    velocity = simulation.state[VELOCITY]
     time_series = {
         "energies": TimeSeries(
             {"kinetic_energy": KineticEnergy(velocity)}, INTERVALS["energies"]
@@ -123,7 +121,7 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
     }
     outputs = Outputs(tmp_path, INTERVAL, time_series)
 
-    make_simulation(mesh, outputs).run(state, 1)
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
 
     rows = {"energies": 11, "enstrophies": 7}
     for name, interval in INTERVALS.items():

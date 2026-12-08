@@ -1,53 +1,80 @@
-"""The state of a run: the leaves of its variables and of its time."""
+"""The state of a run: the arguments of its variables and of its time."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+import logging
+from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, override
 
 import torch
 
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Argument
 
 if TYPE_CHECKING:
     from specflow.mesh import Mesh
 
 TIME = "time"
 
+logger = logging.getLogger(__name__)
 
-class State(Mapping[str, Leaf]):
-    """The leaf of each variable, by name, and the leaf of the time.
 
-    A state wraps the tensors it is given, without cloning them: a run evolves
-    it in place, copying each new state into them and filling the time.
+class State(Mapping[str, Argument]):
+    """The argument of each variable, by name, and the argument of the time.
+
+    A state holds no tensor: ``populate`` makes the values a plan reads.
     """
 
-    def __init__(
-        self, mesh: Mesh, variables: Mapping[str, torch.Tensor], time: float = 0.0
-    ) -> None:
+    def __init__(self, mesh: Mesh, variables: Iterable[str]) -> None:
+        names = list(variables)
+        if TIME in names:
+            raise ValueError(f"a variable cannot be named {TIME!r}")
         self.mesh = mesh
-        self._leaves = {name: Leaf(name, t) for name, t in variables.items()}
-        self.time = Leaf(TIME, torch.tensor(time, dtype=mesh.dtype, device=mesh.device))
+        self._arguments = {name: Argument(name) for name in [*names, TIME]}
 
     @override
-    def __getitem__(self, name: str) -> Leaf:
-        return self._leaves[name]
+    def __getitem__(self, name: str) -> Argument:
+        return self._arguments[name]
 
     @override
     def __iter__(self) -> Iterator[str]:
-        return iter(self._leaves)
+        return iter(self._arguments)
 
     @override
     def __len__(self) -> int:
-        return len(self._leaves)
+        return len(self._arguments)
 
     @property
-    def tensors(self) -> dict[str, torch.Tensor]:
-        """The tensor of each variable, by name, which the state updates in place."""
-        return {name: leaf.tensor for name, leaf in self._leaves.items()}
+    def variables(self) -> tuple[str, ...]:
+        """The names of the variables, without the time."""
+        return tuple(name for name in self._arguments if name != TIME)
 
-    def update(self, variables: Mapping[str, torch.Tensor], time: float) -> None:
-        """Copy the tensor of each variable into the state and fill its time."""
-        for name, leaf in self._leaves.items():
-            leaf.tensor.copy_(variables[name])
-        self.time.tensor.fill_(time)
+    def populate(
+        self, variables: Mapping[str, torch.Tensor], time: float
+    ) -> dict[str, torch.Tensor]:
+        """Return the values of the state from tensors given from outside a run.
+
+        The names must be exactly the variables', and the time is a 0-D tensor.
+        The values are zero on the Nyquist modes, with a warning for each variable
+        that was not.
+        """
+        if TIME in variables:
+            raise ValueError(f"the variables hold {TIME!r}; the time is given apart")
+        if set(variables) != set(self.variables):
+            raise ValueError(
+                f"the state has the variables {sorted(self.variables)}, "
+                f"got {sorted(variables)}"
+            )
+        mesh = self.mesh
+        values = {name: State._masked(name, v, mesh) for name, v in variables.items()}
+        return {**values, TIME: self.time_value(time)}
+
+    def time_value(self, time: float) -> torch.Tensor:
+        """Return the value of the time: a 0-D tensor in the mesh's dtype."""
+        return torch.tensor(time, dtype=self.mesh.dtype, device=self.mesh.device)
+
+    @staticmethod
+    def _masked(name: str, variable: torch.Tensor, mesh: Mesh) -> torch.Tensor:
+        masked = variable * mesh.nyquist_mask
+        if not torch.equal(masked, variable):
+            logger.warning("zeroed the Nyquist modes of %r", name)
+        return masked

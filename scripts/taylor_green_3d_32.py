@@ -10,7 +10,6 @@ import numpy as np
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
-from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -23,6 +22,7 @@ from specflow.snapshots import code_commit
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "taylor_green_3d_32.dat"
+VELOCITY = "velocity"
 POINTS = 32
 LENGTH = 2 * math.pi
 VISCOSITY = 1 / 100
@@ -38,15 +38,15 @@ def run(directory: Path) -> np.ndarray:
     """Run the vortex with its outputs in ``directory`` and return the rows."""
     mesh = Mesh(POINTS, LENGTH, 3)
     terms = [
-        Diffusion(mesh, VISCOSITY),
+        Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
-    equation = Equation("velocity", terms, projection=Project)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
-    state = State(mesh, {"velocity": mesh.decomposition.to_spectral(velocity_physical)})
-    velocity = state["velocity"]
+    equation = Equation(VELOCITY, terms, projection=Project)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator)
+    velocity = simulation.state[VELOCITY]
     requests: dict[str, Expression] = {
         "energy": KineticEnergy(velocity),
         "enstrophy": Enstrophy(velocity),
@@ -54,10 +54,10 @@ def run(directory: Path) -> np.ndarray:
     }
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
     outputs = Outputs(directory, END, time_series)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
-    simulation = Simulation(mesh, [equation], integrator, outputs)
 
-    simulation.run(state, END)
+    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
+    simulation.run(initial, END, outputs)
 
     with h5py.File(directory / f"{TIME_SERIES}.h5", "r") as series:
         columns = [np.asarray(series[name], dtype=np.float64) for name in COLUMNS]

@@ -56,12 +56,27 @@ class Expression:
         return Negate(self)
 
 
-@dataclass(frozen=True, eq=False)
-class Leaf(Expression):
-    """Data from outside the graph: a tensor its owner may update in place.
+@dataclass(frozen=True)
+class Leaf(Expression, ABC):
+    """An expression with no operands: an argument, capture, geometry or constant."""
 
-    A leaf equals only itself. A plan merges two leaves only when they share both
-    their tensor and their name, and reads the tensor each time it is evaluated.
+
+@dataclass(frozen=True)
+class Argument(Leaf):
+    """A value handed to a plan at each evaluation, by name.
+
+    Two arguments of one name are equal, so a plan merges them.
+    """
+
+    name: str
+
+
+@dataclass(frozen=True, eq=False)
+class Capture(Leaf):
+    """The live tensor of the object that owns it, which updates it in place.
+
+    A capture equals only itself, so a plan merges two only when they are one
+    object, and reads the tensor each time it is evaluated.
     """
 
     name: str
@@ -74,6 +89,22 @@ class Leaf(Expression):
     @override
     def __hash__(self) -> int:
         return object.__hash__(self)
+
+
+@dataclass(frozen=True)
+class Geometry(Leaf, ABC):
+    """An array of the plan's mesh, read once when the plan is built."""
+
+    @abstractmethod
+    def read(self, mesh: Mesh) -> torch.Tensor:
+        """Return the array, on the mesh's device unless the node says otherwise."""
+
+
+@dataclass(frozen=True)
+class Constant(Leaf):
+    """A number, as a 0-D tensor in the mesh's dtype and on its device."""
+
+    value: float
 
 
 @dataclass(frozen=True)
@@ -187,17 +218,6 @@ class Power(Operation):
     @override
     def compute(self, mesh: Mesh, x: torch.Tensor) -> torch.Tensor:
         return torch.pow(x, self.exponent)
-
-
-@dataclass(frozen=True)
-class Constant(Operation):
-    """A number, as a 0-D tensor in the mesh's dtype and on its device."""
-
-    value: float
-
-    @override
-    def compute(self, mesh: Mesh) -> torch.Tensor:
-        return torch.tensor(self.value, dtype=mesh.dtype, device=mesh.device)
 
 
 def total(expressions: Sequence[Expression]) -> Expression:

@@ -21,6 +21,17 @@ class Exp(Operation):
 
 
 @dataclass(frozen=True)
+class SafeReciprocal(Operation):
+    """The reciprocal $1 / x$, zero where $x$ is zero."""
+
+    x: Expression
+
+    @override
+    def compute(self, mesh: Mesh, x: torch.Tensor) -> torch.Tensor:
+        return x.reciprocal().masked_fill_(x == 0, 0.0)
+
+
+@dataclass(frozen=True)
 class Absolute(Operation):
     """The magnitude $|x|$."""
 

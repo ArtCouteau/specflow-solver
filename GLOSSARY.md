@@ -123,8 +123,20 @@ A node of a computation graph: a leaf, an operation or a composite.
 _Avoid_: node, graph
 
 **Leaf**:
-An expression standing for data from outside the graph, such as a variable, the time or a mesh array, read when a plan is evaluated; the owner of the data declares it.
-_Avoid_: input, placeholder, wrapper
+An expression with no operands: an argument, a capture, geometry or a constant.
+_Avoid_: input, wrapper
+
+**Argument**:
+A leaf whose value is handed in at each evaluation, identified by its name, such as a variable or the time.
+_Avoid_: input, placeholder
+
+**Capture**:
+A leaf that is the live tensor of its owner, such as the time step taken or a stochastic process's values; a stochastic process's capture leads the run to the process.
+_Avoid_: buffer, variable
+
+**Geometry**:
+A leaf that is an array of the mesh, such as the wavenumbers or the coordinates.
+_Avoid_: mesh leaf, mesh array
 
 **Operation**:
 An expression that computes a tensor from its operands' tensors.

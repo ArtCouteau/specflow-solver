@@ -8,9 +8,8 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Argument
 from specflow.graph.plan import Plan
-from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -24,6 +23,8 @@ from specflow.simulation import Simulation
 from specflow.snapshots import snapshots
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
+VELOCITY = "velocity"
+EXACT = "exact"
 POINTS = 64
 LENGTH = 2 * math.pi
 VISCOSITY = 0.01
@@ -45,36 +46,34 @@ def main() -> None:
 
     mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
-        Diffusion(mesh, VISCOSITY),
+        Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
-    equation = Equation("velocity", terms, projection=Project)
+    equation = Equation(VELOCITY, terms, projection=Project)
 
     def exact_spectral(time: float) -> torch.Tensor:
         velocity_physical = flows.taylor_green_2d_physical(mesh, VISCOSITY, time)
         return mesh.decomposition.to_spectral(velocity_physical)
 
-    state = State(mesh, {"velocity": exact_spectral(0.0)})
-    requests = {"divergence": DivergenceRms(state["velocity"])}
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator)
+    state = simulation.state
+    requests = {"divergence": DivergenceRms(state[VELOCITY])}
     outputs = Outputs(
         arguments.output,
         SNAPSHOT_INTERVAL,
         {"time_series": TimeSeries(requests, REQUESTS_INTERVAL)},
     )
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
-    simulation = Simulation(mesh, [equation], integrator, outputs)
-    simulation.run(state, END)
+    simulation.run({VELOCITY: exact_spectral(0.0)}, END, outputs)
 
-    loaded = State(mesh, {"velocity": torch.zeros_like(state["velocity"].tensor)})
-    exact = Leaf("exact", torch.zeros_like(state["velocity"].tensor))
-    error = RelativeErrorVector(loaded["velocity"], exact)
+    error = RelativeErrorVector(state[VELOCITY], Argument(EXACT))
     plan = Plan({"error": error}, mesh, name="error")
     for snapshot in snapshots(arguments.output, mesh):
-        snapshot.load(loaded)
-        exact.tensor.copy_(exact_spectral(snapshot.time))
-        error = plan.evaluate()["error"]
+        values = snapshot.values(state)
+        exact = exact_spectral(snapshot.time)
+        error = plan.evaluate({**values, EXACT: exact})["error"]
         snapshot.write("error", error)
         logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
 

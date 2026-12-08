@@ -5,7 +5,7 @@ from collections.abc import Mapping
 
 import torch
 
-from specflow.graph.expressions import Leaf
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.spectral import Project
@@ -79,13 +79,13 @@ def random_velocity_spectral(
     integers = mesh.integer_wavenumbers
     resolved = (integers.abs() != mesh.points // 2).all(dim=0)
     resolved.logical_and_((integers != 0).any(dim=0))
-    noise = Leaf("noise", noise_spectral.mul_(resolved))
+    noise = Capture("noise", noise_spectral.mul_(resolved))
     velocity_spectral = evaluate(Project(noise), mesh)
-    current = evaluate(EnergySpectrum(Leaf("velocity", velocity_spectral)), mesh)
+    current = evaluate(EnergySpectrum(Capture("velocity", velocity_spectral)), mesh)
     empty = (current == 0).logical_and_(spectrum > 0).cpu()
     starved = [shell for shell in range(count) if bool(empty[shell].item())]
     if starved:
         raise ValueError(f"spectrum is positive on shells without energy: {starved}")
     gains = spectrum.div(current.masked_fill(current == 0, 1.0)).sqrt_()
-    gains_spectral = evaluate(ShellBroadcast(Leaf("gains", gains)), mesh)
+    gains_spectral = evaluate(ShellBroadcast(Capture("gains", gains)), mesh)
     return velocity_spectral.mul_(gains_spectral)
