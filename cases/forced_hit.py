@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph import State
+from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLLimiter
@@ -43,7 +43,6 @@ from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
-from specflow.snapshots import read_latest_snapshot
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
@@ -51,6 +50,8 @@ from specflow.terms import (
     Term,
 )
 
+VELOCITY = "velocity"
+FORCING = "forcing"
 LENGTH = 2 * math.pi
 LARGEST_FORCED_WAVENUMBER = 2 * 2 * math.pi / LENGTH
 TARGET_DISSIPATION = 0.1
@@ -114,9 +115,9 @@ def requests(
     viscosity: float,
 ) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
-    velocity = state["velocity"]
+    velocity = state[VELOCITY]
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
         for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
@@ -140,7 +141,7 @@ def requests(
 
 def planes(state: State, viscosity: float) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
-    velocity = state["velocity"]
+    velocity = state[VELOCITY]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
     gradient_physical = VelocityGradientPhysical(velocity)
     fields: dict[str, Expression] = {
@@ -192,7 +193,7 @@ def main() -> None:
     viscosity = derived_viscosity(mesh)
     diffusion = Diffusion(viscosity)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable="velocity", velocity="velocity"
+        TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
     )
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
@@ -200,14 +201,18 @@ def main() -> None:
         AMPLITUDE,
         LARGEST_FORCED_WAVENUMBER,
         FORCING_SEED,
-        name="forcing",
+        name=FORCING,
     )
-    equation = Equation("velocity", [diffusion, advection, forcing], projection=Project)
+    equation = Equation(VELOCITY, [diffusion, advection, forcing], projection=Project)
     budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
-    if arguments.resume:
-        state = read_latest_snapshot(output, mesh)
-    else:
-        state = State(mesh, {"velocity": initial_velocity_spectral(mesh)})
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    simulation = Simulation(
+        mesh,
+        [equation],
+        integrator,
+        stochastic_processes=[forcing.stochastic_process],
+    )
+    state = simulation.state
     time_series = requests(state, equation, budget_terms, viscosity)
     outputs = Outputs(
         output,
@@ -217,18 +222,10 @@ def main() -> None:
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
-    simulation = Simulation(
-        mesh,
-        [equation],
-        integrator,
-        outputs,
-        stochastic_processes=[forcing.stochastic_process],
-    )
     if arguments.resume:
-        simulation.resume(state, END)
+        simulation.resume(END, outputs)
     else:
-        simulation.run(state, END)
+        simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, END, outputs)
 
     statistics = output / TIME_STATISTICS_NAME
     if not statistics.exists():

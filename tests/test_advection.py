@@ -68,9 +68,10 @@ def scalar_advection(mesh: Mesh) -> Advection:
 def contribution(
     mesh: Mesh, equation: Equation, state: Mapping[str, torch.Tensor]
 ) -> torch.Tensor:
-    leaves = State(mesh, state)
+    symbols = State(mesh, state)
     (term,) = equation.terms
-    return evaluate(equation.contribution(term, leaves, leaves.time), mesh)
+    expression = equation.contribution(term, symbols, symbols["time"])
+    return evaluate(expression, mesh, symbols.populate(time=0.0, **state))
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:

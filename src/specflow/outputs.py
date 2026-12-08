@@ -82,9 +82,13 @@ class Outputs:
         self,
         mesh: Mesh,
         due: Iterable[Collection[str]],
+        values: Mapping[str, torch.Tensor],
         resumed: bool = False,
     ) -> "OutputWriter":
-        """Return the writer of a run, checking the directory and every request."""
+        """Return the writer of a run, checking the directory and every request.
+
+        The requests may read only the arguments of ``values``, the run's first.
+        """
         series = {
             name: _SeriesWriter(self.path / f"{name}.h5", time_series)
             for name, time_series in self.time_series.items()
@@ -93,12 +97,19 @@ class Outputs:
         if resumed:
             sets.add(frozenset(series))
         plans = {names: self._plan(names, mesh) for names in sets}
+        for plan in plans.values():
+            unknown = sorted(plan.arguments - values.keys())
+            if unknown:
+                raise ValueError(
+                    f"the {plan.name} reads arguments the state does not have: "
+                    f"{', '.join(unknown)}"
+                )
         indices = snapshot_indices(self.path)
         commit = code_commit()
         if resumed:
             with h5py.File(latest_snapshot_path(self.path), "r") as snapshot:
                 latest_step = int(read_number(snapshot.attrs, "step"))
-            results = plans[frozenset(series)].evaluate()
+            results = plans[frozenset(series)].evaluate(values)
             for writer in series.values():
                 writer.check(results)
             if mesh.decomposition.rank == 0:
@@ -153,9 +164,15 @@ class OutputWriter:
         self._index = index
         self._commit = commit
 
-    def sample(self, names: Collection[str], time: float, step: int) -> None:
+    def sample(
+        self,
+        names: Collection[str],
+        values: Mapping[str, torch.Tensor],
+        time: float,
+        step: int,
+    ) -> None:
         """Buffer the results of chosen time series, at an output time of theirs."""
-        results = self._plans[frozenset(names)].evaluate()
+        results = self._plans[frozenset(names)].evaluate(values)
         for name in names:
             self._series[name].sample(results, time, step)
 

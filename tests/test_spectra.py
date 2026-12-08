@@ -70,15 +70,18 @@ def navier_stokes(mesh: Mesh) -> Equation:
 def budget_spectra(
     mesh: Mesh, velocity_spectral: torch.Tensor
 ) -> dict[str, torch.Tensor]:
-    state = State(mesh, {"velocity": velocity_spectral})
+    state = State(mesh, ["velocity"])
     velocity = state["velocity"]
     equation = navier_stokes(mesh)
     names = ("diffusion", "advection")
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
+        name: BudgetSpectrum(
+            velocity, equation.contribution(term, state, state["time"])
+        )
         for name, term in zip(names, equation.terms, strict=True)
     }
-    return Plan(budgets, mesh, name="budget spectra").evaluate()
+    values = state.populate(time=0.0, velocity=velocity_spectral)
+    return Plan(budgets, mesh, name="budget spectra").evaluate(values)
 
 
 def energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> dict[str, torch.Tensor]:
@@ -88,7 +91,7 @@ def energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> dict[str, torch.Ten
         "energy": KineticEnergy(velocity),
         "fluctuation": FluctuationKineticEnergy(velocity),
     }
-    return Plan(requests, mesh, name="energies").evaluate()
+    return Plan(requests, mesh, name="energies").evaluate({})
 
 
 def spectral_flux(mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:

@@ -1,13 +1,13 @@
-"""The state of a run: the captures of its variables and of its time."""
+"""The state of a run: the arguments of its variables and of its time."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, override
 
 import torch
 
-from specflow.graph.expressions import Capture
+from specflow.graph.expressions import Argument
 
 if TYPE_CHECKING:
     from specflow.mesh import Mesh
@@ -15,41 +15,48 @@ if TYPE_CHECKING:
 TIME = "time"
 
 
-class State(Mapping[str, Capture]):
-    """The capture of each variable, by name, and the capture of the time.
+class State(Mapping[str, Argument]):
+    """The argument of each variable, by name, and the argument of the time.
 
-    A state wraps the tensors it is given, without cloning them: a run evolves
-    it in place, copying each new state into them and filling the time.
+    A state holds no tensor: ``populate`` makes the values a plan reads.
     """
 
-    def __init__(
-        self, mesh: Mesh, variables: Mapping[str, torch.Tensor], time: float = 0.0
-    ) -> None:
+    def __init__(self, mesh: Mesh, variables: Iterable[str]) -> None:
+        names = list(variables)
+        if TIME in names:
+            raise ValueError(f"a variable cannot be named {TIME!r}")
         self.mesh = mesh
-        self._captures = {name: Capture(name, t) for name, t in variables.items()}
-        self.time = Capture(
-            TIME, torch.tensor(time, dtype=mesh.dtype, device=mesh.device)
-        )
+        self._arguments = {name: Argument(name) for name in [*names, TIME]}
 
     @override
-    def __getitem__(self, name: str) -> Capture:
-        return self._captures[name]
+    def __getitem__(self, name: str) -> Argument:
+        return self._arguments[name]
 
     @override
     def __iter__(self) -> Iterator[str]:
-        return iter(self._captures)
+        return iter(self._arguments)
 
     @override
     def __len__(self) -> int:
-        return len(self._captures)
+        return len(self._arguments)
 
     @property
-    def tensors(self) -> dict[str, torch.Tensor]:
-        """The tensor of each variable, by name, which the state updates in place."""
-        return {name: capture.tensor for name, capture in self._captures.items()}
+    def variables(self) -> tuple[str, ...]:
+        """The names of the variables, without the time."""
+        return tuple(name for name in self._arguments if name != TIME)
 
-    def update(self, variables: Mapping[str, torch.Tensor], time: float) -> None:
-        """Copy the tensor of each variable into the state and fill its time."""
-        for name, capture in self._captures.items():
-            capture.tensor.copy_(variables[name])
-        self.time.tensor.fill_(time)
+    def populate(
+        self, *, time: float, **variables: torch.Tensor
+    ) -> dict[str, torch.Tensor]:
+        """Return the values of the state: the tensors given, and the time as 0-D.
+
+        The names must be exactly the variables'.
+        """
+        if variables.keys() != set(self.variables):
+            raise ValueError(
+                f"the state has the variables {sorted(self.variables)}, "
+                f"got {sorted(variables)}"
+            )
+        mesh = self.mesh
+        tensor = torch.tensor(time, dtype=mesh.dtype, device=mesh.device)
+        return {**variables, TIME: tensor}

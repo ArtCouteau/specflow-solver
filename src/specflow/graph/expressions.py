@@ -58,7 +58,17 @@ class Expression:
 
 @dataclass(frozen=True)
 class Leaf(Expression, ABC):
-    """An expression with no operands: a capture, a geometry or a constant."""
+    """An expression with no operands: an argument, capture, geometry or constant."""
+
+
+@dataclass(frozen=True)
+class Argument(Leaf):
+    """A value handed to a plan at each evaluation, by name.
+
+    Two arguments of one name are equal, so a plan merges them.
+    """
+
+    name: str
 
 
 @dataclass(frozen=True, eq=False)
@@ -87,7 +97,7 @@ class Geometry(Leaf, ABC):
 
     @abstractmethod
     def read(self, mesh: Mesh) -> torch.Tensor:
-        """Return the array, on the mesh's device."""
+        """Return the array, on the mesh's device unless the node says otherwise."""
 
 
 @dataclass(frozen=True)

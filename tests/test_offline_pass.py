@@ -65,31 +65,28 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     forcing = make_forcing(mesh)
     equation = forced_equation(mesh, forcing)
     integrator = IFRK4(0.05)
-    state = State(mesh, {"velocity": initial_velocity_spectral(mesh)})
+    processes = [forcing.stochastic_process]
+    simulation = Simulation(
+        mesh, [equation], integrator, stochastic_processes=processes
+    )
+    state = simulation.state
     velocity = state["velocity"]
-    forcing_spectral = equation.contribution(forcing, state, state.time)
+    forcing_spectral = equation.contribution(forcing, state, state["time"])
     requests: dict[str, Expression] = {
         "kinetic_energy": KineticEnergy(velocity),
         "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral),
         "proposed_time_step": integrator.proposed_time_step,
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}
-    processes = [forcing.stochastic_process]
-    simulation = Simulation(
-        mesh,
-        [equation],
-        integrator,
-        Outputs(tmp_path, 0.1, time_series),
-        stochastic_processes=processes,
-    )
-    simulation.run(state, 0.3)
+    outputs = Outputs(tmp_path, 0.1, time_series)
+    simulation.run({"velocity": initial_velocity_spectral(mesh)}, 0.3, outputs)
     online = read_time_series(tmp_path)
     plan = Plan(requests, mesh, name="offline")
 
     steps: list[int] = []
     for snapshot in snapshots(tmp_path, mesh):
-        snapshot.load(state, processes, integrator)
-        offline = plan.evaluate()
+        snapshot.restore(processes, integrator)
+        offline = plan.evaluate(snapshot.values(State(mesh, snapshot.state)))
         row = online["step"].tolist().index(snapshot.step)
         steps.append(snapshot.step)
         for name, value in offline.items():

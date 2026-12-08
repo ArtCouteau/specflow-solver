@@ -84,7 +84,7 @@ def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equat
 
 
 def contribution(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> torch.Tensor:
-    expression = forcing.contribution({}, State(mesh, {}).time)
+    expression = forcing.contribution({}, State(mesh, [])["time"])
     return evaluate(expression, mesh)
 
 
@@ -133,8 +133,9 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     forcing = make_forcing(mesh)
     forcing.stochastic_process.advance(0.1)
     equation = forced_navier_stokes(mesh, forcing)
-    state = State(mesh, {"velocity": velocity_spectral})
-    velocity, time = state["velocity"], state.time
+    state = State(mesh, ["velocity"])
+    values = state.populate(time=0.0, velocity=velocity_spectral)
+    velocity, time = state["velocity"], state["time"]
     nonlinear = equation.nonlinear_tendency(state, time)
     tendency = nonlinear + equation.linear_operator() * velocity
 
@@ -143,12 +144,12 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
         name: BudgetSpectrum(velocity, equation.contribution(term, state, time))
         for name, term in zip(names, equation.terms, strict=True)
     }
-    results = Plan(budgets, mesh, name="budget spectra").evaluate()
+    results = Plan(budgets, mesh, name="budget spectra").evaluate(values)
     spectra = list(results.values())
 
     forward = EnergySpectrum(velocity + tendency)
     backward = EnergySpectrum(velocity - tendency)
-    rate = evaluate((forward - backward) / 2, mesh)
+    rate = evaluate((forward - backward) / 2, mesh, values)
     total = torch.stack(spectra).sum(dim=0)
     atol = TOLERANCE * float(rate.abs().max().item())
     torch.testing.assert_close(total, rate, rtol=0, atol=atol)

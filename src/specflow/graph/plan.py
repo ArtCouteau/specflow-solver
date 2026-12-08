@@ -7,6 +7,7 @@ from dataclasses import fields
 import torch
 
 from specflow.graph.expressions import (
+    Argument,
     Capture,
     Composite,
     Constant,
@@ -55,25 +56,39 @@ class Plan:
         }
         self._fold()
         self._frees = self._last_reads()
+        self.arguments = frozenset(
+            node.name for node in self._nodes if isinstance(node, Argument)
+        )
         self.captures = frozenset(
             node for node in self._nodes if isinstance(node, Capture)
         )
         logger.log(log_level, self.description())
 
-    def evaluate(self) -> dict[str, torch.Tensor]:
-        """Return the tensor of each request from the current tensors of captures."""
-        values = dict(self._fixed)
+    def evaluate(self, values: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+        """Return the tensor of each request from the arguments' values, by name.
+
+        A missing argument is refused, and the values the plan does not read are
+        ignored. Each capture is read as it is now.
+        """
+        missing = sorted(self.arguments - values.keys())
+        if missing:
+            raise ValueError(
+                f"plan {self.name} misses the arguments {', '.join(missing)}"
+            )
+        computed = dict(self._fixed)
         for index, node in enumerate(self._nodes):
             if index in self._folded:
                 continue
-            if isinstance(node, Capture):
-                values[index] = node.tensor
+            if isinstance(node, Argument):
+                computed[index] = values[node.name]
+            elif isinstance(node, Capture):
+                computed[index] = node.tensor
             elif isinstance(node, Operation):
-                operands = {name: values[i] for name, i in self._operands[index]}
-                values[index] = node.compute(self._mesh, **operands)
+                operands = {name: computed[i] for name, i in self._operands[index]}
+                computed[index] = node.compute(self._mesh, **operands)
             for freed in self._frees[index]:
-                del values[freed]
-        return {request: values[index] for request, index in self._outputs.items()}
+                del computed[freed]
+        return {request: computed[index] for request, index in self._outputs.items()}
 
     def description(self) -> str:
         """Return the table of the nodes, with what built them, outputs and frees."""
@@ -206,9 +221,13 @@ class Plan:
         return type(value).__name__
 
 
-def evaluate(expression: Expression, mesh: Mesh) -> torch.Tensor:
-    """Return the tensor of one expression from the current tensors of captures."""
+def evaluate(
+    expression: Expression,
+    mesh: Mesh,
+    values: Mapping[str, torch.Tensor] | None = None,
+) -> torch.Tensor:
+    """Return the tensor of one expression from the arguments' values, by name."""
     plan = Plan(
         {"expression": expression}, mesh, name="evaluate", log_level=logging.DEBUG
     )
-    return plan.evaluate()["expression"]
+    return plan.evaluate({} if values is None else values)["expression"]
