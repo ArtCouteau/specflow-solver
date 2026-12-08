@@ -73,7 +73,7 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
 
 def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
         ),
@@ -84,7 +84,7 @@ def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equat
 
 def contribution(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> torch.Tensor:
     expression = forcing.contribution({}, Input("time"))
-    return evaluate(expression, mesh, forcing=forcing.stochastic_process.values)
+    return evaluate(expression, mesh)
 
 
 def test_the_contribution_is_zero_outside_the_forced_modes() -> None:

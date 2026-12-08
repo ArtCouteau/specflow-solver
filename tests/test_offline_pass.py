@@ -44,7 +44,7 @@ def make_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
 
 def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
-        Diffusion(0.05),
+        Diffusion(mesh, 0.05),
         AdvectionDivergenceFormVector(
             TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
         ),
@@ -94,6 +94,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
 
     steps: list[int] = []
     for snapshot in snapshots(tmp_path, mesh):
+        forcing.stochastic_process.resume(snapshot.stochastic_processes["forcing"])
         offline = plan.evaluate(**snapshot.inputs)
         row = online["step"].tolist().index(snapshot.step)
         steps.append(snapshot.step)

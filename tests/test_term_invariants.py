@@ -45,7 +45,7 @@ def navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     advection = AdvectionDivergenceFormVector(
         TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
     )
-    terms = [Diffusion(0.05), advection, forcing]
+    terms = [Diffusion(mesh, 0.05), advection, forcing]
     return Equation("velocity", terms, projection=Project)
 
 

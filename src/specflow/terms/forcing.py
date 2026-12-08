@@ -7,7 +7,7 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Expression, Input, Operation
+from specflow.graph.expressions import Expression, Operation
 from specflow.mesh import Mesh, integer_wavenumbers
 from specflow.physics.stochastic import OrnsteinUhlenbeckProcess
 from specflow.terms.base import NonlinearTerm
@@ -46,8 +46,7 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        values = Input(self.stochastic_process.name)
-        return ShapedForcing(values, self._forced_modes)
+        return ShapedForcing(self.stochastic_process.leaf, self._forced_modes)
 
 
 class ForcedModes:

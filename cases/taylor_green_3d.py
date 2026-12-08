@@ -138,7 +138,7 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
-    diffusion = Diffusion(VISCOSITY)
+    diffusion = Diffusion(mesh, VISCOSITY)
     advection = AdvectionDivergenceFormVector(
         TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
     )

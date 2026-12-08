@@ -44,7 +44,7 @@ def main() -> None:
 
     mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
         ),

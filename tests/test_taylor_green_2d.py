@@ -35,7 +35,7 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
         ),

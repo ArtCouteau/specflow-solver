@@ -7,9 +7,14 @@ from typing import override
 
 import torch
 
+from specflow.graph.expressions import Leaf
+
 
 class StochasticProcess(ABC):
-    """Real values on the CPU, advanced by a seeded CPU generator."""
+    """Real values on the CPU, advanced by a seeded CPU generator.
+
+    The ``leaf`` of the values reads them as ``advance`` updates them in place.
+    """
 
     def __init__(self, name: str, numel: int, dtype: torch.dtype, seed: int) -> None:
         if numel < 1:
@@ -20,6 +25,7 @@ class StochasticProcess(ABC):
         self._seed = seed
         self._generator = torch.Generator()
         self.values = torch.zeros(numel, dtype=dtype)
+        self.leaf = Leaf(name, self.values)
 
     @property
     def saved(self) -> Mapping[str, torch.Tensor]:

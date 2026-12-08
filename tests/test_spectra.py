@@ -58,7 +58,7 @@ def shell_width(mesh: Mesh) -> float:
 
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(VISCOSITY),
+        Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
             TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
         ),
