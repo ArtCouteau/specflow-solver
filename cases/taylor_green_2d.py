@@ -11,7 +11,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Leaf
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.norms import RelativeErrorVector
@@ -63,8 +63,8 @@ def main() -> None:
         SNAPSHOT_INTERVAL,
         {"time_series": TimeSeries(requests, REQUESTS_INTERVAL)},
     )
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator, outputs)
     simulation.run(state, END)
 
     loaded = State(mesh, {"velocity": torch.zeros_like(state["velocity"].tensor)})

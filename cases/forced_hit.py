@@ -12,7 +12,7 @@ from specflow.equation import Equation
 from specflow.graph import State
 from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import evaluate
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -217,11 +217,11 @@ def main() -> None:
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
     simulation = Simulation(
         mesh,
         [equation],
-        IFRK4(controller),
+        integrator,
         outputs,
         stochastic_processes=[forcing.stochastic_process],
     )

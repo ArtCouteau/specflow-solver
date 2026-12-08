@@ -11,7 +11,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Leaf
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
-from specflow.integrators import IFRK4, FixedTimeStep
+from specflow.integrators import IFRK4
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.norms import RelativeErrorScalar
@@ -49,7 +49,7 @@ def main() -> None:
         return mesh.decomposition.to_spectral(solution_physical)
 
     outputs = Outputs(arguments.output, SNAPSHOT_INTERVAL)
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP), outputs)
     state = State(mesh, {"scalar": exact_spectral(0.0)})
     simulation.run(state, END)
 

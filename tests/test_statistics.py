@@ -9,7 +9,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Leaf
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
-from specflow.integrators import IFRK4, FixedTimeStep
+from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
@@ -87,7 +87,7 @@ def run(
     if source is not None:
         time_series = {source: TimeSeries(energy_requests(state["velocity"]), INTERVAL)}
     outputs = Outputs(directory, INTERVAL, time_series)
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP), outputs)
     simulation.run(state, end)
 
 
