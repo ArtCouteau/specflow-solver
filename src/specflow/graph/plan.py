@@ -6,14 +6,14 @@ from dataclasses import fields
 
 import torch
 
-from specflow.graph.expressions import Composite, Expression, Input, Leaf, Operation
+from specflow.graph.expressions import Composite, Expression, Leaf, Operation
 from specflow.mesh import Mesh
 
 PLAIN_TYPES = (bool, int, float, str, tuple, type(None))
 
 logger = logging.getLogger(__name__)
 
-type _Node = Leaf | Input | Operation
+type _Node = Leaf | Operation
 type _Visited = dict[int, tuple[Expression, int]]
 
 
@@ -40,23 +40,15 @@ class Plan:
             for request, expression in requests.items()
         }
         self._frees = self._last_reads()
-        self.input_names = frozenset(
-            node.name for node in self._nodes if isinstance(node, Input)
-        )
         self.leaves = frozenset(node for node in self._nodes if isinstance(node, Leaf))
         logger.log(log_level, self.description())
 
-    def evaluate(self, /, **inputs: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Return the tensor of each request from its leaves and named inputs."""
-        missing = sorted(self.input_names - inputs.keys())
-        if missing:
-            raise ValueError(f"plan {self.name} misses the inputs {', '.join(missing)}")
+    def evaluate(self) -> dict[str, torch.Tensor]:
+        """Return the tensor of each request from the current tensors of its leaves."""
         values: dict[int, torch.Tensor] = {}
         for index, node in enumerate(self._nodes):
             if isinstance(node, Leaf):
                 values[index] = node.tensor
-            elif isinstance(node, Input):
-                values[index] = inputs[node.name]
             else:
                 operands = {name: values[i] for name, i in self._operands[index]}
                 values[index] = node.compute(self._mesh, **operands)
@@ -92,7 +84,7 @@ class Plan:
         if isinstance(expression, Composite):
             expanded = expression.expand(self._mesh)
             index = self._visit(expanded, type(expression).__name__, visited)
-        elif isinstance(expression, Operation | Input | Leaf):
+        elif isinstance(expression, Operation | Leaf):
             operands = tuple(
                 (field, self._visit(operand, built_by, visited))
                 for field, operand in _operand_fields(expression)
@@ -100,8 +92,7 @@ class Plan:
             index = self._intern(expression, operands, built_by)
         else:
             raise TypeError(
-                f"{expression!r} is neither a leaf, an input, an operation "
-                "nor a composite"
+                f"{expression!r} is neither a leaf, an operation nor a composite"
             )
         visited[id(expression)] = (expression, index)
         return index
@@ -139,14 +130,12 @@ class Plan:
         return f"{type(node).__name__}({', '.join(parts)})"
 
 
-def evaluate(
-    expression: Expression, mesh: Mesh, /, **inputs: torch.Tensor
-) -> torch.Tensor:
-    """Return the tensor of one expression from its leaves and named inputs."""
+def evaluate(expression: Expression, mesh: Mesh) -> torch.Tensor:
+    """Return the tensor of one expression from the current tensors of its leaves."""
     plan = Plan(
         {"expression": expression}, mesh, name="evaluate", log_level=logging.DEBUG
     )
-    return plan.evaluate(**inputs)["expression"]
+    return plan.evaluate()["expression"]
 
 
 def _operand_fields(expression: Expression) -> list[tuple[str, Expression]]:

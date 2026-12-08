@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 import h5py
 import torch
 
-from specflow.graph.inputs import bind
 from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.physics.stochastic import StochasticProcess, check_keys
@@ -33,7 +32,6 @@ class Snapshot:
         step: int,
         time_step: float,
         stochastic_processes: dict[str, dict[str, torch.Tensor]],
-        inputs: dict[str, torch.Tensor],
         diagnostics: set[str],
         mesh: Mesh,
         commit: str,
@@ -44,7 +42,6 @@ class Snapshot:
         self.step = step
         self.time_step = time_step
         self.stochastic_processes = stochastic_processes
-        self.inputs = inputs
         self._diagnostics = diagnostics
         self._mesh = mesh
         self._commit = commit
@@ -130,13 +127,6 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         time = read_number(attrs, "time")
         step = int(read_number(attrs, "step"))
         time_step = read_number(attrs, "time_step")
-    for name, saved in stochastic_processes.items():
-        if "values" not in saved:
-            raise ValueError(
-                f"snapshot {path} entry stochastic_processes/{name} misses the key "
-                "'values'"
-            )
-    values = {name: saved["values"] for name, saved in stochastic_processes.items()}
     return Snapshot(
         path,
         state,
@@ -144,7 +134,6 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         step,
         time_step,
         stochastic_processes,
-        bind(mesh, state, time, time_step, values),
         held,
         mesh,
         code_commit() if commit is None else commit,

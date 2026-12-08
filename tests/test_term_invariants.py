@@ -113,8 +113,8 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it() -> None:
     )
     zeros = torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)
 
-    final = simulation.run(State(mesh, {"scalar": zeros}), 1.0)
+    simulation.run(State(mesh, {"scalar": zeros}), 1.0)
 
     expected_mean = readers * TIME_STEP * (0 + 1 + 2 + 3)
-    assert math.isclose(final["scalar"][0].real.item(), expected_mean, rel_tol=1e-15)
+    assert math.isclose(zeros[0].real.item(), expected_mean, rel_tol=1e-15)
     assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))
