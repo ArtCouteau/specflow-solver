@@ -66,7 +66,7 @@ from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.processing.statistics import window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
-    AdvectionDivergenceForm,
+    AdvectionDivergenceFormVector,
     Diffusion,
     ForcingOrnsteinUhlenbeck,
     Term,
@@ -246,7 +246,9 @@ def main() -> None:
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh)
     diffusion = Diffusion(viscosity)
-    advection = AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity")
+    advection = AdvectionDivergenceFormVector(
+        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+    )
     forcing = ForcingOrnsteinUhlenbeck(
         mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, FORCING_SEED
     )

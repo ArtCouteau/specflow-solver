@@ -10,7 +10,7 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.operations import RealInner, SquaredNorm
+from specflow.numerics.operations import RealInner, SquaredNormVector
 from specflow.numerics.shells import Shells, ShellSum
 
 
@@ -23,7 +23,7 @@ class EnergySpectrum(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        return 0.5 * ShellSum(SquaredNorm(self.velocity_spectral), self.shells)
+        return 0.5 * ShellSum(SquaredNormVector(self.velocity_spectral), self.shells)
 
 
 @dataclass(frozen=True)

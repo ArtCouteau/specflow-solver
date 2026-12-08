@@ -10,7 +10,11 @@ from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Divergence, Project
-from specflow.terms import Advection, AdvectionDivergenceForm
+from specflow.terms import (
+    Advection,
+    AdvectionDivergenceFormScalar,
+    AdvectionDivergenceFormVector,
+)
 
 POINTS = 12
 TOLERANCE = 1e-12
@@ -49,7 +53,17 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
-    return AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), variable)
+    dealiasing = TwoThirdsDealiasing(mesh)
+    return AdvectionDivergenceFormVector(
+        dealiasing, variable=variable, velocity="velocity"
+    )
+
+
+def scalar_advection(mesh: Mesh) -> Advection:
+    dealiasing = TwoThirdsDealiasing(mesh)
+    return AdvectionDivergenceFormScalar(
+        dealiasing, variable="scalar", velocity="velocity"
+    )
 
 
 def contribution(
@@ -111,6 +125,30 @@ def test_advection_of_a_shear_by_a_uniform_flow(dimension: int) -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
+def test_advection_of_a_vector_by_a_uniform_flow(dimension: int) -> None:
+    mesh = make_mesh(dimension)
+    y = mesh.coordinates[1]
+    u_physical = torch.zeros(dimension, *mesh.physical_shape, dtype=mesh.dtype)
+    u_physical[1] = 0.6
+    q_physical = torch.zeros_like(u_physical)
+    q_physical[0] = torch.sin(2 * y)
+    q_physical[-1] = 0.4 * torch.cos(y)
+    state = {
+        "velocity": mesh.decomposition.to_spectral(u_physical),
+        "vector": mesh.decomposition.to_spectral(q_physical),
+    }
+    equation = Equation("vector", [advection(mesh, "vector")])
+
+    a_spectral = contribution(mesh, equation, state)
+
+    expected_physical = torch.zeros_like(q_physical)
+    expected_physical[0] = -0.6 * 2 * torch.cos(2 * y)
+    expected_physical[-1] = 0.6 * 0.4 * torch.sin(y)
+    expected_spectral = mesh.decomposition.to_spectral(expected_physical)
+    assert_close(a_spectral, expected_spectral)
+
+
+@pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_advection_of_a_scalar_by_a_uniform_flow(dimension: int) -> None:
     mesh = make_mesh(dimension)
     y = mesh.coordinates[1]
@@ -120,7 +158,7 @@ def test_advection_of_a_scalar_by_a_uniform_flow(dimension: int) -> None:
         "velocity": mesh.decomposition.to_spectral(u_physical),
         "scalar": mesh.decomposition.to_spectral(torch.sin(2 * y)),
     }
-    equation = Equation("scalar", [advection(mesh, "scalar")])
+    equation = Equation("scalar", [scalar_advection(mesh)])
 
     a_spectral = contribution(mesh, equation, state)
 
@@ -133,7 +171,7 @@ def test_advection_of_a_scalar_conserves_its_variance(dimension: int) -> None:
     mesh = make_mesh(dimension)
     scalar_spectral = band_limited_spectral(mesh, seed=1)
     state = {"velocity": velocity_spectral(mesh), "scalar": scalar_spectral}
-    equation = Equation("scalar", [advection(mesh, "scalar")])
+    equation = Equation("scalar", [scalar_advection(mesh)])
 
     a_spectral = contribution(mesh, equation, state)
 

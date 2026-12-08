@@ -18,7 +18,7 @@ from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum
 from specflow.simulation import Simulation
 from specflow.terms import (
-    AdvectionDivergenceForm,
+    AdvectionDivergenceFormVector,
     Diffusion,
     ForcingOrnsteinUhlenbeck,
 )
@@ -44,7 +44,9 @@ def make_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
 def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(0.05),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
         forcing,
     ]
     return Equation("velocity", terms, projection=Project)

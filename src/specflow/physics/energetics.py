@@ -14,8 +14,8 @@ from specflow.numerics.averages import ParsevalSum
 from specflow.numerics.operations import (
     Contraction,
     RemoveMean,
-    SquaredMagnitude,
-    SquaredNorm,
+    SquaredNormScalar,
+    SquaredNormVector,
     WavenumbersSquared,
 )
 from specflow.physics.kinematics import (
@@ -32,7 +32,7 @@ class KineticEnergy(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        return 0.5 * ParsevalSum(SquaredNorm(self.velocity_spectral))
+        return 0.5 * ParsevalSum(SquaredNormVector(self.velocity_spectral))
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ class FluctuationKineticEnergy(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        return 0.5 * ParsevalSum(RemoveMean(SquaredNorm(self.velocity_spectral)))
+        return 0.5 * ParsevalSum(RemoveMean(SquaredNormVector(self.velocity_spectral)))
 
 
 @dataclass(frozen=True)
@@ -61,7 +61,9 @@ class DissipationRate(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        squares_spectral = SquaredNorm(self.velocity_spectral) * WavenumbersSquared()
+        squares_spectral = (
+            SquaredNormVector(self.velocity_spectral) * WavenumbersSquared()
+        )
         return self.viscosity * ParsevalSum(squares_spectral)
 
 
@@ -106,5 +108,5 @@ class EnstrophyPhysical(Composite):
 
 def _squared(mesh: Mesh, vorticity: Expression) -> Expression:
     if mesh.dimension == 3:
-        return SquaredNorm(vorticity)
-    return SquaredMagnitude(vorticity)
+        return SquaredNormVector(vorticity)
+    return SquaredNormScalar(vorticity)

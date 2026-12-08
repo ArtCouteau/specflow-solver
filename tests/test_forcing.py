@@ -13,7 +13,11 @@ from specflow.numerics.shells import Shells, ShellIntegral
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.physics.stochastic import StochasticProcess
-from specflow.terms import AdvectionDivergenceForm, Diffusion, ForcingOrnsteinUhlenbeck
+from specflow.terms import (
+    AdvectionDivergenceFormVector,
+    Diffusion,
+    ForcingOrnsteinUhlenbeck,
+)
 
 POINTS = 16
 TOLERANCE = 1e-14
@@ -65,7 +69,9 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
 def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
         forcing,
     ]
     return Equation("velocity", terms, projection=Project)
