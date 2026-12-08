@@ -74,15 +74,15 @@ def random_velocity_spectral(
 ) -> torch.Tensor:
     r"""Return a random solenoidal velocity whose energy spectrum is ``spectrum``.
 
-    ``spectrum`` holds $E(\kappa_m)$ on the shell centres of ``Shells(mesh)``. Gaussian
+    ``spectrum`` holds $E(\kappa_m)$ on the shell centres of the mesh. Gaussian
     noise is drawn in physical space over the whole mesh, from ``generator`` and on its
     device, then transformed and projected, with the mean and every mode with an
     $|n_i| = N / 2$ zeroed; each shell is then rescaled to its prescribed value. A
     negative value, a nonzero value on shell 0 or a positive value on a shell left
     without energy raises.
     """
-    shells = Shells(mesh)
-    count = len(shells.wavenumbers)
+    shells = Shells()
+    count = len(shells.centres(mesh))
     spectrum = spectrum.to(device=mesh.device, dtype=mesh.dtype)
     if spectrum.shape != (count,):
         raise ValueError(
@@ -112,4 +112,4 @@ def random_velocity_spectral(
     if starved:
         raise ValueError(f"spectrum is positive on shells without energy: {starved}")
     gains = spectrum.div(current.masked_fill(current == 0, 1.0)).sqrt_()
-    return velocity_spectral.mul_(gains[shells.indices])
+    return velocity_spectral.mul_(gains[shells.indices(mesh)])

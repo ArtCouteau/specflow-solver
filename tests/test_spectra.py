@@ -88,7 +88,7 @@ def energy_rate(
 def budget_spectra(
     mesh: Mesh, velocity_spectral: torch.Tensor
 ) -> dict[str, torch.Tensor]:
-    shells = Shells(mesh)
+    shells = Shells()
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
     equation = navier_stokes(mesh)
@@ -105,7 +105,7 @@ def budget_spectra(
 def energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> dict[str, torch.Tensor]:
     velocity = Input("velocity")
     requests = {
-        "spectrum": EnergySpectrum(velocity, Shells(mesh)),
+        "spectrum": EnergySpectrum(velocity, Shells()),
         "energy": KineticEnergy(velocity),
         "fluctuation": FluctuationKineticEnergy(velocity),
     }
@@ -113,7 +113,7 @@ def energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> dict[str, torch.Ten
 
 
 def spectral_flux(mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-    flux = SpectralFlux(Input("spectrum"), Shells(mesh))
+    flux = SpectralFlux(Input("spectrum"), Shells())
     return evaluate(flux, mesh, spectrum=spectrum)
 
 
@@ -147,23 +147,23 @@ def test_the_mode_counts_match_a_count_of_the_integer_wavenumbers() -> None:
     integers = torch.arange(POINTS) - POINTS // 2
     magnitudes = (integers[:, None] ** 2 + integers[None, :] ** 2).double().sqrt()
 
-    shells = Shells(mesh)
+    shells = Shells()
 
     expected = torch.bincount(magnitudes.round().long().flatten())
-    assert torch.equal(shells.counts, expected)
+    assert torch.equal(shells.counts(mesh), expected)
 
 
 @pytest.mark.parametrize("length", LENGTHS)
 def test_the_shell_centres_are_multiples_of_the_shell_width(length: float) -> None:
     mesh = make_mesh(3, length)
 
-    shells = Shells(mesh)
+    shells = Shells()
 
-    expected = torch.arange(len(shells.wavenumbers), dtype=mesh.dtype)
+    expected = torch.arange(len(shells.centres(mesh)), dtype=mesh.dtype)
     expected.mul_(shell_width(mesh))
-    assert shells.wavenumbers.dtype == mesh.dtype
-    assert shells.wavenumbers.device == mesh.device
-    torch.testing.assert_close(shells.wavenumbers, expected, rtol=TOLERANCE, atol=0)
+    assert shells.centres(mesh).dtype == mesh.dtype
+    assert shells.centres(mesh).device == mesh.device
+    torch.testing.assert_close(shells.centres(mesh), expected, rtol=TOLERANCE, atol=0)
 
 
 @pytest.mark.parametrize("length", LENGTHS)
@@ -260,8 +260,8 @@ def test_the_flux_of_advection_vanishes_past_the_last_shell(
 @pytest.mark.parametrize("length", LENGTHS)
 def test_the_flux_is_minus_the_cumulative_budget_spectrum(length: float) -> None:
     mesh = make_mesh(3, length)
-    shells = Shells(mesh)
-    budget = torch.randn(2, len(shells.wavenumbers), dtype=mesh.dtype)
+    shells = Shells()
+    budget = torch.randn(2, len(shells.centres(mesh)), dtype=mesh.dtype)
 
     pi = spectral_flux(mesh, budget)
 
@@ -291,7 +291,7 @@ def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate
     dimension: int,
 ) -> None:
     mesh = make_mesh(dimension, 3.0)
-    shells = Shells(mesh)
+    shells = Shells()
     velocity = velocity_spectral(mesh, 2, seed=0)
     forcing = velocity_spectral(mesh, 2, seed=1)
     budget = BudgetSpectrum(Input("velocity"), Input("forcing"), shells)
@@ -315,7 +315,7 @@ def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known(
     phase: float,
 ) -> None:
     mesh = make_mesh(3)
-    shells = Shells(mesh)
+    shells = Shells()
     z = mesh.coordinates[2]
     zero = torch.zeros_like(z)
     velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])

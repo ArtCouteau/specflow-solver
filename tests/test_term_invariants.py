@@ -139,7 +139,7 @@ def operands(mesh: Mesh) -> dict[str, torch.Tensor]:
         "scalar_physical": velocity_physical[0].clone(),
         "gradient_physical": gradient_physical,
         "spectrum": torch.randn(
-            len(Shells(mesh).wavenumbers), generator=generator, dtype=mesh.dtype
+            len(Shells().centres(mesh)), generator=generator, dtype=mesh.dtype
         ),
         "moments": torch.tensor([0.1, 1.2, 0.3, 4.0], dtype=mesh.dtype),
         "counts": torch.tensor([1, 2, 3, 4, 5, 1]),
@@ -211,12 +211,12 @@ OPERATIONS: dict[str, tuple[int, Build]] = {
         3,
         lambda mesh: ProbabilityDensity(Input("counts"), Input("edges")),
     ),
-    "shell sum": (3, lambda mesh: ShellSum(SCALAR, Shells(mesh))),
-    "shell integral": (3, lambda mesh: ShellIntegral(SPECTRUM, Shells(mesh))),
-    "spectral flux": (3, lambda mesh: SpectralFlux(SPECTRUM, Shells(mesh))),
+    "shell sum": (3, lambda mesh: ShellSum(SCALAR, Shells())),
+    "shell integral": (3, lambda mesh: ShellIntegral(SPECTRUM, Shells())),
+    "spectral flux": (3, lambda mesh: SpectralFlux(SPECTRUM, Shells())),
     "without shell zero": (3, lambda mesh: WithoutShellZero(SPECTRUM)),
-    "shell wavenumbers": (3, lambda mesh: ShellWavenumbers(Shells(mesh))),
-    "shell counts": (3, lambda mesh: ShellCounts(Shells(mesh))),
+    "shell wavenumbers": (3, lambda mesh: ShellWavenumbers(Shells())),
+    "shell counts": (3, lambda mesh: ShellCounts(Shells())),
     "shaped forcing": (3, lambda mesh: ShapedForcing(Input("values"), forcing(mesh))),
 }
 

@@ -1,6 +1,6 @@
 r"""Energy and budget spectra of spectral fields, binned into shells.
 
-A spectrum is a density in $\kappa$ on the last axis of the ``Shells`` of a mesh, so
+A spectrum is a density in $\kappa$ on the last axis of the shells of a mesh, so
 that its sum over the shells times $\Delta\kappa$ is the mean it splits; it keeps the
 leading axes.
 """
