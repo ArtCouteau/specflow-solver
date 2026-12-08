@@ -6,7 +6,7 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Constant, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.operations import InfiniteUnlessPositive
+from specflow.numerics.elementwise import InfiniteUnlessPositive
 from specflow.numerics.shells import (
     Shells,
     ShellIntegral,

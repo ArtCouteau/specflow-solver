@@ -6,11 +6,8 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.averages import (
-    ParsevalSum,
-    RmsScalar,
-    VolumeAverage,
-)
+from specflow.numerics.norms import RmsScalar
+from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 
 POINTS = 8
 

@@ -5,17 +5,9 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.averages import RmsScalar
-from specflow.numerics.operations import (
-    Curl2D,
-    Curl3D,
-    Diagonal,
-    Divergence,
-    Gradient,
-    OffDiagonal,
-    SymmetricPart,
-    ToPhysical,
-)
+from specflow.numerics.norms import RmsScalar
+from specflow.numerics.component_axes import Diagonal, OffDiagonal, SymmetricPart
+from specflow.numerics.spectral import Curl2D, Curl3D, Divergence, Gradient, ToPhysical
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,7 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.operations import Divergence
+from specflow.numerics.spectral import Divergence
 from specflow.numerics.shells import Shells
 from specflow.physics import flows
 from specflow.physics.spectra import EnergySpectrum

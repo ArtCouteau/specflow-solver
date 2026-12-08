@@ -5,14 +5,10 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.averages import ParsevalSum
-from specflow.numerics.operations import (
-    Contraction,
-    RemoveMean,
-    SquaredNormScalar,
-    SquaredNormVector,
-    WavenumbersSquared,
-)
+from specflow.numerics.reductions import ParsevalSum
+from specflow.numerics.component_axes import Contraction, SquaredNormVector
+from specflow.numerics.elementwise import SquaredNormScalar
+from specflow.numerics.spectral import RemoveMean, WavenumbersSquared
 from specflow.physics.kinematics import (
     StrainRateTensorPhysical,
     VorticitySpectral,

@@ -5,7 +5,8 @@ from typing import override
 
 from specflow.graph.expressions import Expression, Multiply
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Divergence, Outer
+from specflow.numerics.component_axes import Outer
+from specflow.numerics.spectral import Divergence
 from specflow.terms.base import NonlinearTerm
 
 

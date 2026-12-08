@@ -9,7 +9,7 @@ from specflow.graph.expressions import Input
 from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy

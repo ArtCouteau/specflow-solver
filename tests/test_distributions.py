@@ -6,13 +6,13 @@ import torch
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.averages import VolumeAverage
+from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.distributions import (
     ProbabilityDensity,
     RawMoments,
     StandardizedMoments,
 )
-from specflow.numerics.operations import Project, ToPhysical
+from specflow.numerics.spectral import Project, ToPhysical
 from specflow.physics.energetics import (
     DissipationPhysical,
     DissipationRate,

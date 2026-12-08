@@ -8,7 +8,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.operations import Divergence, Project
+from specflow.numerics.spectral import Divergence, Project
 from specflow.terms import Diffusion, NonlinearTerm
 
 TOLERANCE = 1e-12

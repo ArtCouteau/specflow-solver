@@ -8,7 +8,7 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan, evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Project
+from specflow.numerics.spectral import Project
 from specflow.numerics.shells import Shells, ShellIntegral, SpectralFlux
 from specflow.physics.energetics import (
     DissipationRate,

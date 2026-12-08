@@ -6,7 +6,7 @@ from typing import override
 
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.operations import SphericalMask, ToPhysical, ToSpectral
+from specflow.numerics.spectral import SphericalMask, ToPhysical, ToSpectral
 
 type Flux = Callable[[Expression, Expression], Expression]
 

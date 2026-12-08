@@ -9,7 +9,7 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
-from specflow.numerics.operations import Divergence, Project
+from specflow.numerics.spectral import Divergence, Project
 from specflow.terms import (
     Advection,
     AdvectionDivergenceFormScalar,
