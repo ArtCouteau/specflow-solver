@@ -1,10 +1,4 @@
-"""Kinematics of a spectral velocity: its gradient, vorticity and derivatives.
-
-Each physical field is built at the mesh points, for the moments and histograms of
-``numerics.distributions``, and each spectral field, such as the vorticity, for the
-operations of ``numerics.operations``. The divergence rms is a Parseval sum; it reduces
-the spatial axes and keeps the leading axes.
-"""
+"""Kinematics of a spectral velocity: its gradient, vorticity and derivatives."""
 
 from dataclasses import dataclass
 from typing import override
@@ -37,10 +31,7 @@ class VelocityGradientPhysical(Composite):
 
 @dataclass(frozen=True)
 class VorticitySpectral(Composite):
-    r"""The vorticity: $\partial_x u_y - \partial_y u_x$ in 2D, a vector in 3D.
-
-    Its expansion raises a ``ValueError`` on a 1D mesh.
-    """
+    r"""The vorticity: $\partial_x u_y - \partial_y u_x$ in 2D, a vector in 3D."""
 
     velocity_spectral: Expression
 
@@ -55,10 +46,7 @@ class VorticitySpectral(Composite):
 
 @dataclass(frozen=True)
 class StrainRateTensorPhysical(Composite):
-    r"""The strain rate $S_{ij} = \tfrac12 (\partial_j u_i + \partial_i u_j)$.
-
-    It is the symmetric part of the velocity gradient at the mesh points.
-    """
+    r"""The strain rate $S_{ij} = \tfrac12 (\partial_j u_i + \partial_i u_j)$."""
 
     velocity_gradient_physical: Expression
 
@@ -69,10 +57,7 @@ class StrainRateTensorPhysical(Composite):
 
 @dataclass(frozen=True)
 class LongitudinalDerivativesPhysical(Composite):
-    r"""The longitudinal derivatives $\partial_i u_i$ at the mesh points.
-
-    There is no sum over $i$: the component axis holds one derivative per component.
-    """
+    r"""The longitudinal derivatives $\partial_i u_i$ at the mesh points."""
 
     velocity_spectral: Expression
 
@@ -83,11 +68,7 @@ class LongitudinalDerivativesPhysical(Composite):
 
 @dataclass(frozen=True)
 class TransverseDerivativesPhysical(Composite):
-    r"""The transverse derivatives $\partial_j u_i$, $i \ne j$, at the mesh points.
-
-    The pairs lie on one component axis of size $d (d - 1)$, in row-major order of
-    $(i, j)$.
-    """
+    r"""The transverse derivatives $\partial_j u_i$, $i \ne j$, at the mesh points."""
 
     velocity_spectral: Expression
 

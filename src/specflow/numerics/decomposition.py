@@ -1,7 +1,4 @@
-"""The split of the mesh across ranks, through which FFTs and spatial reductions go.
-
-Spatial axes are the last ``dimension`` axes of a field; the leading axes are free.
-"""
+"""The split of the mesh across ranks, through which FFTs and spatial reductions go."""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -11,11 +8,7 @@ import torch
 
 
 class Decomposition(ABC):
-    """The interface every decomposition provides to the mesh and the physics.
-
-    Attributes:
-        points: The global number of points per direction.
-    """
+    """The interface every decomposition provides to the mesh and the physics."""
 
     points: int
     dimension: int
@@ -55,12 +48,7 @@ class Decomposition(ABC):
     def binned_sum(
         self, field: torch.Tensor, bins: torch.Tensor, bin_count: int
     ) -> torch.Tensor:
-        """Return the sum over the spatial axes of the values in each bin.
-
-        ``bins`` holds the bin of each value, in ``range(bin_count)``, and broadcasts
-        to the shape of ``field``. The bins form a last axis of length ``bin_count``,
-        on the field's device and in its dtype; an empty bin is zero.
-        """
+        """Return the sum over the spatial axes of the values in each bin."""
 
     @abstractmethod
     def gather(self, field_spectral: torch.Tensor) -> torch.Tensor:
@@ -70,10 +58,7 @@ class Decomposition(ABC):
     def gather_plane(
         self, field_physical: torch.Tensor, *, axis: int, index: int
     ) -> torch.Tensor:
-        """Return a copy of the full plane at ``index`` along a spatial axis, on rank 0.
-
-        ``axis`` counts the spatial axes; the leading and component axes are kept.
-        """
+        """Return the full plane at ``index`` along a spatial axis, on rank 0."""
 
     @abstractmethod
     def scatter(self, field_spectral: torch.Tensor) -> torch.Tensor:

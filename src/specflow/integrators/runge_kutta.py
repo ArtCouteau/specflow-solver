@@ -1,9 +1,4 @@
-"""Fourth-order Runge-Kutta integrators over a sequence of equations.
-
-Each builds, from the equations, the state after a step as expressions of the state,
-the time and the time step at its start, so that the step plan evaluates the four
-stages in one pass.
-"""
+"""Fourth-order Runge-Kutta integrators over a sequence of equations."""
 
 from collections.abc import Mapping, Sequence
 from typing import override

@@ -1,17 +1,4 @@
-r"""Expressions, the nodes of a computation graph.
-
-An expression is an ``Input``, a leaf bound by name to a tensor when a plan is
-evaluated, an ``Operation``, which computes one tensor from its operands' tensors, or a
-``Composite``, which a plan expands into other expressions. Every node is a frozen
-dataclass: a field holding an expression is an operand, any other field a parameter,
-a plain value or an object compared by identity, and never a tensor. Nodes compare by
-their fields, so equal nodes built anywhere are one node in a plan. Between two
-expressions, ``+``, ``-``, ``*``, ``/`` and unary ``-`` build ``Add``, ``Subtract``,
-``Multiply``, ``Divide`` and ``Negate``; with a number, ``*`` and ``/`` build ``Scale``,
-``+`` and ``-`` build ``Shift`` and ``**`` builds ``Power``, and ``c / x`` is
-$c \, x^{-1}$. ``Constant`` is a number, such as an empty sum. Nothing about tensors
-is checked.
-"""
+"""Expressions, the nodes of a computation graph."""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -78,12 +65,7 @@ class Operation(Expression, ABC):
 
     @abstractmethod
     def compute(self, mesh: Mesh, *args: Any, **kwargs: Any) -> torch.Tensor:
-        """Return the tensor of the operation.
-
-        An operation overrides this with one named parameter per operand, in field
-        order, reads its parameters from itself, never modifies an operand and never
-        calls another node.
-        """
+        """Return the tensor of the operation."""
 
 
 @dataclass(frozen=True)

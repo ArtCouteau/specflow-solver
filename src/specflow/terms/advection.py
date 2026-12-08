@@ -10,11 +10,7 @@ from specflow.terms.base import NonlinearTerm
 
 
 class Advection(NonlinearTerm):
-    """The nonlinear term of transport by the velocity, in a form left to a subclass.
-
-    ``variable`` is the state key of the advected variable and ``velocity`` that of the
-    advecting velocity. The product is dealiased; the term is not projected.
-    """
+    """The nonlinear term of transport by the velocity, in a form left to a subclass."""
 
     def __init__(
         self, dealiasing: TwoThirdsDealiasing, *, variable: str, velocity: str
@@ -25,10 +21,7 @@ class Advection(NonlinearTerm):
 
 
 class AdvectionDivergenceFormVector(Advection):
-    r"""Advection of a vector in divergence form, $-\partial_j (q_i u_j)$.
-
-    When the variable is the velocity, it advects itself and is transformed once.
-    """
+    r"""Advection of a vector in divergence form, $-\partial_j (q_i u_j)$."""
 
     @override
     def contribution(

@@ -1,26 +1,4 @@
-r"""Homogeneous isotropic turbulence forced at its largest scales.
-
-An Ornstein-Uhlenbeck forcing drives the modes with $0 < |\kappa| \le 2 \cdot 2\pi / L$
-of a random velocity with a prescribed energy spectrum. The viscosity is derived from
-$N$ so that $\kappa_\text{max} \eta = 1.5$ at the target dissipation 0.1. For a fixed
-correlation time, the amplitude of the forcing and the large-eddy time were calibrated
-once, at $N = 128$, where $Re_\lambda \approx 60$. The run writes a snapshot every half
-large-eddy time into the output directory, ``forced_hit_<N>`` by default. Its online
-pass writes into the time series ``time_series.h5``, at every snapshot interval, the
-kinetic energy and that of the fluctuation, the dissipation rate, the enstrophy, the
-injection rate, the shells, the energy spectrum, the budget spectra of advection,
-diffusion and forcing, the flux of advection, the raw moments and histogram counts of
-the longitudinal derivatives. It writes into the time series ``planes.h5``, every
-large-eddy time, the velocity, the vorticity, the local dissipation and the local
-enstrophy in the plane $x_3 = 0$. The window starts after 10 large-eddy times and lasts
-20; at the end, the case writes the window statistic of ``time_series.h5`` but the
-shells and the flux into the output directory and logs it, the scales and the
-derivative skewness formed from the window means, the skewness from the raw moments
-taken over the components; resuming a finished run logs the window statistic it already
-wrote.
-
-Usage: ``python cases/forced_hit.py N [--output DIRECTORY] [--resume]``.
-"""
+"""Homogeneous isotropic turbulence forced at its largest scales."""
 
 import argparse
 import logging
@@ -109,21 +87,14 @@ logger = logging.getLogger(__name__)
 
 
 def derived_viscosity(mesh: Mesh) -> float:
-    r"""Return the viscosity giving the target resolution at the target dissipation.
-
-    It is $\nu = (\eta^4 \varepsilon)^{1/3}$ with $\eta = 1.5 / \kappa_\text{max}$.
-    """
+    """Return the viscosity giving the target resolution at the target dissipation."""
     largest = 2 * math.pi / mesh.length * mesh.points / 3
     kolmogorov_length = TARGET_RESOLUTION / largest
     return (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
 
 
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
-    r"""Return the random initial velocity, seeded, holding the initial energy.
-
-    Its energy spectrum is $E \propto \kappa^4 e^{-2 (\kappa / \kappa_f)^2}$, cut
-    above $\kappa_\text{max}$.
-    """
+    """Return the random initial velocity, seeded, holding the initial energy."""
     shells = Shells()
     wavenumbers = shells.centres(mesh)
     ratio = wavenumbers / LARGEST_FORCED_WAVENUMBER
@@ -141,11 +112,7 @@ def requests(
     shells: Shells,
     viscosity: float,
 ) -> dict[str, Expression]:
-    """Return the requests of the scalars time series, by dataset name.
-
-    ``budget_terms`` holds the terms of the equation whose budget spectra are
-    requested, by name, among them ``advection`` and ``forcing``.
-    """
+    """Return the requests of the scalars time series, by dataset name."""
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
     budgets = {

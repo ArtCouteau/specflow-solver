@@ -9,13 +9,7 @@ type Projection = Callable[[Expression], Expression]
 
 
 class Equation:
-    """The tendency of one variable: its linear operator plus its nonlinear tendency.
-
-    ``projection`` builds the projection of an expression, such as ``Project``. Only
-    the nonlinear tendency and the contributions are projected; the linear operator
-    commutes with the projection. Each method builds expressions: ``state`` holds the
-    expression of each variable, by name.
-    """
+    """The tendency of one variable: its linear operator plus its nonlinear tendency."""
 
     def __init__(
         self,
@@ -36,10 +30,7 @@ class Equation:
     def nonlinear_tendency(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        """Return the projected sum of the nonlinear contributions in spectral space.
-
-        It is zero, and not projected, without nonlinear terms.
-        """
+        """Return the projected sum of the nonlinear contributions in spectral space."""
         if not self._nonlinear_terms:
             return Constant(0.0)
         contributions = [t.contribution(state, time) for t in self._nonlinear_terms]
@@ -48,14 +39,7 @@ class Equation:
     def contribution(
         self, term: Term, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        """Return the projected contribution of one of the equation's terms.
-
-        It is a nonlinear term's contribution, or a linear term's multiplier times the
-        variable, in spectral space.
-
-        Raises:
-            ValueError: ``term`` is not a term of the equation.
-        """
+        """Return the projected contribution of one of the equation's terms."""
         if term not in self.terms:
             raise ValueError(
                 f"{type(term).__name__} is not a term of the equation of "

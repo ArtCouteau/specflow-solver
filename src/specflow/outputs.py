@@ -1,17 +1,4 @@
-"""The outputs of a simulation in one directory: its snapshots and time series.
-
-The snapshots and their layout are those of ``specflow.snapshots``. A run is the only
-writer of its time series, each in its own file ``<name>.h5``: one resizable dataset
-each for ``time``, ``step``, ``commit`` (that of the code which evaluated the row, as
-in a snapshot) and every request of that time series, with one row per output time of
-its interval, a result of any shape getting the rows on a leading axis, and the
-interval as the attribute ``interval``. The time series due at an output time are
-evaluated in one pass, and their results are buffered on the CPU and appended at each
-snapshot, before it is written, so that a run failing in between leaves rows past the
-latest snapshot; a resumed run cuts every time series back to the latest snapshot's
-step and continues it. Only rank 0 writes, and nothing is ever deleted or overwritten
-but the rows a resume cuts back.
-"""
+"""The outputs of a simulation in one directory: its snapshots and time series."""
 
 import math
 from collections.abc import Collection, Iterable, Mapping
@@ -50,33 +37,14 @@ TIME_STATISTICS_NAME = "time_statistics.h5"
 
 @dataclass(frozen=True)
 class TimeSeries:
-    """The requests of one time series, by dataset name, and its interval in time.
-
-    A time series holds at least one request, an expression of the inputs the run
-    binds. Each result must be complete on rank 0, which writes its own with no
-    gather: a scalar replicated on every rank, or a plane gathered onto rank 0.
-    """
+    """The requests of one time series, by dataset name, and its interval in time."""
 
     requests: Mapping[str, Expression]
     interval: float
 
 
 class Outputs:
-    """The output directory of a simulation, its snapshot interval and time series.
-
-    Args:
-        path: The output directory, created if missing.
-        snapshot_interval: The time between the output times of the snapshots.
-        time_series: The time series of the online pass, by file name, each written
-            to ``<name>.h5``. No file or request name is ``time``, ``step`` or
-            ``commit`` or holds a ``/``, no file is named like a snapshot or the
-            time-statistics file, and a request name appears in at most one time
-            series.
-
-    Raises:
-        ValueError: An interval is not positive and finite, a time series holds no
-            request, or a name is invalid.
-    """
+    """The output directory of a simulation, its snapshot interval and time series."""
 
     def __init__(
         self,
@@ -108,11 +76,7 @@ class Outputs:
                 seen.add(request)
 
     def latest_snapshot(self, mesh: Mesh) -> Snapshot:
-        """Return the latest snapshot of the directory, loaded onto the mesh.
-
-        Raises:
-            FileNotFoundError: The directory holds no snapshot.
-        """
+        """Return the latest snapshot of the directory, loaded onto the mesh."""
         return load_snapshot(latest_snapshot_path(self.path), mesh)
 
     def open(
@@ -122,24 +86,7 @@ class Outputs:
         due: Iterable[Collection[str]],
         resumed: bool = False,
     ) -> "OutputWriter":
-        """Return the writer of a run, checking the directory and every request.
-
-        ``inputs`` are those the run binds at its start, by name; ``due`` holds each
-        set of time series, by name, due together at an output time of the run, and
-        one plan is built for each non-empty one, over the union of their requests, on
-        the mesh. A fresh run refuses a directory that holds snapshots or any of the
-        time series; a resumed run continues the numbering after the latest snapshot,
-        and cuts each time series back to the latest snapshot's step, once its
-        interval matches the stored one and its requests, evaluated on ``inputs``,
-        match the shapes of its rows.
-
-        Raises:
-            FileExistsError: A fresh run's directory holds snapshots or one of the
-                time series.
-            ValueError: A request reads an input the run does not bind, or a resumed
-                run's time series has another interval or holds other requests or
-                rows of other shapes; nothing is written.
-        """
+        """Return the writer of a run, checking the directory and every request."""
         series = {
             name: _SeriesWriter(self.path / f"{name}.h5", time_series)
             for name, time_series in self.time_series.items()
@@ -190,16 +137,7 @@ class Outputs:
 
 
 class OutputWriter:
-    """The outputs of one run: snapshot numbering and buffered request results.
-
-    Args:
-        path: The output directory.
-        mesh: The mesh of the run.
-        series: The file of each time series, by name.
-        plans: The plan of each set of time series due together at an output time.
-        index: The index of the next snapshot.
-        commit: The code's commit, written with every row and snapshot.
-    """
+    """The outputs of one run: snapshot numbering and buffered request results."""
 
     def __init__(
         self,
@@ -224,12 +162,7 @@ class OutputWriter:
         time: float,
         step: int,
     ) -> None:
-        """Buffer the results of chosen time series, at an output time of theirs.
-
-        ``names`` are those of the time series, one of the non-empty sets given as
-        due, and ``inputs`` are those the run binds, holding the live state, which the
-        requests read but never keep.
-        """
+        """Buffer the results of chosen time series, at an output time of theirs."""
         results = self._plans[frozenset(names)].evaluate(**inputs)
         for name in names:
             self._series[name].sample(results, time, step)
@@ -242,13 +175,7 @@ class OutputWriter:
         step: int,
         time_step: float,
     ) -> None:
-        """Append the buffered results, then write the snapshot of an output time.
-
-        ``stochastic_processes`` holds what each stochastic process saved, by name.
-
-        Raises:
-            FloatingPointError: A buffered result is not finite; nothing is written.
-        """
+        """Append the buffered results, then write the snapshot of an output time."""
         columns = [(series, series.columns()) for series in self._series.values()]
         mesh = self._mesh
         gathered = {key: mesh.decomposition.gather(t) for key, t in state.items()}
@@ -272,13 +199,7 @@ class OutputWriter:
 
 
 class _SeriesWriter:
-    """The file of one time series, its interval and its rows buffered on the CPU.
-
-    Every rank opens the file to check it on resume, and rank 0 then reopens it to
-    cut it back, with nothing ordering the opens: on several ranks, HDF5's file
-    locking may refuse the reopen, a limit left while only the serial decomposition
-    exists.
-    """
+    """The file of one time series, its interval and its rows buffered on the CPU."""
 
     def __init__(self, path: Path, series: TimeSeries) -> None:
         self.path = path

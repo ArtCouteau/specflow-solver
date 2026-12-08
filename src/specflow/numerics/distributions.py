@@ -1,9 +1,4 @@
-"""Moments and histograms of fields in physical space, and what is formed from them.
-
-Moments and counts are sums over the spatial axes, through the decomposition, and keep
-every other axis of the field. They are what a statistic averages; standardized
-moments and densities are formed afterwards, from the averages.
-"""
+"""Moments and histograms of fields in physical space, and what is formed from them."""
 
 from dataclasses import dataclass
 from typing import override
@@ -16,11 +11,7 @@ from specflow.mesh import Mesh
 
 @dataclass(frozen=True)
 class RawMoments(Operation):
-    r"""The raw moments $\langle f^p \rangle$ for $p = 1, \dots, P$.
-
-    $P$ is ``order``. The order axis leads, $p = 1$ first, followed by the
-    non-spatial axes of the field.
-    """
+    r"""The raw moments $\langle f^p \rangle$ for $p = 1, \dots, P$."""
 
     field_physical: Expression
     order: int = 4
@@ -40,10 +31,7 @@ class RawMoments(Operation):
 
 @dataclass(frozen=True)
 class HistogramEdges(Operation):
-    """The edges of ``bins`` equal bins from ``-bound`` to ``bound``.
-
-    They are those of the counts of ``Histogram``, for their densities.
-    """
+    """The edges of ``bins`` equal bins from ``-bound`` to ``bound``."""
 
     bound: float
     bins: int
@@ -55,12 +43,7 @@ class HistogramEdges(Operation):
 
 @dataclass(frozen=True)
 class Histogram(Operation):
-    """The integer counts of a field over the bins of ``HistogramEdges``.
-
-    The bins $[e_i, e_{i+1})$ are half-open and form a last axis, after an underflow
-    count of the values below ``-bound`` and before an overflow count of the values at
-    or above ``bound``.
-    """
+    """The integer counts of a field over the bins of ``HistogramEdges``."""
 
     field_physical: Expression
     bound: float
@@ -78,14 +61,7 @@ class Histogram(Operation):
 
 @dataclass(frozen=True)
 class StandardizedMoments(Operation):
-    r"""The mean, variance, skewness and flatness from raw moments, on a leading axis.
-
-    The skewness is $\langle f'^3 \rangle / \langle f'^2 \rangle^{3/2}$ and the
-    flatness $\langle f'^4 \rangle / \langle f'^2 \rangle^2$. Only the first four
-    orders are read, and fewer raise a ``ValueError``. A variance below zero by
-    round-off is zero, and the skewness and flatness of a component of zero variance
-    are NaN.
-    """
+    """The mean, variance, skewness and flatness from raw moments, on a leading axis."""
 
     moments: Expression
 
@@ -116,12 +92,7 @@ class StandardizedMoments(Operation):
 
 @dataclass(frozen=True)
 class ProbabilityDensity(Operation):
-    """The probability density in each bin from counts over edges.
-
-    The counts carry the underflow and overflow of ``Histogram``, which enter the
-    total but have no density, so that the density integrates to the fraction of
-    values within the edges.
-    """
+    """The probability density in each bin from counts over edges."""
 
     counts: Expression
     edges: Expression

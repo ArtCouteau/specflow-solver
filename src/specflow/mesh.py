@@ -17,12 +17,7 @@ def integer_wavenumbers(
     slices: Sequence[slice] | None = None,
     device: torch.device | None = None,
 ) -> torch.Tensor:
-    r"""Return the integer wavenumbers $n$ of a spectral field, on a first axis of $d$.
-
-    Each spatial axis runs over $n_i = 0, \dots, N/2 - 1, -N/2, \dots, -1$, but the
-    last, which runs over $n_d = 0, \dots, N/2$. ``slices`` keeps an index range of
-    each axis, the whole axes by default.
-    """
+    """Return the integer wavenumbers $n$ of a spectral field, on a first axis."""
     full = torch.arange(points, device=device)
     full = (full + points // 2) % points - points // 2
     axes = (dimension - 1) * [full] + [torch.arange(points // 2 + 1, device=device)]
@@ -33,24 +28,7 @@ def integer_wavenumbers(
 
 @dataclass(frozen=True, eq=False, init=False)
 class Mesh:
-    """$N$ equispaced points per direction of the periodic domain $[0, L)^d$.
-
-    The arrays are local to this rank and on ``device``, which the mesh normalizes to
-    the device they are on, so that ``cuda`` becomes ``cuda:0``.
-    ``integer_wavenumbers`` holds the $n$ of each wavenumber, in int64;
-    ``derivative_wavenumbers`` are the wavenumbers with the Nyquist mode zeroed, for
-    first derivatives, and ``inverse_wavenumbers_squared`` is the inverse of their
-    square, 0 where they vanish.
-
-    Args:
-        decomposition: Called with the points and the dimension, it returns the
-            decomposition the mesh keeps; serial by default.
-
-    Raises:
-        ValueError: The points are odd or fewer than 2, the length is not positive
-            and finite, the dimension is not 1, 2 or 3, the dtype is neither float32
-            nor float64, or the decomposition is of other points or dimension.
-    """
+    """$N$ equispaced points per direction of the periodic domain $[0, L)^d$."""
 
     points: int
     length: float

@@ -14,23 +14,7 @@ from specflow.terms.base import NonlinearTerm
 
 
 class ForcingOrnsteinUhlenbeck(NonlinearTerm):
-    r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$.
-
-    The forcing builds its own Ornstein-Uhlenbeck process, ``stochastic_process``,
-    with the real and imaginary parts of each component of each forced mode as values,
-    and its forced modes shape them into a solenoidal force, Hermitian on the plane
-    $\kappa_z = 0$, wherever its contribution is evaluated. The contribution reads the
-    values as the input named after the stochastic process and no state key.
-
-    Args:
-        mesh: A 2D or 3D mesh.
-        correlation_time: The correlation time $\tau$, positive and finite.
-        amplitude: The rms of the steady force, non-negative and finite.
-        largest_wavenumber: The dimensional $\kappa_f$, met within a relative
-            $10^{-10}$; it must force at least one mode and no Nyquist mode.
-        seed: The seed of the stochastic process's generator.
-        name: The name of the stochastic process.
-    """
+    r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$."""
 
     def __init__(
         self,
@@ -67,18 +51,7 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
 
 
 class ForcedModes:
-    r"""The modes with $0 < |\kappa| \le \kappa_f$, which shape values into a force.
-
-    ``modes`` counts the forced modes over the full set of wavenumbers, complex
-    conjugates included, and ``numel`` the real values shaped: the real and imaginary
-    parts of each component of each forced mode with $\kappa_z \ge 0$. Two forced modes
-    are equal only when they are the same object.
-
-    Args:
-        mesh: A 2D or 3D mesh.
-        largest_wavenumber: The dimensional $\kappa_f$, met within a relative
-            $10^{-10}$; it must force at least one mode and no Nyquist mode.
-    """
+    r"""The modes with $0 < |\kappa| \le \kappa_f$, which shape values into a force."""
 
     def __init__(self, mesh: Mesh, largest_wavenumber: float) -> None:
         if mesh.dimension == 1:
@@ -127,10 +100,7 @@ class ForcedModes:
 
 @dataclass(frozen=True)
 class ShapedForcing(Operation):
-    """The force of an Ornstein-Uhlenbeck forcing, shaped from its process's values.
-
-    The force lies on the mesh the forced modes were built on.
-    """
+    """The force of an Ornstein-Uhlenbeck forcing, shaped from its process's values."""
 
     values: Expression
     forced_modes: ForcedModes

@@ -1,11 +1,4 @@
-r"""Turbulence scales from global diagnostics, with isotropic 3D formulas.
-
-The scales are expressions of global diagnostics, such as the kinetic energy of the
-fluctuation $k$ and the dissipation rate $\varepsilon$, with the viscosity $\nu$ as a
-parameter, and broadcast over their leading axes. They use
-$u_\text{rms} = \sqrt{2k/3}$, and a scale that divides by the dissipation rate is
-infinite where the dissipation rate is not positive.
-"""
+"""Turbulence scales from global diagnostics, with isotropic 3D formulas."""
 
 import math
 from dataclasses import dataclass
@@ -92,12 +85,7 @@ class KolmogorovTime(Composite):
 
 @dataclass(frozen=True)
 class IntegralLength(Composite):
-    r"""The integral length of an energy spectrum.
-
-    It is $L_u = \frac{\pi}{2 u_\text{rms}^2} \sum_{m \ge 1} E(\kappa_m) / \kappa_m \,
-    \Delta\kappa$, with $u_\text{rms}$ from the same shells, so that the mean in shell 0
-    is left out.
-    """
+    """The integral length of an energy spectrum."""
 
     spectrum: Expression
     shells: Shells
@@ -113,10 +101,7 @@ class IntegralLength(Composite):
 
 @dataclass(frozen=True)
 class LargeEddyTime(Composite):
-    r"""The large-eddy time $T_L = L_u / u_\text{rms}$ of an energy spectrum.
-
-    $u_\text{rms}$ comes from the shells $m \ge 1$, as in the integral length.
-    """
+    r"""The large-eddy time $T_L = L_u / u_\text{rms}$ of an energy spectrum."""
 
     spectrum: Expression
     shells: Shells
@@ -129,11 +114,7 @@ class LargeEddyTime(Composite):
 
 @dataclass(frozen=True)
 class Resolution(Composite):
-    r"""The resolution $\kappa_\text{max} \eta$ of the mesh.
-
-    $\kappa_\text{max} = \frac{2 \pi}{L} \frac{N}{3}$ is the largest wavenumber the
-    spherical 2/3 truncation keeps.
-    """
+    r"""The resolution $\kappa_\text{max} \eta$ of the mesh."""
 
     dissipation_rate: Expression
     viscosity: float

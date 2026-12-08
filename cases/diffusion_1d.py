@@ -1,12 +1,4 @@
-"""Multi-mode 1D diffusion, integrated exactly by IFRK4 and checked at the end.
-
-The run has no requests, so it writes snapshots and no time series. The error against
-the exact solution depends on more than the state, so after the run one plan reads
-the exact solution as the input ``exact`` beside each snapshot's inputs, and a loop
-over the snapshots writes the relative error into each and logs it.
-
-Usage: ``python cases/diffusion_1d.py [--output DIRECTORY]``.
-"""
+"""Multi-mode 1D diffusion, integrated exactly by IFRK4 and checked at the end."""
 
 import argparse
 import logging

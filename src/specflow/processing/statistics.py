@@ -1,20 +1,4 @@
-r"""Statistics over a window of a run's samples, written to a time-statistics file.
-
-The samples come from one source of the run: the rows of one of its time series, which
-the online pass wrote, or its snapshots, each holding the diagnostics the offline pass
-wrote into it. The window $[t_0, t_1]$ takes the samples with $t_0 \le t \le t_1$. The
-time-statistics file, ``time_statistics.h5`` by convention, holds ``mean/<name>`` and
-``standard_error/<name>`` for every chosen name, read as stored from ``<name>`` of the
-time series or ``diagnostics/<name>`` of the snapshots, and the attributes ``start``,
-``end``, ``samples``, ``block_length``, ``commit`` (that of the code writing the file)
-and the mesh's ``points``, ``length``, ``dimension`` and ``dtype``, read from the run's
-first snapshot. Integer diagnostics, such as counts, are accumulated in float64.
-
-The mean is unweighted over all samples. The standard error splits them into
-contiguous blocks of ``block_length`` samples, drops a trailing partial block, and
-is $s / \sqrt{B}$, with $s$ the standard deviation of the $B$ block means, $B - 1$ in
-its denominator.
-"""
+"""Statistics over a window of a run's samples, written to a time-statistics file."""
 
 import math
 from collections.abc import Iterable
@@ -46,27 +30,7 @@ def window_statistic(
     end: float,
     block_length: int,
 ) -> None:
-    """Write the time-statistics file of chosen diagnostics over a window of a run.
-
-    Args:
-        directory: The output directory of a run.
-        time_series: The time series of the run whose rows are read, by file name,
-            or ``None`` to read its snapshots.
-        path: The time-statistics file, never overwritten.
-        names: The diagnostics to average, by name.
-        start: The start of the window.
-        end: The end of the window.
-        block_length: The number of samples in a block.
-
-    Raises:
-        FileExistsError: The time-statistics file exists.
-        FileNotFoundError: The directory holds no snapshot, or no time series of
-            that name when one is chosen.
-        ValueError: No name is chosen, the block length is below 1, the time series
-            lacks a chosen diagnostic, a snapshot of the window lacks one or holds it
-            in another shape than the first snapshot of the window, or the window
-            holds fewer than two blocks; nothing is written.
-    """
+    """Write the time-statistics file of chosen diagnostics over a window of a run."""
     directory, path = Path(directory), Path(path)
     names = sorted(set(names))
     if not names:
@@ -115,10 +79,7 @@ def window_statistic(
 
 
 def read_window_statistic(path: Path | str) -> dict[str, torch.Tensor]:
-    """Return every mean and standard error of a time-statistics file.
-
-    Each is under ``mean/<name>`` or ``standard_error/<name>``, as stored.
-    """
+    """Return every mean and standard error of a time-statistics file."""
     window: dict[str, torch.Tensor] = {}
     with h5py.File(path, "r") as statistics:
         for kind in ("mean", "standard_error"):

@@ -1,7 +1,4 @@
-r"""Spatial averages $\langle \cdot \rangle$, at the mesh points or as Parseval sums.
-
-Each average reduces the spatial axes, through the decomposition, and keeps the others.
-"""
+r"""Spatial averages $\langle \cdot \rangle$, at the mesh points or as Parseval sums."""
 
 from dataclasses import dataclass
 from typing import override
@@ -26,13 +23,7 @@ class VolumeAverage(Operation):
 
 @dataclass(frozen=True)
 class ParsevalSum(Operation):
-    r"""The sum $\sum_n f(n)$ over every wavenumber of one value per wavenumber.
-
-    The values must satisfy $f(-n) = f(n)$, as $|\hat g|^2$ does for a real $g$: a
-    field holds only the wavenumbers with $n_d \ge 0$, and a value off the planes
-    $n_d = 0$ and $n_d = N / 2$ also stands for its mirror. The sum of $|\hat g|^2$ is
-    then $\langle g^2 \rangle$.
-    """
+    r"""The sum $\sum_n f(n)$ over every wavenumber of one value per wavenumber."""
 
     field_spectral: Expression
 
@@ -76,11 +67,7 @@ class RmsVector(Composite):
 
 @dataclass(frozen=True)
 class RelativeErrorScalar(Composite):
-    r"""The relative L2 error $\|f - r\| / \|r\|$ of a spectral scalar field.
-
-    The norms are root mean squares, $\|f\| = \langle f^2 \rangle^{1/2}$, and $r$ is
-    ``reference_spectral``.
-    """
+    r"""The relative L2 error $\|f - r\| / \|r\|$ of a spectral scalar field."""
 
     field_spectral: Expression
     reference_spectral: Expression
@@ -95,11 +82,7 @@ class RelativeErrorScalar(Composite):
 
 @dataclass(frozen=True)
 class RelativeErrorVector(Composite):
-    r"""The relative L2 error $\|f - r\| / \|r\|$ of a spectral vector field.
-
-    The norms are root mean squares, $\|f\| = \langle f_i f_i \rangle^{1/2}$, and $r$
-    is ``reference_spectral``.
-    """
+    r"""The relative L2 error $\|f - r\| / \|r\|$ of a spectral vector field."""
 
     field_spectral: Expression
     reference_spectral: Expression

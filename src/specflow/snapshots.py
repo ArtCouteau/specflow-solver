@@ -1,17 +1,4 @@
-"""The snapshots of a run: their files, their loading and the offline pass over them.
-
-Snapshots are named by a zero-padded index, ``snapshot_000000.h5``, and hold the
-spectral state, each variable under ``state/<variable>``, and the metadata as
-attributes: ``time``, ``step``, ``time_step`` (the time step proposed from the
-snapshot's state), ``points``, ``length``, ``dimension``, ``dtype`` and ``commit``
-(empty unless the package is the ``src/specflow`` of a git checkout). A snapshot also
-holds what each stochastic process saved under ``stochastic_processes/<name>/<key>``,
-and the run writes nothing else into it; the offline pass, a loop over the snapshots
-that ``snapshots`` yields, adds diagnostics under ``diagnostics/<name>``. Fields go
-through the decomposition's gather and scatter, while stochastic processes, replicated
-on every rank, are written as they are and loaded whole. Only rank 0 writes, and
-nothing in a snapshot is ever deleted or overwritten.
-"""
+"""The snapshots of a run: their files, their loading and the offline pass over them."""
 
 import re
 import subprocess
@@ -30,13 +17,7 @@ RESERVED_NAMES = ("time", "step", "commit")
 
 
 class Snapshot:
-    """A snapshot loaded onto a mesh, to which the offline pass writes diagnostics.
-
-    ``path`` is its file, ``state`` holds each variable, ``time``, ``step`` and
-    ``time_step``, the time step proposed from the state, are its metadata, and
-    ``stochastic_processes`` holds what each stochastic process saved, by name, on the
-    CPU. ``inputs`` holds what a run binds at the snapshot, from ``bind``, for a plan.
-    """
+    """A snapshot loaded onto a mesh, to which the offline pass writes diagnostics."""
 
     def __init__(
         self,
@@ -63,14 +44,7 @@ class Snapshot:
         self._commit = commit
 
     def write(self, name: str, tensor: torch.Tensor) -> None:
-        """Add a diagnostic under ``diagnostics/<name>``, with the code's ``commit``.
-
-        Every rank checks the name; rank 0 writes the tensor as it is.
-
-        Raises:
-            ValueError: The name is reserved, holds a ``/`` or is already held by the
-                snapshot; nothing is written.
-        """
+        """Add a diagnostic under ``diagnostics/<name>``, with the code's ``commit``."""
         check_name("diagnostic", name)
         if name in self._diagnostics:
             raise ValueError(f"{self.path} already holds the diagnostic {name!r}")
@@ -85,18 +59,7 @@ class Snapshot:
 
 
 def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot:
-    """Return a snapshot, its state by variable, scattered onto the mesh's device.
-
-    The stochastic processes, replicated on every rank, are loaded whole on the CPU.
-    ``commit`` is the code's commit its diagnostics are written with, ``code_commit()``
-    by default.
-
-    Raises:
-        ValueError: The snapshot was written on a mesh of other points, length,
-            dimension or dtype, holds its state in the older layout
-            ``state/<equation>/<variable>``, or a stochastic process saved no
-            ``values``.
-    """
+    """Return a snapshot, its state by variable, scattered onto the mesh's device."""
     with h5py.File(path, "r") as snapshot:
         attrs = snapshot.attrs
         expected: dict[str, float | str] = {
@@ -168,10 +131,7 @@ def write_snapshot(
     time_step: float,
     commit: str,
 ) -> None:
-    """Write a new snapshot of a gathered state, refusing an existing file.
-
-    ``stochastic_processes`` holds what each stochastic process saved, by name.
-    """
+    """Write a new snapshot of a gathered state, refusing an existing file."""
     with h5py.File(path, "w-") as snapshot:
         snapshot.attrs.update(
             {
@@ -197,21 +157,7 @@ def write_snapshot(
 def snapshots(
     directory: Path | str, mesh: Mesh, indices: Iterable[int] | None = None
 ) -> Iterator[Snapshot]:
-    """Yield the snapshots of a run in index order, each loaded onto the mesh.
-
-    The offline pass loads one snapshot at a time, the next one only when the loop
-    asks for it; every rank loads it. Nothing in a snapshot changes but what ``write``
-    adds.
-
-    Args:
-        directory: The output directory of a run.
-        mesh: The mesh the snapshots were written on.
-        indices: The indices of the snapshots to load, all of them by default.
-
-    Raises:
-        FileNotFoundError: A chosen snapshot does not exist, raised before any is
-            yielded.
-    """
+    """Yield the snapshots of a run in index order, each loaded onto the mesh."""
     directory = Path(directory)
     chosen = snapshot_indices(directory) if indices is None else sorted(set(indices))
     paths = [snapshot_path(directory, index) for index in chosen]
@@ -224,11 +170,7 @@ def snapshots(
 
 
 def check_name(kind: str, name: str) -> None:
-    """Refuse a name of an output, ``time``, ``step``, ``commit`` or one with a ``/``.
-
-    Raises:
-        ValueError: The name is reserved or holds a ``/``.
-    """
+    """Refuse an output name ``time``, ``step``, ``commit`` or one with a ``/``."""
     if name in RESERVED_NAMES:
         raise ValueError(f"{kind} name {name!r} is reserved")
     if "/" in name:
@@ -236,11 +178,7 @@ def check_name(kind: str, name: str) -> None:
 
 
 def read_dataset(file: h5py.Group, name: str) -> h5py.Dataset:
-    """Return the dataset of an HDF5 file or group, by name.
-
-    Raises:
-        ValueError: The entry is missing or is not a dataset.
-    """
+    """Return the dataset of an HDF5 file or group, by name."""
     dataset = file.get(name)
     if not isinstance(dataset, h5py.Dataset):
         raise ValueError(f"{file.file.filename} entry {name} is not a dataset")
@@ -248,11 +186,7 @@ def read_dataset(file: h5py.Group, name: str) -> h5py.Dataset:
 
 
 def read_group(file: h5py.Group, name: str) -> h5py.Group:
-    """Return the group of an HDF5 file or group, by name.
-
-    Raises:
-        ValueError: The entry is missing or is not a group.
-    """
+    """Return the group of an HDF5 file or group, by name."""
     group = file.get(name)
     if not isinstance(group, h5py.Group):
         raise ValueError(f"{file.file.filename} holds no {name} group")
@@ -281,11 +215,7 @@ def snapshot_paths(directory: Path) -> list[Path]:
 
 
 def latest_snapshot_path(directory: Path) -> Path:
-    """Return the snapshot of a directory with the largest index.
-
-    Raises:
-        FileNotFoundError: The directory holds no snapshot.
-    """
+    """Return the snapshot of a directory with the largest index."""
     paths = snapshot_paths(directory)
     if not paths:
         raise FileNotFoundError(f"{directory} holds no snapshot to resume from")

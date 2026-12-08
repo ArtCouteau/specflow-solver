@@ -1,11 +1,4 @@
-"""Fail on any comment token or non-ASCII character in Python sources.
-
-Usage: ``python scripts/check_source.py [PATH ...]``. Each path is a file or a
-directory searched recursively for ``*.py`` files. Without paths, the ``src``,
-``tests``, ``cases`` and ``scripts`` directories of the working directory that
-exist are checked. Exits with 1 when a comment or a non-ASCII character is found
-and 2 when a path is missing or a file cannot be tokenized.
-"""
+"""Fail on any comment token or non-ASCII character in Python sources."""
 
 import sys
 import tokenize

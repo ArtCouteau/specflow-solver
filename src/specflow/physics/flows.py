@@ -16,11 +16,7 @@ from specflow.physics.spectra import EnergySpectrum
 def diffusion_1d_physical(
     mesh: Mesh, amplitudes: Mapping[int, float], diffusivity: float, time: float
 ) -> torch.Tensor:
-    r"""Return the exact solution of 1D diffusion from a sum of sines.
-
-    The solution is $\sum_n a_n \sin(\kappa_n x) e^{-\alpha \kappa_n^2 t}$, with
-    $\kappa_n = 2 \pi n / L$ and ``amplitudes`` mapping each $n$ to $a_n$.
-    """
+    """Return the exact solution of 1D diffusion from a sum of sines."""
     if mesh.dimension != 1:
         raise ValueError(f"1D diffusion needs a 1D mesh, got {mesh.dimension}D")
     position = mesh.coordinates[0]
@@ -35,12 +31,7 @@ def diffusion_1d_physical(
 
 
 def taylor_green_2d_physical(mesh: Mesh, viscosity: float, time: float) -> torch.Tensor:
-    r"""Return the decaying 2D Taylor-Green vortex.
-
-    The velocity is
-    $(\sin \kappa_0 x \cos \kappa_0 y, -\cos \kappa_0 x \sin \kappa_0 y)
-    e^{-2 \nu \kappa_0^2 t}$.
-    """
+    """Return the decaying 2D Taylor-Green vortex."""
     if mesh.dimension != 2:
         raise ValueError(f"2D Taylor-Green needs a 2D mesh, got {mesh.dimension}D")
     wavenumber = 2 * math.pi / mesh.length
@@ -53,12 +44,7 @@ def taylor_green_2d_physical(mesh: Mesh, viscosity: float, time: float) -> torch
 
 
 def taylor_green_3d_physical(mesh: Mesh) -> torch.Tensor:
-    r"""Return the initial 3D Taylor-Green vortex.
-
-    The velocity is
-    $(\sin \kappa_0 x \cos \kappa_0 y \cos \kappa_0 z,
-    -\cos \kappa_0 x \sin \kappa_0 y \cos \kappa_0 z, 0)$.
-    """
+    """Return the initial 3D Taylor-Green vortex."""
     if mesh.dimension != 3:
         raise ValueError(f"3D Taylor-Green needs a 3D mesh, got {mesh.dimension}D")
     x, y, z = mesh.coordinates.mul(2 * math.pi / mesh.length)
@@ -72,15 +58,7 @@ def taylor_green_3d_physical(mesh: Mesh) -> torch.Tensor:
 def random_velocity_spectral(
     mesh: Mesh, spectrum: torch.Tensor, generator: torch.Generator
 ) -> torch.Tensor:
-    r"""Return a random solenoidal velocity whose energy spectrum is ``spectrum``.
-
-    ``spectrum`` holds $E(\kappa_m)$ on the shell centres of the mesh. Gaussian
-    noise is drawn in physical space over the whole mesh, from ``generator`` and on its
-    device, then transformed and projected, with the mean and every mode with an
-    $|n_i| = N / 2$ zeroed; each shell is then rescaled to its prescribed value. A
-    negative value, a nonzero value on shell 0 or a positive value on a shell left
-    without energy raises.
-    """
+    """Return a random solenoidal velocity whose energy spectrum is ``spectrum``."""
     shells = Shells()
     count = len(shells.centres(mesh))
     spectrum = spectrum.to(device=mesh.device, dtype=mesh.dtype)

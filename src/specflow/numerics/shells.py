@@ -1,10 +1,4 @@
-r"""Shells of integer wavenumbers, and the flux and shell integral of a spectrum.
-
-Shell $m$ holds the wavenumbers with $\mathrm{round}(|n|) = m$, and shell 0 holds the
-mean alone. A spectrum is a density in $\kappa$ on a last axis of shells, so that its
-sum over the shells times $\Delta\kappa$ is the mean it splits; it keeps the leading
-axes.
-"""
+"""Shells of integer wavenumbers, and the flux and shell integral of a spectrum."""
 
 import math
 from dataclasses import dataclass
@@ -18,12 +12,7 @@ from specflow.mesh import Mesh
 
 @dataclass(frozen=True)
 class Shells:
-    r"""The shells of integer wavenumbers, up to the corners of a mesh.
-
-    A mesh has $\mathrm{round}(\sqrt{d} \, N / 2) + 1$ shells of width
-    $\Delta\kappa = 2 \pi / L$. Any two ``Shells()`` are equal, and each computes its
-    bins from the mesh it is given.
-    """
+    """The shells of integer wavenumbers, up to the corners of a mesh."""
 
     def width(self, mesh: Mesh) -> float:
         r"""Return the shell width $\Delta\kappa$."""
@@ -49,11 +38,7 @@ class Shells:
 
 @dataclass(frozen=True)
 class ShellSum(Operation):
-    r"""The spectrum $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} f(n)$.
-
-    It bins the Parseval sum of one value per wavenumber, which must satisfy
-    $f(-n) = f(n)$, into the shells, so that its shell integral is the Parseval sum.
-    """
+    r"""The spectrum $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} f(n)$."""
 
     field_spectral: Expression
     shells: Shells
@@ -70,10 +55,7 @@ class ShellSum(Operation):
 
 @dataclass(frozen=True)
 class ShellIntegral(Operation):
-    r"""The shell integral $\sum_m B(\kappa_m) \, \Delta\kappa$ of a spectrum.
-
-    It is the mean the spectrum splits.
-    """
+    r"""The shell integral $\sum_m B(\kappa_m) \, \Delta\kappa$ of a spectrum."""
 
     spectrum: Expression
     shells: Shells
@@ -85,11 +67,7 @@ class ShellIntegral(Operation):
 
 @dataclass(frozen=True)
 class SpectralFlux(Operation):
-    r"""The flux $\Pi(\kappa_m) = -\sum_{m' \le m} B(\kappa_{m'})\,\Delta\kappa$.
-
-    $B$ is a budget spectrum. The value of shell $m$ belongs to its upper edge
-    $(m + \tfrac12) \, \Delta\kappa$, and is positive outward.
-    """
+    r"""The flux $\Pi(\kappa_m) = -\sum_{m' \le m} B(\kappa_{m'})\,\Delta\kappa$."""
 
     spectrum: Expression
     shells: Shells
