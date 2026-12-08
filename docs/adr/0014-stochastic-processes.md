@@ -1,5 +1,5 @@
 ---
-Status: accepted, amended by ADR-0018, ADR-0021 and ADR-0023
+Status: accepted, amended by ADR-0018, ADR-0021, ADR-0022 and ADR-0023
 ---
 
 # Persistent random values are stochastic processes, separate from terms
