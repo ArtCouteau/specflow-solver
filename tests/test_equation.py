@@ -84,7 +84,7 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     multiplier = evaluate(diffusion.multiplier, mesh)
     expected_source = evaluate(Project(Capture("field", source_spectral)), mesh)
     expected_diffusion = evaluate(
-        Project(Capture("field", multiplier * velocity_spectral)), mesh
+        Project(Capture("field", multiplier * values["velocity"])), mesh
     )
     assert_close(nonlinear_spectral, expected_source)
     assert_close(contributions["source"], expected_source)

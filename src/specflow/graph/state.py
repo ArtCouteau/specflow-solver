@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, override
 
@@ -13,6 +14,8 @@ if TYPE_CHECKING:
     from specflow.mesh import Mesh
 
 TIME = "time"
+
+logger = logging.getLogger(__name__)
 
 
 class State(Mapping[str, Argument]):
@@ -50,7 +53,8 @@ class State(Mapping[str, Argument]):
     ) -> dict[str, torch.Tensor]:
         """Return the values of the state: the tensors given, and the time as 0-D.
 
-        The names must be exactly the variables'.
+        The names must be exactly the variables'. The values are zero on the
+        Nyquist modes, with a warning for each variable that was not.
         """
         if variables.keys() != set(self.variables):
             raise ValueError(
@@ -58,5 +62,13 @@ class State(Mapping[str, Argument]):
                 f"got {sorted(variables)}"
             )
         mesh = self.mesh
+        values = {name: State._masked(name, v, mesh) for name, v in variables.items()}
         tensor = torch.tensor(time, dtype=mesh.dtype, device=mesh.device)
-        return {**variables, TIME: tensor}
+        return {**values, TIME: tensor}
+
+    @staticmethod
+    def _masked(name: str, variable: torch.Tensor, mesh: Mesh) -> torch.Tensor:
+        masked = variable * mesh.nyquist_mask
+        if not torch.equal(masked, variable):
+            logger.warning("zeroed the Nyquist modes of %r", name)
+        return masked

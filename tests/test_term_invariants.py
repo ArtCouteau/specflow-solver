@@ -1,10 +1,9 @@
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import override
 
-import pytest
 import torch
 
 from specflow.equation import Equation
@@ -12,7 +11,7 @@ from specflow.graph.expressions import Expression, Capture, Operation
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
-from specflow.numerics.spectral import Curl3D, Divergence, Gradient
+from specflow.numerics.spectral import ToSpectral
 from specflow.outputs import Outputs
 from specflow.physics.stochastic import StochasticProcess
 from specflow.simulation import Simulation
@@ -22,7 +21,6 @@ from specflow.terms import (
 
 POINTS = 12
 LENGTH = 2 * math.pi
-TOLERANCE = 1e-12
 TIME_STEP = 0.25
 SEED = 3
 
@@ -31,28 +29,17 @@ def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 3)
 
 
-DERIVATIVES: dict[str, Callable[[Expression], Expression]] = {
-    "gradient": Gradient,
-    "divergence": Divergence,
-    "curl": Curl3D,
-}
-
-
-@pytest.mark.parametrize("derivative", DERIVATIVES.values(), ids=DERIVATIVES.keys())
-def test_every_derivative_of_a_nyquist_mode_is_zero(
-    derivative: Callable[[Expression], Expression],
-) -> None:
+def test_a_forward_transform_has_no_nyquist_content() -> None:
     mesh = make_mesh()
-    integers = torch.tensor([mesh.points // 2, 0, 0], dtype=mesh.dtype)
-    phase = (integers.reshape(3, 1, 1, 1) * mesh.coordinates).sum(0)
-    nyquist_physical = torch.cos(2 * math.pi / mesh.length * phase).expand(
-        3, -1, -1, -1
+    generator = torch.Generator().manual_seed(SEED)
+    field_physical = torch.randn(
+        3, *mesh.physical_shape, generator=generator, dtype=mesh.dtype
     )
-    nyquist_spectral = mesh.decomposition.to_spectral(nyquist_physical)
 
-    result = evaluate(derivative(Capture("velocity", nyquist_spectral)), mesh)
+    field_spectral = evaluate(ToSpectral(Capture("field", field_physical)), mesh)
 
-    assert result.abs().max().item() <= TOLERANCE
+    nyquist = (mesh.integer_wavenumbers.abs() == mesh.points // 2).any(dim=0)
+    assert torch.count_nonzero(field_spectral[:, nyquist]).item() == 0
 
 
 class Counter(StochasticProcess):

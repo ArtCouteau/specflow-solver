@@ -70,7 +70,7 @@ def test_the_second_moment_of_each_longitudinal_derivative_matches_the_spectrum(
     moments = evaluate(RawMoments(LongitudinalDerivativesPhysical(velocity)), mesh)
 
     density_spectral = (
-        velocity_spectral * mesh.derivative_wavenumbers
+        velocity_spectral * mesh.wavenumbers
     ).abs().square() * mesh.parseval_weights
     assert moments.shape == (4, dimension)
     assert_close(moments[1], mesh.decomposition.sum(density_spectral))

@@ -27,24 +27,6 @@ class IntegerWavenumbers(Geometry):
 
 
 @dataclass(frozen=True)
-class DerivativeWavenumbers(Geometry):
-    r"""The wavenumbers $\kappa$ of the local modes, zero on the Nyquist modes."""
-
-    @override
-    def read(self, mesh: Mesh) -> torch.Tensor:
-        return mesh.derivative_wavenumbers
-
-
-@dataclass(frozen=True)
-class InverseWavenumbersSquared(Geometry):
-    r"""The inverse $1 / \kappa^2$ of the derivative wavenumbers, 0 at $\kappa = 0$."""
-
-    @override
-    def read(self, mesh: Mesh) -> torch.Tensor:
-        return mesh.inverse_wavenumbers_squared
-
-
-@dataclass(frozen=True)
 class ParsevalWeights(Geometry):
     r"""The weight of each local mode in a sum over the full spectrum, 1 or 2."""
 

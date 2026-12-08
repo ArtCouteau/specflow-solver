@@ -38,9 +38,8 @@ class Mesh:
     device: torch.device
     integer_wavenumbers: torch.Tensor = field(repr=False)
     wavenumbers: torch.Tensor = field(repr=False)
-    derivative_wavenumbers: torch.Tensor = field(repr=False)
     wavenumbers_squared: torch.Tensor = field(repr=False)
-    inverse_wavenumbers_squared: torch.Tensor = field(repr=False)
+    nyquist_mask: torch.Tensor = field(repr=False)
     parseval_weights: torch.Tensor = field(repr=False)
     coordinates: torch.Tensor = field(repr=False)
 
@@ -64,7 +63,6 @@ class Mesh:
         integers = integer_wavenumbers(points, dimension, split.spectral_slices, device)
         nyquist = integers.abs() == points // 2
         wavenumbers = integers.to(dtype).mul_(2 * math.pi / length)
-        derivative_wavenumbers = wavenumbers.masked_fill(nyquist, 0.0)
         values = {
             "points": points,
             "length": length,
@@ -74,11 +72,8 @@ class Mesh:
             "device": integers.device,
             "integer_wavenumbers": integers,
             "wavenumbers": wavenumbers,
-            "derivative_wavenumbers": derivative_wavenumbers,
             "wavenumbers_squared": wavenumbers.square().sum(dim=0),
-            "inverse_wavenumbers_squared": Mesh._inverse_squared(
-                derivative_wavenumbers
-            ),
+            "nyquist_mask": nyquist.any(dim=0).logical_not_().to(dtype),
             "parseval_weights": Mesh._parseval_weights(integers, nyquist, dtype),
             "coordinates": Mesh._coordinates(
                 split, length / points, dtype, integers.device
@@ -119,11 +114,6 @@ class Mesh:
             raise ValueError(f"dimension must be 1, 2 or 3, got {dimension}")
         if dtype not in COMPLEX_DTYPES:
             raise ValueError(f"dtype must be float32 or float64, got {dtype}")
-
-    @staticmethod
-    def _inverse_squared(wavenumbers: torch.Tensor) -> torch.Tensor:
-        squared = wavenumbers.square().sum(dim=0)
-        return squared.reciprocal().masked_fill_(squared == 0, 0.0)
 
     @staticmethod
     def _parseval_weights(
