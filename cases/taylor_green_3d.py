@@ -34,6 +34,7 @@ from specflow.physics.kinematics import (
 )
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.simulation import Simulation
+from specflow.snapshots import read_latest_snapshot
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion, Term
 
 REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
@@ -157,7 +158,7 @@ def main() -> None:
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     if arguments.resume:
-        simulation.resume(END)
+        simulation.resume(read_latest_snapshot(output, mesh), END)
     else:
         velocity_physical = flows.taylor_green_3d_physical(mesh)
         state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}

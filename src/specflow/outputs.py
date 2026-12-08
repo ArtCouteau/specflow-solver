@@ -12,7 +12,6 @@ import numpy.typing as npt
 import torch
 
 from specflow.graph.expressions import Expression
-from specflow.graph.inputs import State
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 from specflow.snapshots import (
@@ -169,7 +168,7 @@ class OutputWriter:
 
     def write(
         self,
-        state: State,
+        state: Mapping[str, torch.Tensor],
         stochastic_processes: SavedProcesses,
         time: float,
         step: int,

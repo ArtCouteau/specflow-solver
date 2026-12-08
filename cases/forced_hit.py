@@ -9,6 +9,7 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
+from specflow.graph import State
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLTimeStep
@@ -42,6 +43,7 @@ from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
+from specflow.snapshots import read_latest_snapshot
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
@@ -106,15 +108,15 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 
 def requests(
+    state: State,
     equation: Equation,
     budget_terms: Mapping[str, Term],
     viscosity: float,
 ) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
-    velocity = Input("velocity")
-    state, time = {"velocity": velocity}, Input("time")
+    velocity = state["velocity"]
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, time))
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, state.time))
         for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
@@ -136,9 +138,9 @@ def requests(
     }
 
 
-def planes(viscosity: float) -> dict[str, Expression]:
+def planes(state: State, viscosity: float) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
-    velocity = Input("velocity")
+    velocity = state["velocity"]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
     gradient_physical = VelocityGradientPhysical(velocity)
     fields: dict[str, Expression] = {
@@ -208,13 +210,17 @@ def main() -> None:
     )
     equation = Equation("velocity", [diffusion, advection, forcing], projection=Project)
     budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
-    time_series = requests(equation, budget_terms, viscosity)
+    if arguments.resume:
+        state = read_latest_snapshot(output, mesh)
+    else:
+        state = State(mesh, {"velocity": initial_velocity_spectral(mesh)})
+    time_series = requests(state, equation, budget_terms, viscosity)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
         {
             TIME_SERIES: TimeSeries(time_series, SNAPSHOT_INTERVAL),
-            PLANES: TimeSeries(planes(viscosity), PLANES_INTERVAL),
+            PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
     controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
@@ -226,9 +232,8 @@ def main() -> None:
         stochastic_processes=[forcing.stochastic_process],
     )
     if arguments.resume:
-        simulation.resume(END)
+        simulation.resume(state, END)
     else:
-        state = {"velocity": initial_velocity_spectral(mesh)}
         simulation.run(state, END)
 
     statistics = output / TIME_STATISTICS_NAME
