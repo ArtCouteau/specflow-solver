@@ -1,5 +1,5 @@
 ---
-Status: accepted, amends ADR-0012 and ADR-0019
+Status: accepted, amends ADR-0003, ADR-0012 and ADR-0019
 ---
 
 # Operations split by order only where the computation differs
