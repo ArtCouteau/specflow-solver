@@ -25,10 +25,11 @@ from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Project
-from specflow.outputs import Outputs, TimeSeries, code_commit
+from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
+from specflow.snapshots import code_commit
 from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "taylor_green_3d_32.dat"

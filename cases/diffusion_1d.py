@@ -21,9 +21,10 @@ from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.averages import RelativeError
-from specflow.outputs import Outputs, snapshots
+from specflow.outputs import Outputs
 from specflow.physics import flows
 from specflow.simulation import Simulation
+from specflow.snapshots import snapshots
 from specflow.terms import Diffusion
 
 POINTS = 32

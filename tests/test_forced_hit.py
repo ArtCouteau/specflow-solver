@@ -16,6 +16,7 @@ from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.distributions import StandardizedMoments
 from specflow.outputs import TIME_STATISTICS_NAME
+from specflow.processing.statistics import read_window_statistic
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"
@@ -63,12 +64,6 @@ def cpu_output(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return path
 
 
-def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
-    dataset = file[name]
-    assert isinstance(dataset, h5py.Dataset)
-    return torch.as_tensor(dataset[()])
-
-
 def read_file(path: Path) -> dict[str, torch.Tensor]:
     entries: dict[str, torch.Tensor] = {}
     with h5py.File(path, "r") as file:
@@ -79,15 +74,6 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
 
         file.visititems(collect)
     return entries
-
-
-def read_window(path: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(path / TIME_STATISTICS_NAME, "r") as statistics:
-        return {
-            f"{kind}/{name}": read_dataset(statistics, f"{kind}/{name}")
-            for kind in ("mean", "standard_error")
-            for name in (*SCALARS, *AVERAGED)
-        }
 
 
 def skewness(window: dict[str, torch.Tensor], points: int) -> float:
@@ -143,7 +129,7 @@ def test_the_forced_flow_balances_injection_and_dissipation(
 
     logged = run_case(GPU_POINTS, output, cpu=False).stderr
 
-    window = read_window(output)
+    window = read_window_statistic(output / TIME_STATISTICS_NAME)
     injection = window["mean/injection_rate"].item()
     dissipation = window["mean/dissipation_rate"].item()
     errors = (

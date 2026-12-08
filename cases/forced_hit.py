@@ -28,7 +28,6 @@ import math
 from collections.abc import Mapping
 from pathlib import Path
 
-import h5py
 import torch
 
 from specflow.equation import Equation
@@ -63,7 +62,7 @@ from specflow.physics.kinematics import (
 )
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
-from specflow.processing.statistics import window_statistic
+from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionDivergenceForm,
@@ -186,27 +185,12 @@ def planes(viscosity: float) -> dict[str, Expression]:
     return {f"{name}_plane": Plane(field) for name, field in fields.items()}
 
 
-def read_window(path: Path) -> dict[str, torch.Tensor]:
-    """Return every mean and standard error of a time-statistics file, by path."""
-    window: dict[str, torch.Tensor] = {}
-    with h5py.File(path, "r") as statistics:
-        for kind in ("mean", "standard_error"):
-            group = statistics[kind]
-            if not isinstance(group, h5py.Group):
-                raise ValueError(f"time-statistics entry {kind!r} is not a group")
-            for name in group:
-                dataset = group[name]
-                if not isinstance(dataset, h5py.Dataset):
-                    raise ValueError(
-                        f"time-statistics entry {kind}/{name} is not a dataset"
-                    )
-                window[f"{kind}/{name}"] = torch.as_tensor(dataset[()])
-    return window
-
-
 def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
     """Log the energy balance, scales and derivative skewness of a window."""
-    window = {name: value.to(mesh.device) for name, value in read_window(path).items()}
+    window = {
+        name: value.to(mesh.device)
+        for name, value in read_window_statistic(path).items()
+    }
     injection, dissipation = (
         (window[f"mean/{name}"], window[f"standard_error/{name}"])
         for name in ("injection_rate", "dissipation_rate")
@@ -273,12 +257,12 @@ def main() -> None:
     if not statistics.exists():
         window_statistic(
             output,
-            TIME_SERIES,
-            statistics,
-            WINDOW,
-            WINDOW_START,
-            END,
-            BLOCK_LENGTH,
+            time_series=TIME_SERIES,
+            path=statistics,
+            names=WINDOW,
+            start=WINDOW_START,
+            end=END,
+            block_length=BLOCK_LENGTH,
         )
     log_window(mesh, statistics, viscosity)
 

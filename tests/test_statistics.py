@@ -12,12 +12,13 @@ from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.shells import Shells
-from specflow.outputs import Outputs, TimeSeries, snapshots
+from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, KineticEnergy
 from specflow.physics.spectra import EnergySpectrum
-from specflow.processing.statistics import window_statistic
+from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
+from specflow.snapshots import snapshots
 from specflow.terms import Diffusion
 
 POINTS = 16
@@ -154,19 +155,25 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(
-        tmp_path / "run", source, statistic, NAMES, 0.25, 1, block_length=2
+        tmp_path / "run",
+        time_series=source,
+        path=statistic,
+        names=NAMES,
+        start=0.25,
+        end=1,
+        block_length=2,
     )
 
     times = [0.25, 0.5, 0.75, 1.0]
     expected = torch.stack([exact_spectrum(time) for time in times]).mean(dim=0)
     exact = torch.tensor([exact_energy(time) for time in times], dtype=torch.float64)
-    with h5py.File(statistic, "r") as average:
-        spectrum = read_dataset(average, "mean/spectrum")
-        spectrum_error = read_dataset(average, "standard_error/spectrum")
-        dissipation = read_dataset(average, "mean/dissipation")
-        dissipation_error = read_dataset(average, "standard_error/dissipation")
-        energy = read_dataset(average, "mean/energy")
-        energy_error = read_dataset(average, "standard_error/energy")
+    average = read_window_statistic(statistic)
+    spectrum = average["mean/spectrum"]
+    spectrum_error = average["standard_error/spectrum"]
+    dissipation = average["mean/dissipation"]
+    dissipation_error = average["standard_error/dissipation"]
+    energy = average["mean/energy"]
+    energy_error = average["standard_error/energy"]
     torch.testing.assert_close(spectrum, expected, rtol=0, atol=1e-14)
     assert spectrum_error.shape == expected.shape
     assert dissipation.item() == pytest.approx(
@@ -185,13 +192,19 @@ def test_a_trailing_partial_block_is_left_out_of_the_standard_error_only(
     noise_run(tmp_path / "run", 2.25)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", None, statistic, ["noise"], 0, 2.25, 3)
+    window_statistic(
+        tmp_path / "run",
+        path=statistic,
+        names=["noise"],
+        start=0,
+        end=2.25,
+        block_length=3,
+    )
 
     times, samples = read_diagnostic(tmp_path / "run", "noise")
     assert len(times) == 10
-    with h5py.File(statistic, "r") as average:
-        mean = read_dataset(average, "mean/noise")
-        standard_error = read_dataset(average, "standard_error/noise")
+    average = read_window_statistic(statistic)
+    mean, standard_error = average["mean/noise"], average["standard_error/noise"]
     torch.testing.assert_close(mean, samples.mean(dim=0), rtol=1e-14, atol=0)
     torch.testing.assert_close(
         standard_error, block_standard_error(samples, 3), rtol=1e-14, atol=0
@@ -204,9 +217,15 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
     noise_run(tmp_path / "run", 2)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", None, statistic, ["noise"], 0.25, 2, 2)
+    window_statistic(
+        tmp_path / "run",
+        path=statistic,
+        names=["noise"],
+        start=0.25,
+        end=2,
+        block_length=2,
+    )
 
-    with h5py.File(statistic, "r") as average:
-        standard_error = read_dataset(average, "standard_error/noise")
+    standard_error = read_window_statistic(statistic)["standard_error/noise"]
     samples = 8
     assert standard_error.square().mean().item() == pytest.approx(1 / samples, rel=0.05)

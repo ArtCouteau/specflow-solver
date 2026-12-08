@@ -10,10 +10,11 @@ from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLTimeStep
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Project
-from specflow.outputs import Outputs, Snapshot, TimeSeries, load_snapshot
+from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
+from specflow.snapshots import Snapshot, load_snapshot
 from specflow.terms import AdvectionDivergenceForm, Diffusion
 
 POINTS = 16
