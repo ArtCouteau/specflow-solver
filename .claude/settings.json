@@ -1,0 +1,9 @@
+{
+  "worktree": {
+    "symlinkDirectories": [".venv"],
+    "baseRef": "head"
+  },
+  "env": {
+    "UV_NO_SYNC": "1"
+  }
+}

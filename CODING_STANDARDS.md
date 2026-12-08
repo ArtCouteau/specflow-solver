@@ -5,6 +5,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 ## Design
 
 - Explicit dependencies through constructors; no global context. Module loggers (`logging.getLogger(__name__)`) are the only accepted global; the library configures only the `specflow` logger, and only when asked (`specflow.logs.configure_logging`), and adds no handler on import. Cases call it and log under the `specflow` hierarchy.
+- What the primitive operations can express is a Composite of them, never a public helper function on tensors.
 - A private helper serving one class is a private (static) method of that class; a helper shared by several classes stays a module-level private function.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s); an implementation inherits its base explicitly and marks its methods `@override`.
 - A composite takes the spectral variable when it differentiates or reduces it, and otherwise the physical field it is a pointwise function of, such as `DissipationPhysical(gradient_physical)` or `KineticEnergy(velocity_spectral)`.

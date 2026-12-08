@@ -5,7 +5,7 @@ Issues live in GitHub Issues: `ArtCouteau/specflow-solver`. Use the `gh` CLI; pa
 ## Commands
 
 - Create: `gh issue create --title "..." --body-file <file> --label <label>`
-- Read: `gh issue view <n> --comments`
+- Read: `gh issue view <n> --json title,body,labels,comments` (plain `gh issue view` fails on the deprecated Projects classic API)
 - List: `gh issue list --state open --json number,title,labels`
 - Comment: `gh issue comment <n> --body-file <file>`
 - Close: comment first, then `gh issue close <n>`

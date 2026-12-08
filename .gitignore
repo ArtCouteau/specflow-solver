@@ -5,7 +5,8 @@
 # ignore environment files
 *.env
 # ignore virtual environments and build outputs
-.venv/
+.venv
 dist/
 
-.claude/
+.claude/*
+!.claude/settings.json
