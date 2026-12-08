@@ -80,7 +80,7 @@ def test_the_point_scales_match_the_taylor_green_vortex() -> None:
 
 def test_the_large_scales_match_the_taylor_green_vortex() -> None:
     mesh = make_mesh()
-    shells = Shells(mesh)
+    shells = Shells()
     spectrum = EnergySpectrum(VELOCITY, shells)
 
     length = of_taylor_green(mesh, IntegralLength(spectrum, shells))
@@ -93,7 +93,7 @@ def test_the_large_scales_match_the_taylor_green_vortex() -> None:
 def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> None:
     length = 3.0
     mesh = Mesh(POINTS, length, 3)
-    shells = Shells(mesh)
+    shells = Shells()
     x, y, z = mesh.coordinates.mul(2 * math.pi / length)
     velocity_physical = torch.stack(
         [
@@ -116,7 +116,7 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
 
 def test_the_integral_length_leaves_out_the_mean() -> None:
     mesh = make_mesh()
-    shells = Shells(mesh)
+    shells = Shells()
     spectrum = spectrum_of(mesh, shells, taylor_green_spectral(mesh))
     with_mean = spectrum.clone()
     with_mean[0] = 10.0

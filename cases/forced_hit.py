@@ -125,8 +125,8 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     Its energy spectrum is $E \propto \kappa^4 e^{-2 (\kappa / \kappa_f)^2}$, cut
     above $\kappa_\text{max}$.
     """
-    shells = Shells(mesh)
-    wavenumbers = shells.wavenumbers
+    shells = Shells()
+    wavenumbers = shells.centres(mesh)
     ratio = wavenumbers / LARGEST_FORCED_WAVENUMBER
     spectrum = ratio.pow(4).mul_(ratio.square().mul_(-2).exp_())
     largest = 2 * math.pi / mesh.length * mesh.points / 3
@@ -254,7 +254,7 @@ def main() -> None:
     )
     equation = Equation("velocity", [diffusion, advection, forcing], projection=Project)
     budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
-    time_series = requests(equation, budget_terms, Shells(mesh), viscosity)
+    time_series = requests(equation, budget_terms, Shells(), viscosity)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,

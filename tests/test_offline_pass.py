@@ -73,9 +73,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     )
     requests: dict[str, Expression] = {
         "kinetic_energy": KineticEnergy(velocity),
-        "forcing_budget_spectrum": BudgetSpectrum(
-            velocity, forcing_spectral, Shells(mesh)
-        ),
+        "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral, Shells()),
         "proposed_time_step": Input("time_step"),
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}
