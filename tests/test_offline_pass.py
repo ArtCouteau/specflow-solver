@@ -9,7 +9,7 @@ from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
 from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries
@@ -46,7 +46,7 @@ def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(0.05),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
         forcing,
     ]

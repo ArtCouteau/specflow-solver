@@ -7,7 +7,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan, evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
 from specflow.numerics.shells import Shells, ShellIntegral, SpectralFlux
 from specflow.physics.energetics import (
@@ -60,7 +60,7 @@ def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     return Equation("velocity", terms, projection=Project)

@@ -8,7 +8,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Divergence, Project
 from specflow.terms import (
     Advection,
@@ -53,16 +53,14 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
-    dealiasing = TwoThirdsDealiasing(mesh)
     return AdvectionDivergenceFormVector(
-        dealiasing, variable=variable, velocity="velocity"
+        TwoThirdsProduct, variable=variable, velocity="velocity"
     )
 
 
 def scalar_advection(mesh: Mesh) -> Advection:
-    dealiasing = TwoThirdsDealiasing(mesh)
     return AdvectionDivergenceFormScalar(
-        dealiasing, variable="scalar", velocity="velocity"
+        TwoThirdsProduct, variable="scalar", velocity="velocity"
     )
 
 
