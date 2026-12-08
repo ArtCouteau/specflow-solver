@@ -120,7 +120,9 @@ def scalar_advection(mesh: Mesh) -> AdvectionDivergenceFormScalar:
 
 
 def forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
-    return ForcingOrnsteinUhlenbeck(mesh, 0.5, 0.7, LARGEST_FORCED_WAVENUMBER, SEED)
+    return ForcingOrnsteinUhlenbeck(
+        mesh, 0.5, 0.7, LARGEST_FORCED_WAVENUMBER, SEED, name="forcing"
+    )
 
 
 def started_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:

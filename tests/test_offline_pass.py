@@ -39,7 +39,7 @@ def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
 
 
 def make_forcing(mesh: Mesh) -> ForcingOrnsteinUhlenbeck:
-    return ForcingOrnsteinUhlenbeck(mesh, 0.5, 0.7, 2.0, 3)
+    return ForcingOrnsteinUhlenbeck(mesh, 0.5, 0.7, 2.0, 3, name="forcing")
 
 
 def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
