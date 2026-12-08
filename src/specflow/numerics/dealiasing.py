@@ -26,9 +26,9 @@ class TwoThirdsDealiasing:
     ) -> Expression:
         """Return the dealiased quadratic product of two spectral fields.
 
-        ``flux`` builds the product of the two factors in physical space. A field
-        passed as both factors is transformed once, the two transforms being equal
-        expressions.
+        ``flux`` is the operation, such as ``Outer`` or ``Multiply``, that builds the
+        product of the two factors in physical space. A field passed as both factors is
+        transformed once, the two transforms being equal expressions.
         """
         return DealiasedProduct(first_spectral, second_spectral, flux, self._radius)
 

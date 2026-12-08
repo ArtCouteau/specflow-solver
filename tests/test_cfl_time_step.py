@@ -15,7 +15,7 @@ from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
 from specflow.snapshots import Snapshot, load_snapshot
-from specflow.terms import AdvectionDivergenceForm, Diffusion
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 16
 LENGTH = 1.0
@@ -36,7 +36,9 @@ def make_simulation(
 ) -> Simulation:
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
     ]
     equation = Equation("velocity", terms, projection=Project)
     controller = CFLTimeStep(mesh, "velocity", TARGET, initial)

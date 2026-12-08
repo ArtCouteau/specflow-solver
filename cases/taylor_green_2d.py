@@ -21,7 +21,7 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.averages import RelativeError
+from specflow.numerics.averages import RelativeErrorVector
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Project
 from specflow.outputs import Outputs, TimeSeries
@@ -29,7 +29,7 @@ from specflow.physics import flows
 from specflow.physics.kinematics import DivergenceRms
 from specflow.simulation import Simulation
 from specflow.snapshots import snapshots
-from specflow.terms import AdvectionDivergenceForm, Diffusion
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 64
 LENGTH = 2 * math.pi
@@ -53,7 +53,9 @@ def main() -> None:
     mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
     ]
     equation = Equation("velocity", terms, projection=Project)
 
@@ -71,7 +73,7 @@ def main() -> None:
     simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
     simulation.run({"velocity": exact_spectral(0.0)}, END)
 
-    error = RelativeError(Input("velocity"), Input("exact"), component_axes=1)
+    error = RelativeErrorVector(Input("velocity"), Input("exact"))
     plan = Plan({"error": error}, mesh, name="error")
     for snapshot in snapshots(arguments.output, mesh):
         exact = exact_spectral(snapshot.time)

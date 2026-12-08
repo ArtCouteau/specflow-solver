@@ -3,10 +3,17 @@ import math
 import pytest
 import torch
 
-from specflow.graph.expressions import Input
+from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.averages import ParsevalSum, RelativeError, Rms, VolumeAverage
+from specflow.numerics.averages import (
+    ParsevalSum,
+    RelativeErrorScalar,
+    RelativeErrorVector,
+    RmsScalar,
+    RmsVector,
+    VolumeAverage,
+)
 
 POINTS = 8
 
@@ -95,24 +102,41 @@ def test_the_rms_of_a_sine_is_one_over_root_two() -> None:
     field_physical = torch.sin(mesh.coordinates[0])
 
     rms = evaluate(
-        Rms(Input("field")), mesh, field=mesh.decomposition.to_spectral(field_physical)
+        RmsScalar(Input("field")),
+        mesh,
+        field=mesh.decomposition.to_spectral(field_physical),
     )
 
     assert rms.item() == pytest.approx(1 / math.sqrt(2), rel=1e-14)
 
 
-@pytest.mark.parametrize("component_axes", [0, 1])
+def test_the_rms_of_a_unit_vector_field_is_one() -> None:
+    mesh = make_mesh(2)
+    x = mesh.coordinates[0]
+    field_physical = torch.stack([torch.sin(x), torch.cos(x)])
+
+    rms = evaluate(
+        RmsVector(Input("field")),
+        mesh,
+        field=mesh.decomposition.to_spectral(field_physical),
+    )
+
+    assert rms.item() == pytest.approx(1.0, rel=1e-14)
+
+
+RELATIVE_ERRORS = {"scalar": RelativeErrorScalar, "vector": RelativeErrorVector}
+
+
+@pytest.mark.parametrize("order", RELATIVE_ERRORS)
 def test_the_relative_error_of_a_scaled_field_is_the_scale_minus_one(
-    component_axes: int,
+    order: str,
 ) -> None:
     mesh = make_mesh(2)
-    shape = (2,) if component_axes else ()
+    shape = (2,) if order == "vector" else ()
     reference_spectral = mesh.decomposition.to_spectral(
         random_physical(mesh, *shape, seed=5)
     )
-    error = RelativeError(
-        Input("field"), Input("reference"), component_axes=component_axes
-    )
+    error: Expression = RELATIVE_ERRORS[order](Input("field"), Input("reference"))
 
     value = evaluate(
         error, mesh, field=1.1 * reference_spectral, reference=reference_spectral

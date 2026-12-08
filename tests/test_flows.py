@@ -23,11 +23,11 @@ def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
 
 
 def prescribed_spectrum(mesh: Mesh) -> torch.Tensor:
-    shells = Shells(mesh)
-    wavenumbers = shells.wavenumbers
-    peak = 3 * shells.width
+    shells = Shells()
+    wavenumbers = shells.centres(mesh)
+    peak = 3 * shells.width(mesh)
     spectrum = wavenumbers.pow(4).mul_(torch.exp(-2 * (wavenumbers / peak) ** 2))
-    return spectrum.mul_(wavenumbers <= (POINTS // 2 - 1) * shells.width)
+    return spectrum.mul_(wavenumbers <= (POINTS // 2 - 1) * shells.width(mesh))
 
 
 def random_velocity(mesh: Mesh, seed: int = 0) -> torch.Tensor:
@@ -45,7 +45,7 @@ def test_the_energy_spectrum_equals_the_prescribed_one(
 
     velocity_spectral = random_velocity(mesh)
 
-    spectrum_expression = EnergySpectrum(Input("velocity"), Shells(mesh))
+    spectrum_expression = EnergySpectrum(Input("velocity"), Shells())
     actual = evaluate(spectrum_expression, mesh, velocity=velocity_spectral)
     atol = TOLERANCE * float(spectrum.max().item())
     torch.testing.assert_close(actual, spectrum, rtol=TOLERANCE, atol=atol)

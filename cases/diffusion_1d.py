@@ -20,7 +20,7 @@ from specflow.graph.expressions import Input
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.averages import RelativeError
+from specflow.numerics.averages import RelativeErrorScalar
 from specflow.outputs import Outputs
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -59,7 +59,9 @@ def main() -> None:
     simulation.run({"scalar": exact_spectral(0.0)}, END)
 
     plan = Plan(
-        {"error": RelativeError(Input("scalar"), Input("exact"))}, mesh, name="error"
+        {"error": RelativeErrorScalar(Input("scalar"), Input("exact"))},
+        mesh,
+        name="error",
     )
     for snapshot in snapshots(arguments.output, mesh):
         exact = exact_spectral(snapshot.time)

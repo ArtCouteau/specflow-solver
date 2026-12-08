@@ -13,7 +13,11 @@ from specflow.numerics.shells import Shells, ShellIntegral
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.physics.stochastic import StochasticProcess
-from specflow.terms import AdvectionDivergenceForm, Diffusion, ForcingOrnsteinUhlenbeck
+from specflow.terms import (
+    AdvectionDivergenceFormVector,
+    Diffusion,
+    ForcingOrnsteinUhlenbeck,
+)
 
 POINTS = 16
 TOLERANCE = 1e-14
@@ -65,7 +69,9 @@ def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
 def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceForm(TwoThirdsDealiasing(mesh), "velocity"),
+        AdvectionDivergenceFormVector(
+            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        ),
         forcing,
     ]
     return Equation("velocity", terms, projection=Project)
@@ -127,7 +133,7 @@ def test_the_budget_spectrum_is_zero_on_every_shell_without_a_forced_mode(
     dimension: int,
 ) -> None:
     mesh = make_mesh(dimension)
-    shells = Shells(mesh)
+    shells = Shells()
     velocity_spectral = random_velocity_spectral(mesh)
 
     budget = evaluate(
@@ -138,8 +144,8 @@ def test_the_budget_spectrum_is_zero_on_every_shell_without_a_forced_mode(
     )
 
     forced = forced_modes(mesh)
-    for shell in range(len(shells.wavenumbers)):
-        if bool(forced.logical_and(shells.indices == shell).any().item()):
+    for shell in range(len(shells.centres(mesh))):
+        if bool(forced.logical_and(shells.indices(mesh) == shell).any().item()):
             assert 1 <= shell <= FORCED_SHELLS
             assert budget[shell].item() != 0.0
         else:
@@ -148,7 +154,7 @@ def test_the_budget_spectrum_is_zero_on_every_shell_without_a_forced_mode(
 
 def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -> None:
     mesh = make_mesh(3)
-    shells = Shells(mesh)
+    shells = Shells()
     velocity_spectral = random_velocity_spectral(mesh)
     forcing = make_forcing(mesh)
     process(forcing).advance(0.1)
@@ -200,7 +206,7 @@ def test_the_steady_mean_square_force_is_the_amplitude_squared(
 @pytest.mark.parametrize("substeps", [1, 2, 5])
 def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> None:
     mesh = make_mesh(3, points=8)
-    shells = Shells(mesh)
+    shells = Shells()
     lag = 0.4
     draws = 400
     samples = torch.empty(draws, dtype=mesh.dtype)
