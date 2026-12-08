@@ -24,21 +24,6 @@ CPU_POINTS = 16
 GPU_POINTS = 64
 INTERRUPTED_SNAPSHOT = 30
 TIME_SERIES_FILES = ("time_series.h5", "planes.h5")
-SCALARS = (
-    "kinetic_energy",
-    "fluctuation_kinetic_energy",
-    "dissipation_rate",
-    "enstrophy",
-    "injection_rate",
-)
-AVERAGED = (
-    "advection_budget_spectrum",
-    "diffusion_budget_spectrum",
-    "energy_spectrum",
-    "forcing_budget_spectrum",
-    "longitudinal_derivative_counts",
-    "longitudinal_derivative_moments",
-)
 SKEWNESS_RANGE = (-0.6, -0.4)
 
 

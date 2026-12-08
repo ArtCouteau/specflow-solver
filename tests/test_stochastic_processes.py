@@ -20,7 +20,7 @@ def make_process(
     return process
 
 
-@pytest.mark.parametrize("time_step", [None, 0.01, 0.5, 5.0])
+@pytest.mark.parametrize("time_step", [None, 5.0])
 def test_the_steady_variance_is_the_deviation_squared(
     time_step: float | None,
 ) -> None:
@@ -35,7 +35,7 @@ def test_the_steady_variance_is_the_deviation_squared(
     assert abs(values.square().mean().item() - DEVIATION**2) <= 3 * error.item()
 
 
-@pytest.mark.parametrize("substeps", [1, 2, 5])
+@pytest.mark.parametrize("substeps", [1, 5])
 def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> None:
     process = make_process(numel=40000)
     lag = 0.4

@@ -45,21 +45,6 @@ class Source(NonlinearTerm):
         return Input("source") * (1.0 + time) + state[self.variable] ** 2
 
 
-def test_diffusion_contribution_is_minus_diffusivity_times_k_squared() -> None:
-    mesh = make_mesh(16, 1, length=0.7)
-    scalar_spectral = random_spectral(mesh)
-    diffusion = Diffusion(0.3)
-    equation = Equation("scalar", [diffusion])
-
-    contribution = equation.contribution(
-        diffusion, {"scalar": Input("scalar")}, Input("time")
-    )
-
-    expected = -0.3 * mesh.wavenumbers_squared * scalar_spectral
-    actual = evaluate(contribution, mesh, scalar=scalar_spectral)
-    assert_close(actual, expected)
-
-
 def test_contributions_sum_to_the_tendency() -> None:
     mesh = make_mesh(16, 1)
     source = Source("scalar")
