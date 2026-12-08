@@ -4,17 +4,14 @@ import re
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import h5py
 import torch
 
 from specflow.graph.state import State
+from specflow.integrators import Integrator
 from specflow.mesh import Mesh
 from specflow.physics.stochastic import StochasticProcess, check_keys
-
-if TYPE_CHECKING:
-    from specflow.integrators import Integrator
 
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
@@ -50,7 +47,7 @@ class Snapshot:
         self,
         state: State,
         stochastic_processes: Sequence[StochasticProcess] = (),
-        integrator: "Integrator | None" = None,
+        integrator: Integrator | None = None,
     ) -> None:
         """Copy the snapshot into a state, its processes and its integrator.
 
