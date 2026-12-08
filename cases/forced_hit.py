@@ -14,7 +14,7 @@ from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
 from specflow.numerics.spectral import Plane, Project, ToPhysical
 from specflow.numerics.shells import (
@@ -199,7 +199,7 @@ def main() -> None:
     viscosity = derived_viscosity(mesh)
     diffusion = Diffusion(viscosity)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
     )
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,

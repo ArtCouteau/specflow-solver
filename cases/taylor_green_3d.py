@@ -14,7 +14,7 @@ from specflow.graph.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments
 from specflow.numerics.spectral import Plane, Project, ToPhysical
 from specflow.numerics.shells import ShellCounts, Shells, ShellWavenumbers
@@ -140,7 +140,7 @@ def main() -> None:
     mesh = Mesh(points, LENGTH, 3, device=device)
     diffusion = Diffusion(VISCOSITY)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
     )
     equation = Equation("velocity", [diffusion, advection], projection=Project)
 
