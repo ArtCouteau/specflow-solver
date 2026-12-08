@@ -25,7 +25,7 @@ _Avoid_: Fourier space, wavenumber space
 ## Evolution
 
 **State**:
-The variables at one instant, each identified by its name.
+The variables at one instant, each identified by its name, together with that instant.
 _Avoid_: solution, solution variable
 
 **Variable**:
@@ -94,7 +94,7 @@ One integration of a simulation up to an end time: a fresh run from an initial s
 _Avoid_: restart, job
 
 **Time-step limiter**:
-A rule that bounds each time step from the state: a fixed time step, or one set by a CFL number or a diffusion number. The integrator takes the smallest bound of its limiters.
+A rule that bounds each time step from the state, such as a CFL number or a diffusion number kept below a target. The integrator takes the smallest bound of its limiters; without any, the time step is fixed.
 _Avoid_: time-step controller, time stepper, step-size control
 
 **Landing tolerance**:
@@ -119,12 +119,12 @@ _Avoid_: post-processing
 ## Computation
 
 **Expression**:
-A node of a computation graph: an input, an operation or a composite.
+A node of a computation graph: a leaf, an operation or a composite.
 _Avoid_: node, graph
 
-**Input**:
-A leaf bound by name to a tensor when a plan is evaluated.
-_Avoid_: placeholder, wrapper
+**Leaf**:
+An expression standing for data from outside the graph, such as a variable, the time or a mesh array, read when a plan is evaluated; the owner of the data declares it.
+_Avoid_: input, placeholder, wrapper
 
 **Operation**:
 An expression that computes a tensor from its operands' tensors.
