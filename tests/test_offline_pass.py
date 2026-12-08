@@ -5,7 +5,8 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Input
+from specflow.graph import State
+from specflow.graph.expressions import Expression
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
@@ -52,23 +53,9 @@ def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     return Equation("velocity", terms, projection=Project)
 
 
-def forced_run(
-    mesh: Mesh,
-    equation: Equation,
-    forcing: ForcingOrnsteinUhlenbeck,
-    outputs: Outputs | None,
-    end: float = 0.3,
-) -> dict[str, torch.Tensor]:
-    simulation = Simulation(
-        mesh,
-        [equation],
-        IFRK4(FixedTimeStep(0.05)),
-        outputs,
-        stochastic_processes=[forcing.stochastic_process],
-    )
+def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     velocity_physical = flows.taylor_green_2d_physical(mesh, 0.05, 0)
-    initial = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
-    return simulation.run(initial, end)
+    return mesh.decomposition.to_spectral(velocity_physical)
 
 
 def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
@@ -77,24 +64,32 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     mesh = Mesh(8, LENGTH, 2)
     forcing = make_forcing(mesh)
     equation = forced_equation(mesh, forcing)
-    velocity = Input("velocity")
-    forcing_spectral = equation.contribution(
-        forcing, {"velocity": velocity}, Input("time")
-    )
+    integrator = IFRK4(FixedTimeStep(0.05))
+    state = State(mesh, {"velocity": initial_velocity_spectral(mesh)})
+    velocity = state["velocity"]
+    forcing_spectral = equation.contribution(forcing, state, state.time)
     requests: dict[str, Expression] = {
         "kinetic_energy": KineticEnergy(velocity),
         "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral),
-        "proposed_time_step": Input("time_step"),
+        "proposed_time_step": integrator.proposed_time_step,
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}
-    forced_run(mesh, equation, forcing, Outputs(tmp_path, 0.1, time_series))
+    processes = [forcing.stochastic_process]
+    simulation = Simulation(
+        mesh,
+        [equation],
+        integrator,
+        Outputs(tmp_path, 0.1, time_series),
+        stochastic_processes=processes,
+    )
+    simulation.run(state, 0.3)
     online = read_time_series(tmp_path)
     plan = Plan(requests, mesh, name="offline")
 
     steps: list[int] = []
     for snapshot in snapshots(tmp_path, mesh):
-        forcing.stochastic_process.resume(snapshot.stochastic_processes["forcing"])
-        offline = plan.evaluate(**snapshot.inputs)
+        snapshot.load(state, processes, integrator)
+        offline = plan.evaluate()
         row = online["step"].tolist().index(snapshot.step)
         steps.append(snapshot.step)
         for name, value in offline.items():

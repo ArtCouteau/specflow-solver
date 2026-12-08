@@ -9,12 +9,10 @@ from specflow.mesh import Mesh
 TIME = "time"
 TIME_STEP = "time_step"
 
-type State = Mapping[str, torch.Tensor]
-
 
 def bind(
     mesh: Mesh,
-    state: State,
+    state: Mapping[str, torch.Tensor],
     time: float,
     time_step: float,
     stochastic_values: Mapping[str, torch.Tensor],
