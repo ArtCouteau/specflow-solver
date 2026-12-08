@@ -12,6 +12,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
@@ -83,7 +84,7 @@ WINDOW = (
     "longitudinal_derivative_counts",
 )
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def derived_viscosity(mesh: Mesh) -> float:
@@ -191,7 +192,7 @@ def main() -> None:
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"forced_hit_{points}")
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)

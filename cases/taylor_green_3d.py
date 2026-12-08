@@ -12,6 +12,7 @@ import torch
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression, Input
 from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.distributions import Histogram, RawMoments
@@ -49,7 +50,7 @@ END = 20.0
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def reference_peak() -> tuple[float, float]:
@@ -133,7 +134,7 @@ def main() -> None:
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"taylor_green_3d_{points}")
-    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
