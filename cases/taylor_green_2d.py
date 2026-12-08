@@ -24,10 +24,11 @@ from specflow.mesh import Mesh
 from specflow.numerics.averages import RelativeErrorVector
 from specflow.numerics.dealiasing import TwoThirdsDealiasing
 from specflow.numerics.operations import Project
-from specflow.outputs import Outputs, TimeSeries, snapshots
+from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.kinematics import DivergenceRms
 from specflow.simulation import Simulation
+from specflow.snapshots import snapshots
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 64
