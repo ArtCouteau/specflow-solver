@@ -5,7 +5,7 @@ import torch
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, FixedTimeStep, Integrator
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.graph.expressions import Input
 from specflow.graph.plan import evaluate
 from specflow.numerics.spectral import Divergence, Project
@@ -37,7 +37,7 @@ def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, 
     terms = [
         Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     equation = Equation("velocity", terms, projection=Project)

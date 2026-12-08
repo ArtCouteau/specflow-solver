@@ -14,13 +14,12 @@ from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
 from specflow.numerics.spectral import Plane, Project, ToPhysical
 from specflow.numerics.shells import (
     ShellCounts,
     ShellIntegral,
-    Shells,
     ShellWavenumbers,
     SpectralFlux,
 )
@@ -96,8 +95,7 @@ def derived_viscosity(mesh: Mesh) -> float:
 
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     """Return the random initial velocity, seeded, holding the initial energy."""
-    shells = Shells()
-    wavenumbers = shells.centres(mesh)
+    wavenumbers = evaluate(ShellWavenumbers(), mesh)
     ratio = wavenumbers / LARGEST_FORCED_WAVENUMBER
     spectrum = ratio.pow(4).mul_(ratio.square().mul_(-2).exp_())
     largest = 2 * math.pi / mesh.length * mesh.points / 3
@@ -110,14 +108,13 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 def requests(
     equation: Equation,
     budget_terms: Mapping[str, Term],
-    shells: Shells,
     viscosity: float,
 ) -> dict[str, Expression]:
     """Return the requests of the scalars time series, by dataset name."""
     velocity = Input("velocity")
     state, time = {"velocity": velocity}, Input("time")
     budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, time), shells)
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, time))
         for name, term in budget_terms.items()
     }
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
@@ -127,11 +124,11 @@ def requests(
         "dissipation_rate": DissipationRate(velocity, viscosity),
         "enstrophy": Enstrophy(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
-        "injection_rate": ShellIntegral(budgets["forcing"], shells),
-        "flux": SpectralFlux(budgets["advection"], shells),
-        "shell_wavenumbers": ShellWavenumbers(shells),
-        "shell_counts": ShellCounts(shells),
-        "energy_spectrum": EnergySpectrum(velocity, shells),
+        "injection_rate": ShellIntegral(budgets["forcing"]),
+        "flux": SpectralFlux(budgets["advection"]),
+        "shell_wavenumbers": ShellWavenumbers(),
+        "shell_counts": ShellCounts(),
+        "energy_spectrum": EnergySpectrum(velocity),
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
@@ -199,7 +196,7 @@ def main() -> None:
     viscosity = derived_viscosity(mesh)
     diffusion = Diffusion(mesh, viscosity)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
     )
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
@@ -211,7 +208,7 @@ def main() -> None:
     )
     equation = Equation("velocity", [diffusion, advection, forcing], projection=Project)
     budget_terms = {"advection": advection, "diffusion": diffusion, "forcing": forcing}
-    time_series = requests(equation, budget_terms, Shells(), viscosity)
+    time_series = requests(equation, budget_terms, viscosity)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,

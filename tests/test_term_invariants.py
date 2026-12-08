@@ -11,7 +11,7 @@ from specflow.graph.expressions import Expression, Input, Operation
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Curl3D, Divergence, Gradient, Project
 from specflow.physics.stochastic import StochasticProcess
 from specflow.simulation import Simulation
@@ -43,7 +43,7 @@ def random_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 def navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
     )
     terms = [Diffusion(mesh, 0.05), advection, forcing]
     return Equation("velocity", terms, projection=Project)

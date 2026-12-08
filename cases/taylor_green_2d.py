@@ -14,7 +14,7 @@ from specflow.integrators import IFRK4, CFLTimeStep
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.norms import RelativeErrorVector
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
@@ -46,7 +46,7 @@ def main() -> None:
     terms = [
         Diffusion(mesh, VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
     ]
     equation = Equation("velocity", terms, projection=Project)

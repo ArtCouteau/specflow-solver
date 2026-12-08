@@ -1,6 +1,5 @@
 """Operations applied to each element of a field."""
 
-import math
 from dataclasses import dataclass
 from typing import override
 
@@ -63,17 +62,3 @@ class RealPart(Operation):
     @override
     def compute(self, mesh: Mesh, x: torch.Tensor) -> torch.Tensor:
         return x.real
-
-
-@dataclass(frozen=True)
-class InfiniteUnlessPositive(Operation):
-    """A value, infinite wherever its reference is not positive."""
-
-    value: Expression
-    reference: Expression
-
-    @override
-    def compute(
-        self, mesh: Mesh, value: torch.Tensor, reference: torch.Tensor
-    ) -> torch.Tensor:
-        return value.masked_fill(reference <= 0, math.inf)

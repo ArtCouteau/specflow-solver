@@ -9,9 +9,8 @@ from specflow.graph.expressions import Expression, Input
 from specflow.graph.plan import Plan
 from specflow.integrators import IFRK4, FixedTimeStep
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsDealiasing
+from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
-from specflow.numerics.shells import Shells
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import KineticEnergy
@@ -46,7 +45,7 @@ def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(mesh, 0.05),
         AdvectionDivergenceFormVector(
-            TwoThirdsDealiasing(mesh), variable="velocity", velocity="velocity"
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
         ),
         forcing,
     ]
@@ -84,7 +83,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     )
     requests: dict[str, Expression] = {
         "kinetic_energy": KineticEnergy(velocity),
-        "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral, Shells()),
+        "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral),
         "proposed_time_step": Input("time_step"),
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}
