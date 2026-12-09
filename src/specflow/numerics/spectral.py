@@ -5,11 +5,27 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Composite, Expression, Operation, Scale
+from specflow.graph.expressions import (
+    Composite,
+    Constant,
+    Expression,
+    Operation,
+    Power,
+    Scale,
+)
 from specflow.mesh import Mesh
-from specflow.numerics.components import Cross2D, Cross3D, Inner
-from specflow.numerics.elementwise import SafeReciprocal
-from specflow.numerics.geometry import Wavenumbers, WavenumbersSquared
+from specflow.numerics.components import (
+    Cross2D,
+    Cross3D,
+    Inner,
+    SquaredNormVector,
+)
+from specflow.numerics.elementwise import Exp, SafeReciprocal
+from specflow.numerics.geometry import (
+    IntegerWavenumbers,
+    Wavenumbers,
+    WavenumbersSquared,
+)
 
 
 @dataclass(frozen=True)
@@ -128,9 +144,10 @@ class RemoveMean(Operation):
 
 @dataclass(frozen=True)
 class SphericalMask(Operation):
-    """The mask of the local wavenumbers with $|n| < r N / 2$.
+    r"""The mask of the local wavenumbers with $|n| < r N / 2$.
 
-    $r$ is ``radius``, a fraction of the Nyquist wavenumber $N / 2$.
+    $r$ is ``radius``, a fraction of the Nyquist wavenumber $N / 2$. A mode on
+    the edge is dropped whatever the round-off of $r$, such as $2 \sqrt2 / 3$.
     """
 
     radius: float
@@ -139,8 +156,25 @@ class SphericalMask(Operation):
     def compute(self, mesh: Mesh) -> torch.Tensor:
         integers = mesh.integer_wavenumbers.to(mesh.dtype)
         integers_squared = integers.square_().sum(dim=0)
-        limit = self.radius * mesh.points / 2
-        return (integers_squared < limit**2).to(mesh.dtype)
+        limit_squared = round((self.radius * mesh.points / 2) ** 2, 9)
+        return (integers_squared < limit_squared).to(mesh.dtype)
+
+
+@dataclass(frozen=True)
+class SmoothingFilter(Composite):
+    r"""The Fourier smoothing $e^{-\alpha (|n| / (N/2))^p}$ of the local wavenumbers.
+
+    $\alpha$ is ``strength`` and $p$ is ``order``.
+    """
+
+    strength: float
+    order: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        fractions = IntegerWavenumbers() * Constant(2 / mesh.points)
+        powers = Power(SquaredNormVector(fractions), exponent=self.order / 2)
+        return Exp(Scale(powers, factor=-self.strength))
 
 
 @dataclass(frozen=True)
