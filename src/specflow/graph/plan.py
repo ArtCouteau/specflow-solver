@@ -33,7 +33,7 @@ class Plan:
     When built, a plan computes every geometry and constant node, and every
     operation all of whose operands are so computed, and keeps those tensors.
 
-    A timed plan synchronizes the mesh's device before and after each
+    A timed plan synchronizes the mesh's device (CUDA or MPS) before and after each
     evaluation, and keeps its number of evaluations and their total wall time.
     """
 
@@ -137,8 +137,11 @@ class Plan:
         return "\n".join(lines)
 
     def _synchronize(self) -> None:
-        if self._mesh.device.type == "cuda":
-            torch.cuda.synchronize(self._mesh.device)
+        device = self._mesh.device
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        elif device.type == "mps":
+            torch.mps.synchronize()
 
     def _visit(self, expression: Expression, built_by: str, visited: _Visited) -> int:
         seen = visited.get(id(expression))

@@ -163,8 +163,8 @@ class OutputWriter:
 
     @property
     def plans(self) -> tuple[Plan, ...]:
-        """The plans of the time series, in no particular order."""
-        return tuple(self._plans.values())
+        """The plans of the time series, sorted by name."""
+        return tuple(sorted(self._plans.values(), key=lambda plan: plan.name))
 
     @property
     def captures(self) -> frozenset[Capture]:

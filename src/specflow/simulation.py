@@ -44,7 +44,8 @@ class Simulation:
     processes that the integrator's plans and the outputs' plans read.
 
     A run builds timed plans if ``timed`` is set when it starts, and then logs
-    the share of each plan in its wall time.
+    the share of each plan in its wall time, which spans the whole run, the
+    building of the plans included; that building counts as outside the plans.
     """
 
     def __init__(
@@ -143,6 +144,7 @@ class Simulation:
         resumed = snapshot is not None
         values = start.values
         time, step = start.time, start.step
+        run_start = clock.perf_counter()
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
@@ -155,66 +157,69 @@ class Simulation:
             )
             due = {stop.samples for stop in stops}
             writer = outputs.open(self.mesh, due, values, resumed, timed=self.timed)
-        run_start = clock.perf_counter()
-        captures = integrator.captures
-        if writer is not None:
-            captures |= writer.captures
-        processes = stochastic_processes_read_by(captures)
-        if snapshot is None:
-            for process in processes:
-                process.start()
-        else:
-            check_keys(
-                snapshot.stochastic_processes.keys(),
-                {process.name for process in processes},
-                "the latest snapshot",
-                "stochastic processes",
-            )
-            snapshot.resume_processes(processes)
+        try:
+            captures = integrator.captures
             if writer is not None:
-                writer.resume(values)
-        with Simulation._naming_step(step):
-            integrator.start(values, None if snapshot is None else snapshot.time_step)
-        wall_start, step_start = clock.perf_counter(), step
-        for stop in stops:
-            while time < stop.time:
-                proposed = integrator.time_step
-                if stop.time - time <= proposed * (1 + LANDING_TOLERANCE):
-                    taken, time = stop.time - time, stop.time
-                else:
-                    taken, time = proposed, time + proposed
-                with Simulation._naming_step(step + 1):
-                    values = integrator.step(values, taken, time)
-                    for process in processes:
-                        process.advance(taken)
-                    integrator.propose_time_step(values)
-                step += 1
-                logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
-            if writer is not None and stop.samples:
-                writer.sample(stop.samples, values, time, step)
-            if writer is not None and stop.snapshot:
-                proposed = integrator.time_step
-                variables = {name: values[name] for name in self.state.variables}
-                saved = {process.name: process.saved for process in processes}
-                writer.write(variables, saved, time, step, proposed)
-                wall = clock.perf_counter()
-                limits = "".join(
-                    f"{name} {limit.value:.3g}, "
-                    for name, limit in integrator.limits.items()
+                captures |= writer.captures
+            processes = stochastic_processes_read_by(captures)
+            if snapshot is None:
+                for process in processes:
+                    process.start()
+            else:
+                check_keys(
+                    snapshot.stochastic_processes.keys(),
+                    {process.name for process in processes},
+                    "the latest snapshot",
+                    "stochastic processes",
                 )
-                per_step = (wall - wall_start) / max(step - step_start, 1)
-                logger.info(
-                    f"step {step}, time {time:.6g}, time_step {proposed:.6g} "
-                    f"set by {integrator.proposed_by}, {limits}"
-                    f"{per_step:.3g} s per step"
+                snapshot.resume_processes(processes)
+                if writer is not None:
+                    writer.resume(values)
+            with Simulation._naming_step(step):
+                integrator.start(
+                    values, None if snapshot is None else snapshot.time_step
                 )
-                wall_start, step_start = wall, step
-        if self.timed:
-            plans = integrator.plans
-            if writer is not None:
-                plans += writer.plans
-            wall = clock.perf_counter() - run_start
-            logger.info(Simulation._timing_table(plans, wall))
+            wall_start, step_start = clock.perf_counter(), step
+            for stop in stops:
+                while time < stop.time:
+                    proposed = integrator.time_step
+                    if stop.time - time <= proposed * (1 + LANDING_TOLERANCE):
+                        taken, time = stop.time - time, stop.time
+                    else:
+                        taken, time = proposed, time + proposed
+                    with Simulation._naming_step(step + 1):
+                        values = integrator.step(values, taken, time)
+                        for process in processes:
+                            process.advance(taken)
+                        integrator.propose_time_step(values)
+                    step += 1
+                    logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
+                if writer is not None and stop.samples:
+                    writer.sample(stop.samples, values, time, step)
+                if writer is not None and stop.snapshot:
+                    proposed = integrator.time_step
+                    variables = {name: values[name] for name in self.state.variables}
+                    saved = {process.name: process.saved for process in processes}
+                    writer.write(variables, saved, time, step, proposed)
+                    wall = clock.perf_counter()
+                    limits = "".join(
+                        f"{name} {limit.value:.3g}, "
+                        for name, limit in integrator.limits.items()
+                    )
+                    per_step = (wall - wall_start) / max(step - step_start, 1)
+                    logger.info(
+                        f"step {step}, time {time:.6g}, time_step {proposed:.6g} "
+                        f"set by {integrator.proposed_by}, {limits}"
+                        f"{per_step:.3g} s per step"
+                    )
+                    wall_start, step_start = wall, step
+        finally:
+            if self.timed:
+                plans = integrator.plans
+                if writer is not None:
+                    plans += writer.plans
+                wall = clock.perf_counter() - run_start
+                logger.info(Simulation._timing_table(plans, wall))
         return values
 
     @staticmethod
@@ -223,7 +228,8 @@ class Simulation:
         rows.append(("outside plans", 0, wall - sum(row[2] for row in rows)))
         lines = ["timing of the plans: name | evaluations | time | share of wall time"]
         lines += [
-            f"{name} | {evaluations} | {seconds:.6f} s | {100 * seconds / wall:.2f} %"
+            f"{name} | {evaluations} | {seconds:.6f} s | "
+            f"{100 * seconds / wall if wall > 0 else 0.0:.2f} %"
             for name, evaluations, seconds in rows
         ]
         lines.append(f"wall time {wall:.6f} s")
