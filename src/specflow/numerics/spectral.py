@@ -146,8 +146,9 @@ class RemoveMean(Operation):
 class SphericalMask(Operation):
     r"""The mask of the local wavenumbers with $|n| < r N / 2$.
 
-    $r$ is ``radius``, a fraction of the Nyquist wavenumber $N / 2$. A mode on
-    the edge is dropped whatever the round-off of $r$, such as $2 \sqrt2 / 3$.
+    $r$ is ``radius``, a fraction of the Nyquist wavenumber $N / 2$. A relative
+    margin of $10^{-12}$ on $(r N / 2)^2$ drops a mode on the edge at any $N$,
+    whatever the round-off of $r$, such as $2 \sqrt2 / 3$.
     """
 
     radius: float
@@ -156,7 +157,7 @@ class SphericalMask(Operation):
     def compute(self, mesh: Mesh) -> torch.Tensor:
         integers = mesh.integer_wavenumbers.to(mesh.dtype)
         integers_squared = integers.square_().sum(dim=0)
-        limit_squared = round((self.radius * mesh.points / 2) ** 2, 9)
+        limit_squared = (self.radius * mesh.points / 2) ** 2 * (1 - 1e-12)
         return (integers_squared < limit_squared).to(mesh.dtype)
 
 
