@@ -84,11 +84,14 @@ class Outputs:
         due: Iterable[Collection[str]],
         values: Mapping[str, torch.Tensor],
         resumed: bool = False,
+        *,
+        timed: bool = False,
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory and every request.
 
         The requests may read only the arguments of ``values``, the run's first.
         Besides the sets of time series due, the writer plans all of them at once.
+        Their plans are timed if ``timed``.
         """
         series = {
             name: _SeriesWriter(self.path / f"{name}.h5", time_series)
@@ -97,7 +100,7 @@ class Outputs:
         sets = {frozenset(names) for names in due if names}
         if series:
             sets.add(frozenset(series))
-        plans = {names: self._plan(names, mesh) for names in sets}
+        plans = {names: self._plan(names, mesh, timed) for names in sets}
         for plan in plans.values():
             unknown = sorted(plan.arguments - values.keys())
             if unknown:
@@ -122,13 +125,14 @@ class Outputs:
                 )
         return OutputWriter(self.path, mesh, series, plans, 0, commit)
 
-    def _plan(self, names: frozenset[str], mesh: Mesh) -> Plan:
+    def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
         requests = {
             request: value
             for name in sorted(names)
             for request, value in self.time_series[name].requests.items()
         }
-        return Plan(requests, mesh, name=f"time series {', '.join(sorted(names))}")
+        name = f"time series {', '.join(sorted(names))}"
+        return Plan(requests, mesh, name=name, timed=timed)
 
     @staticmethod
     def _check_interval(kind: str, interval: float) -> None:
@@ -156,6 +160,11 @@ class OutputWriter:
         self._plans = plans
         self._index = index
         self._commit = commit
+
+    @property
+    def plans(self) -> tuple[Plan, ...]:
+        """The plans of the time series, in no particular order."""
+        return tuple(self._plans.values())
 
     @property
     def captures(self) -> frozenset[Capture]:

@@ -42,6 +42,9 @@ class Simulation:
     The simulation builds its ``state`` from its equations' variables; the
     requests of its outputs are built on it. A run advances the stochastic
     processes that the integrator's plans and the outputs' plans read.
+
+    A run builds timed plans if ``timed`` is set when it starts, and then logs
+    the share of each plan in its wall time.
     """
 
     def __init__(
@@ -53,6 +56,7 @@ class Simulation:
         self.mesh = mesh
         self.equations = tuple(equations)
         self.integrator = integrator
+        self.timed = False
         self.state = State(mesh, self._check_variables())
         self._check_linear_operators()
 
@@ -139,7 +143,7 @@ class Simulation:
         resumed = snapshot is not None
         values = start.values
         time, step = start.time, start.step
-        integrator.setup(self.mesh, self.equations, self.state)
+        integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
@@ -150,7 +154,8 @@ class Simulation:
                 time, end, outputs.snapshot_interval, intervals, resumed
             )
             due = {stop.samples for stop in stops}
-            writer = outputs.open(self.mesh, due, values, resumed)
+            writer = outputs.open(self.mesh, due, values, resumed, timed=self.timed)
+        run_start = clock.perf_counter()
         captures = integrator.captures
         if writer is not None:
             captures |= writer.captures
@@ -204,7 +209,25 @@ class Simulation:
                     f"{per_step:.3g} s per step"
                 )
                 wall_start, step_start = wall, step
+        if self.timed:
+            plans = integrator.plans
+            if writer is not None:
+                plans += writer.plans
+            wall = clock.perf_counter() - run_start
+            logger.info(Simulation._timing_table(plans, wall))
         return values
+
+    @staticmethod
+    def _timing_table(plans: Sequence[Plan], wall: float) -> str:
+        rows = [(plan.name, plan.evaluations, plan.total_time) for plan in plans]
+        rows.append(("outside plans", 0, wall - sum(row[2] for row in rows)))
+        lines = ["timing of the plans: name | evaluations | time | share of wall time"]
+        lines += [
+            f"{name} | {evaluations} | {seconds:.6f} s | {100 * seconds / wall:.2f} %"
+            for name, evaluations, seconds in rows
+        ]
+        lines.append(f"wall time {wall:.6f} s")
+        return "\n".join(lines)
 
     @staticmethod
     @contextmanager

@@ -62,17 +62,24 @@ class Integrator(ABC):
         self._rates: dict[str, float] = {}
         self._proposed_by = GIVEN
 
-    def setup(self, mesh: Mesh, equations: Sequence[Equation], state: State) -> None:
-        """Build the step plan and the limiter rate plan on ``state``."""
+    def setup(
+        self,
+        mesh: Mesh,
+        equations: Sequence[Equation],
+        state: State,
+        *,
+        timed: bool = False,
+    ) -> None:
+        """Build the step plan and the limiter rate plan on ``state``, timed or not."""
         self._state = state
         variables = {e.variable: state[e.variable] for e in equations}
         advanced = self.advanced(
             equations, variables, state[TIME], self.time_step_taken
         )
-        self._step_plan = Plan(advanced, mesh, name="step")
+        self._step_plan = Plan(advanced, mesh, name="step", timed=timed)
         rates = {limiter.name: limiter.rate(state) for limiter in self.limiters}
         self._limiter_rate_plan = (
-            Plan(rates, mesh, name="limiter_rates") if rates else None
+            Plan(rates, mesh, name="limiter_rates", timed=timed) if rates else None
         )
         self._rates = {}
 
@@ -129,6 +136,13 @@ class Integrator(ABC):
     def time_step(self) -> float:
         """The time step proposed last."""
         return self.proposed_time_step.tensor.item()
+
+    @property
+    def plans(self) -> tuple[Plan, ...]:
+        """The plans built by ``setup``: the step plan, then the limiter rate plan."""
+        if self._limiter_rate_plan is None:
+            return (self._step_plan,)
+        return (self._step_plan, self._limiter_rate_plan)
 
     @property
     def captures(self) -> frozenset[Capture]:

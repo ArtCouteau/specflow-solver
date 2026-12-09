@@ -1,6 +1,7 @@
 """The plans that evaluate expressions: nodes ordered, merged and run in one pass."""
 
 import logging
+import time
 from collections.abc import Mapping
 from dataclasses import fields
 
@@ -31,6 +32,9 @@ class Plan:
 
     When built, a plan computes every geometry and constant node, and every
     operation all of whose operands are so computed, and keeps those tensors.
+
+    A timed plan synchronizes the mesh's device before and after each
+    evaluation, and keeps its number of evaluations and their total wall time.
     """
 
     def __init__(
@@ -40,8 +44,12 @@ class Plan:
         *,
         name: str,
         log_level: int = logging.INFO,
+        timed: bool = False,
     ) -> None:
         self.name = name
+        self.evaluations = 0
+        self.total_time = 0.0
+        self._timed = timed
         self._mesh = mesh
         self._nodes: list[_Node] = []
         self._operands: list[tuple[tuple[str, int], ...]] = []
@@ -71,6 +79,17 @@ class Plan:
         ignored. Each capture is read as it is now. A request computed when the
         plan was built is returned as a copy.
         """
+        if not self._timed:
+            return self._evaluate(values)
+        self._synchronize()
+        start = time.perf_counter()
+        results = self._evaluate(values)
+        self._synchronize()
+        self.total_time += time.perf_counter() - start
+        self.evaluations += 1
+        return results
+
+    def _evaluate(self, values: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         missing = sorted(self.arguments - values.keys())
         if missing:
             raise ValueError(
@@ -116,6 +135,10 @@ class Plan:
             cells = (cell.ljust(width) for cell, width in zip(row, widths))
             lines.append(" | ".join(cells).rstrip())
         return "\n".join(lines)
+
+    def _synchronize(self) -> None:
+        if self._mesh.device.type == "cuda":
+            torch.cuda.synchronize(self._mesh.device)
 
     def _visit(self, expression: Expression, built_by: str, visited: _Visited) -> int:
         seen = visited.get(id(expression))
