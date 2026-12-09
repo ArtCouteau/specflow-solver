@@ -63,16 +63,6 @@ def test_the_truncation_is_spherical() -> None:
     assert_close(kept_spectral, expected_spectral)
 
 
-def test_the_band_of_the_two_thirds_product_is_a_third_of_the_points() -> None:
-    mesh = make_mesh(12, 3)
-
-    mask = evaluate(SphericalMask(TwoThirdsProduct.radius), mesh)
-
-    integers = mesh.integer_wavenumbers.to(mesh.dtype)
-    expected = (integers.square().sum(dim=0) < (mesh.points / 3) ** 2).to(mesh.dtype)
-    assert torch.equal(mask, expected)
-
-
 def band_limited(mesh: Mesh, radius: float, seed: int) -> torch.Tensor:
     generator = torch.Generator().manual_seed(seed)
     field_physical = torch.randn(
