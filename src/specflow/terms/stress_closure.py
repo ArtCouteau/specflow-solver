@@ -8,6 +8,8 @@ from specflow.graph.expressions import Expression
 from specflow.numerics.spectral import Divergence, ToSpectral
 from specflow.physics.kinematics import VelocityGradientPhysical
 from specflow.physics.rheology import (
+    CarreauStressPhysical,
+    CarreauViscosityPhysical,
     SmagorinskyStressPhysical,
     SmagorinskyViscosityPhysical,
 )
@@ -88,4 +90,49 @@ class StressClosureSmagorinsky(StressClosure):
         gradient_physical = self._velocity_gradient_physical(state)
         return SmagorinskyViscosityPhysical(
             gradient_physical, self._coefficient, self._width
+        )
+
+
+class StressClosureCarreau(StressClosure):
+    r"""Carreau's law, $\partial_j \sigma_{ij}$ with $\sigma_{ij} = 2 \nu S_{ij}$.
+
+    $\nu = (\nu_0 - \nu_\infty)(1 + (\lambda \dot\gamma)^2)^{(n-1)/2}$ is the excess
+    over $\nu_\infty$, which ``Diffusion`` must carry: add it to the equation
+    with $\nu_\infty$, or the molecular viscosity is missing.
+    """
+
+    def __init__(
+        self,
+        *,
+        velocity: str,
+        zero_shear_viscosity: float,
+        infinite_shear_viscosity: float,
+        time_constant: float,
+        power_index: float,
+        filter_spectral: Expression | None,
+    ) -> None:
+        super().__init__(velocity=velocity, filter_spectral=filter_spectral)
+        self._zero_shear_viscosity = zero_shear_viscosity
+        self._infinite_shear_viscosity = infinite_shear_viscosity
+        self._time_constant = time_constant
+        self._power_index = power_index
+
+    @override
+    def stress_physical(self, state: Mapping[str, Expression]) -> Expression:
+        return CarreauStressPhysical(
+            self._velocity_gradient_physical(state),
+            self._zero_shear_viscosity,
+            self._infinite_shear_viscosity,
+            self._time_constant,
+            self._power_index,
+        )
+
+    @override
+    def viscosity_physical(self, state: Mapping[str, Expression]) -> Expression:
+        return CarreauViscosityPhysical(
+            self._velocity_gradient_physical(state),
+            self._zero_shear_viscosity,
+            self._infinite_shear_viscosity,
+            self._time_constant,
+            self._power_index,
         )

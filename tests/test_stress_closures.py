@@ -19,18 +19,30 @@ from specflow.physics.kinematics import (
     VelocityGradientPhysical,
 )
 from specflow.physics.rheology import (
+    CarreauStressPhysical,
+    CarreauViscosityPhysical,
     ResidualDissipationPhysical,
+    ResolvedDissipationPhysical,
     SmagorinskyStressPhysical,
     SmagorinskyViscosityPhysical,
 )
 from specflow.physics.spectra import BudgetSpectrum
-from specflow.terms import StressClosureSmagorinsky
+from specflow.terms import (
+    Diffusion,
+    StressClosure,
+    StressClosureCarreau,
+    StressClosureSmagorinsky,
+)
 
 POINTS = 12
 LENGTH = 3.0
 COEFFICIENT = 0.17
 WIDTH = LENGTH / POINTS
 TOLERANCE = 1e-12
+ZERO_SHEAR = 0.2
+INFINITE_SHEAR = 0.05
+TIME_CONSTANT = 1.3
+POWER_INDEX = 0.5
 
 
 def make_mesh() -> Mesh:
@@ -51,7 +63,7 @@ def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
 
 
 def contribution(
-    closure: StressClosureSmagorinsky,
+    closure: StressClosure | Diffusion,
     mesh: Mesh,
     velocity_spectral: torch.Tensor,
 ) -> torch.Tensor:
@@ -131,3 +143,94 @@ def test_the_strain_rate_and_eddy_viscosity_match_the_taylor_green_vortex() -> N
     torch.testing.assert_close(strain_rate, expected, rtol=0.0, atol=1e-13)
     expected_viscosity = (COEFFICIENT * WIDTH) ** 2 * expected
     torch.testing.assert_close(viscosity, expected_viscosity, rtol=0.0, atol=1e-15)
+
+
+def carreau(
+    power_index: float, filter_spectral: Expression | None
+) -> StressClosureCarreau:
+    return StressClosureCarreau(
+        velocity="velocity",
+        zero_shear_viscosity=ZERO_SHEAR,
+        infinite_shear_viscosity=INFINITE_SHEAR,
+        time_constant=TIME_CONSTANT,
+        power_index=power_index,
+        filter_spectral=filter_spectral,
+    )
+
+
+@pytest.mark.parametrize(
+    "filter_spectral", [None, SphericalMask(TwoThirdsProduct.radius)]
+)
+def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
+    filter_spectral: Expression | None,
+) -> None:
+    mesh = make_mesh()
+    velocity_spectral = band_limited_velocity_spectral(mesh)
+    closure = carreau(1.0, filter_spectral)
+    diffusion = Diffusion(ZERO_SHEAR - INFINITE_SHEAR)
+
+    c_spectral = contribution(closure, mesh, velocity_spectral)
+    expected_spectral = contribution(diffusion, mesh, velocity_spectral)
+    if filter_spectral is not None:
+        expected_spectral = expected_spectral * evaluate(filter_spectral, mesh)
+
+    scale = expected_spectral.abs().max().item()
+    assert scale > 0
+    torch.testing.assert_close(
+        c_spectral, expected_spectral, rtol=0.0, atol=TOLERANCE * scale
+    )
+
+
+def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
+    mesh = make_mesh()
+    velocity_spectral = band_limited_velocity_spectral(mesh)
+    closure = carreau(POWER_INDEX, SphericalMask(TwoThirdsProduct.radius))
+    c_spectral = contribution(closure, mesh, velocity_spectral)
+
+    velocity = Capture("velocity", velocity_spectral)
+    budget = BudgetSpectrum(velocity, Capture("contribution", c_spectral))
+    integral = evaluate(ShellIntegral(budget), mesh).item()
+    gradient_physical = VelocityGradientPhysical(velocity)
+    stress_physical = CarreauStressPhysical(
+        gradient_physical, ZERO_SHEAR, INFINITE_SHEAR, TIME_CONSTANT, POWER_INDEX
+    )
+    dissipation_physical = ResolvedDissipationPhysical(
+        stress_physical, gradient_physical
+    )
+    rate = evaluate(VolumeAverage(dissipation_physical), mesh).item()
+
+    assert rate > 0
+    assert integral == pytest.approx(-rate, rel=TOLERANCE)
+
+
+def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
+    mesh = make_mesh()
+    velocity = Capture("velocity", taylor_green_spectral(mesh))
+    gradient_physical = VelocityGradientPhysical(velocity)
+    strain_rate = evaluate(
+        StrainRatePhysical(StrainRateTensorPhysical(gradient_physical)), mesh
+    )
+
+    def viscosity(time_constant: float) -> torch.Tensor:
+        return evaluate(
+            CarreauViscosityPhysical(
+                gradient_physical,
+                ZERO_SHEAR,
+                INFINITE_SHEAR,
+                time_constant,
+                POWER_INDEX,
+            ),
+            mesh,
+        )
+
+    excess = ZERO_SHEAR - INFINITE_SHEAR
+    expected = excess * (1 + (TIME_CONSTANT * strain_rate) ** 2) ** (
+        (POWER_INDEX - 1) / 2
+    )
+    torch.testing.assert_close(viscosity(TIME_CONSTANT), expected, rtol=1e-13, atol=0.0)
+    torch.testing.assert_close(
+        viscosity(0.0), torch.full_like(strain_rate, excess), rtol=1e-13, atol=0.0
+    )
+    sheared = strain_rate > 1e-3
+    assert sheared.any()
+    assert viscosity(1e12)[sheared].max().item() < 1e-5 * excess

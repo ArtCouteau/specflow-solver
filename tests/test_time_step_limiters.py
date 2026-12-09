@@ -15,14 +15,21 @@ from specflow.integrators import (
 )
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.spectral import Project
+from specflow.numerics.spectral import Project, SphericalMask
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
-from specflow.physics.kinematics import CFLNumber
+from specflow.graph.expressions import Capture
+from specflow.graph.plan import evaluate
+from specflow.physics.kinematics import CFLNumber, VelocityGradientPhysical
+from specflow.physics.rheology import CarreauViscosityPhysical
 from specflow.simulation import Simulation
 from specflow.snapshots import Snapshot, load_snapshot
-from specflow.terms import AdvectionDivergenceFormVector, Diffusion
+from specflow.terms import (
+    AdvectionDivergenceFormVector,
+    Diffusion,
+    StressClosureCarreau,
+)
 
 POINTS = 16
 LENGTH = 1.0
@@ -164,3 +171,42 @@ def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> No
     assert math.isclose(
         integrator.limits["diffusion"].value, DIFFUSION_TARGET, rel_tol=1e-12
     )
+
+
+def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    closure = StressClosureCarreau(
+        velocity=VELOCITY,
+        zero_shear_viscosity=2.0,
+        infinite_shear_viscosity=VISCOSITY,
+        time_constant=1.0,
+        power_index=0.5,
+        filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+    )
+    terms = [
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceFormVector(
+            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+        ),
+        closure,
+    ]
+    equation = Equation(VELOCITY, terms, projection=Project)
+    integrator = IFRK4(INITIAL, [DiffusionLimiter([closure], DIFFUSION_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator)
+
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL))
+
+    written = snapshots(mesh, tmp_path)
+    assert written[0].time_step == INITIAL
+    for snapshot in written[1:]:
+        gradient_physical = VelocityGradientPhysical(
+            Capture(VELOCITY, snapshot.state[VELOCITY])
+        )
+        viscosity = CarreauViscosityPhysical(
+            gradient_physical, 2.0, VISCOSITY, 1.0, 0.5
+        )
+        peak = evaluate(viscosity, mesh).max().item()
+        number = snapshot.time_step * peak / mesh.spacing**2
+        assert math.isclose(number, DIFFUSION_TARGET, rel_tol=1e-12)

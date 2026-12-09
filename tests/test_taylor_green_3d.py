@@ -29,6 +29,8 @@ OWN_BENCHMARK = ROOT / "data" / "taylor_green_3d_32.dat"
 REGENERATE = ROOT / "scripts" / "taylor_green_3d_32.py"
 SMAGORINSKY_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_smagorinsky.dat"
 REGENERATE_SMAGORINSKY = ROOT / "scripts" / "taylor_green_3d_32_smagorinsky.py"
+CARREAU_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_carreau.dat"
+REGENERATE_CARREAU = ROOT / "scripts" / "taylor_green_3d_32_carreau.py"
 OWN_BENCHMARK_VISCOSITY = 1 / 100
 VISCOSITY = 1 / 1600
 LENGTH = 2 * math.pi
@@ -185,6 +187,17 @@ def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) ->
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
+    assert torch.equal(rows[:, 0], expected[:, 0])
+    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+
+
+def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> None:
+    output = tmp_path / CARREAU_BENCHMARK.name
+
+    subprocess.run([sys.executable, str(REGENERATE_CARREAU), str(output)], check=True)
+
+    rows = read_rows(output)
+    expected = read_rows(CARREAU_BENCHMARK)
     assert torch.equal(rows[:, 0], expected[:, 0])
     torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
 
