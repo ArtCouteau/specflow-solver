@@ -22,6 +22,6 @@ Only two labels are used:
 ## Specs and tickets
 
 - A **spec** is one issue, labelled `ready-for-agent`.
-- A **ticket** is one issue per vertical slice, created as a sub-issue of its spec, with `## What to build`, `## Acceptance criteria` and `## Blocked by` sections.
+- A **ticket** is one issue per vertical slice, created as a sub-issue of its spec, with `## What to build`, `## Acceptance criteria`, `## Workload` and `## Blocked by` sections.
 - Publish tickets blockers first, so every `#<n>` reference exists.
 - After publishing, report the issue numbers and URLs to the user.
