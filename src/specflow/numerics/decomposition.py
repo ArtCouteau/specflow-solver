@@ -92,13 +92,13 @@ class SerialDecomposition(Decomposition):
     @override
     def to_spectral(self, field_physical: torch.Tensor) -> torch.Tensor:
         return torch.fft.rfftn(
-            field_physical.contiguous(), s=self._sizes, dim=self._axes, norm="forward"
+            field_physical, s=self._sizes, dim=self._axes, norm="forward"
         )
 
     @override
     def to_physical(self, field_spectral: torch.Tensor) -> torch.Tensor:
         return torch.fft.irfftn(
-            field_spectral.contiguous(), s=self._sizes, dim=self._axes, norm="forward"
+            field_spectral, s=self._sizes, dim=self._axes, norm="forward"
         )
 
     @override
