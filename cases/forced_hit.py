@@ -156,25 +156,40 @@ def planes(state: State, viscosity: float) -> dict[str, Expression]:
     return {f"{name}_plane": Plane(field) for name, field in fields.items()}
 
 
-def log_window(mesh: Mesh, path: Path, viscosity: float) -> None:
-    """Log the energy balance, scales and derivative skewness of a window."""
+def log_window(
+    mesh: Mesh, path: Path, viscosity: float, closure_dissipation: str | None = None
+) -> None:
+    r"""Log the energy balance, scales and derivative skewness of a window.
+
+    The total dissipation, which sets the balance, $Re_\lambda$ and
+    $\kappa_\text{max} \eta$, is the molecular dissipation plus, when
+    ``closure_dissipation`` names one, the closure's dissipation rate.
+    """
     window = {
         name: value.to(mesh.device)
         for name, value in read_window_statistic(path).items()
     }
-    injection, dissipation = (
+    parts = ["dissipation_rate"]
+    if closure_dissipation is not None:
+        parts.append(closure_dissipation)
+    injection, *dissipations = (
         (window[f"mean/{name}"], window[f"standard_error/{name}"])
-        for name in ("injection_rate", "dissipation_rate")
+        for name in ("injection_rate", *parts)
     )
+    total = torch.stack([mean for mean, _ in dissipations]).sum(dim=0)
     energy = Capture("energy", window["mean/fluctuation_kinetic_energy"])
-    dissipation_rate = Capture("dissipation_rate", dissipation[0])
+    dissipation_rate = Capture("dissipation_rate", total)
     reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
     resolution = evaluate(Resolution(dissipation_rate, viscosity), mesh)
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
     skewness = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)[2]
+    shares = ", ".join(
+        f"{name} {mean.item():.5g} +- {error.item():.2g}"
+        for name, (mean, error) in zip(parts, dissipations, strict=True)
+    )
     logger.info(
         f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
-        f"dissipation {dissipation[0].item():.5g} +- {dissipation[1].item():.2g}, "
+        f"dissipation {total.item():.5g} ({shares}), "
         f"Re_lambda {reynolds.item():.4g}, kappa_max eta {resolution.item():.4g}, "
         f"longitudinal derivative skewness {skewness.item():.4g}"
     )

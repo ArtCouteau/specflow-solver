@@ -150,4 +150,4 @@ def run(
             end=forced_hit.END,
             block_length=forced_hit.BLOCK_LENGTH,
         )
-    forced_hit.log_window(mesh, statistics, molecular_viscosity)
+    forced_hit.log_window(mesh, statistics, molecular_viscosity, dissipation_name)
