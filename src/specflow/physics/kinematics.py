@@ -126,13 +126,19 @@ class CFLNumber(Composite):
 
 @dataclass(frozen=True)
 class DiffusionRate(Composite):
-    r"""The rate $\max D / h^2$ of a diffusivity, a field or a 0-D constant."""
+    r"""The rate $\max D / h^2$ of a diffusivity, a field or a `Constant`.
+
+    A `Constant` is its own maximum, so it is divided without a reduction.
+    """
 
     diffusivity_physical: Expression
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        return Maximum(self.diffusivity_physical) / Constant(mesh.spacing**2)
+        spacing_squared = Constant(mesh.spacing**2)
+        if isinstance(self.diffusivity_physical, Constant):
+            return self.diffusivity_physical / spacing_squared
+        return Maximum(self.diffusivity_physical) / spacing_squared
 
 
 @dataclass(frozen=True)
