@@ -33,10 +33,12 @@ class ParsevalSum(Operation):
 
 @dataclass(frozen=True)
 class Maximum(Operation):
-    r"""The maximum $\max f$ of a field over the mesh points."""
+    r"""The maximum $\max f$ of a field over the mesh points, or of a 0-D constant."""
 
     field_physical: Expression
 
     @override
     def compute(self, mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
+        if field_physical.ndim == 0:
+            field_physical = field_physical.expand(mesh.physical_shape)
         return mesh.decomposition.max(field_physical)

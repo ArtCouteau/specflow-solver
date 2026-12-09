@@ -26,3 +26,11 @@ class NonlinearTerm(ABC):
 
 
 type Term = LinearTerm | NonlinearTerm
+
+
+class DiffusiveTerm(ABC):
+    """A term whose explicit stability is bounded by a diffusivity."""
+
+    @abstractmethod
+    def diffusivity(self, state: Mapping[str, Expression]) -> Expression:
+        """Return the diffusivity, a field at the mesh points or a 0-D constant."""

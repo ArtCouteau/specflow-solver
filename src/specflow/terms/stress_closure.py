@@ -11,10 +11,10 @@ from specflow.physics.rheology import (
     SmagorinskyStressPhysical,
     SmagorinskyViscosityPhysical,
 )
-from specflow.terms.base import NonlinearTerm
+from specflow.terms.base import DiffusiveTerm, NonlinearTerm
 
 
-class StressClosure(NonlinearTerm):
+class StressClosure(NonlinearTerm, DiffusiveTerm):
     r"""The nonlinear term $\partial_j \sigma_{ij}$ of a stress left to a subclass.
 
     The stress is formed at the mesh points and multiplied by ``filter_spectral``
@@ -46,6 +46,10 @@ class StressClosure(NonlinearTerm):
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
         return Divergence(self.stress_spectral(state))
+
+    @override
+    def diffusivity(self, state: Mapping[str, Expression]) -> Expression:
+        return self.viscosity_physical(state)
 
     def _velocity_gradient_physical(
         self, state: Mapping[str, Expression]

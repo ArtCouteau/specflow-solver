@@ -5,7 +5,14 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, LANDING_TOLERANCE, CFLLimiter, Integrator
+from specflow.integrators import (
+    IFRK4,
+    LANDING_TOLERANCE,
+    RK4,
+    CFLLimiter,
+    DiffusionLimiter,
+    Integrator,
+)
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
@@ -23,6 +30,7 @@ VELOCITY = "velocity"
 VISCOSITY = 0.025
 MEAN_FLOW = (0.5, 0.25)
 TARGET = 0.45
+DIFFUSION_TARGET = 0.1
 INITIAL = 1e-3
 INTERVAL = 0.25
 INTERVALS = {"energies": 0.1, "enstrophies": 0.15}
@@ -131,3 +139,28 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
         torch.testing.assert_close(
             times, expected, rtol=0, atol=LANDING_TOLERANCE * interval
         )
+
+
+def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> None:
+    mesh = make_mesh()
+    diffusion = Diffusion(VISCOSITY)
+    integrator = RK4(INITIAL, [DiffusionLimiter([diffusion], DIFFUSION_TARGET)])
+    terms = [
+        diffusion,
+        AdvectionDivergenceFormVector(
+            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+        ),
+    ]
+    equation = Equation(VELOCITY, terms, projection=Project)
+    simulation = Simulation(mesh, [equation], integrator)
+
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL))
+
+    written = snapshots(mesh, tmp_path)
+    assert written[0].time_step == INITIAL
+    for snapshot in written[1:]:
+        number = snapshot.time_step * VISCOSITY / mesh.spacing**2
+        assert math.isclose(number, DIFFUSION_TARGET, rel_tol=1e-12)
+    assert math.isclose(
+        integrator.limits["diffusion"].value, DIFFUSION_TARGET, rel_tol=1e-12
+    )

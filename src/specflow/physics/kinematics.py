@@ -122,3 +122,26 @@ class CFLNumber(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return self.time_step * CFLRate(self.velocity_spectral)
+
+
+@dataclass(frozen=True)
+class DiffusionRate(Composite):
+    r"""The rate $\max D / h^2$ of a diffusivity, a field or a 0-D constant."""
+
+    diffusivity_physical: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return Maximum(self.diffusivity_physical) / Constant(mesh.spacing**2)
+
+
+@dataclass(frozen=True)
+class DiffusionNumber(Composite):
+    r"""The diffusion number $\Delta t \max D / h^2$ at a 0-D time step."""
+
+    diffusivity_physical: Expression
+    time_step: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return self.time_step * DiffusionRate(self.diffusivity_physical)
