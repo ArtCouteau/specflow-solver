@@ -1,4 +1,4 @@
-"""Kinematics of a spectral velocity: gradient, vorticity, derivatives, CFL number."""
+"""Kinematics of a velocity: gradient, vorticity, strain rate, derivatives, CFL."""
 
 from dataclasses import dataclass
 from typing import override
@@ -7,6 +7,7 @@ from specflow.graph.expressions import Composite, Constant, Expression
 from specflow.mesh import Mesh
 from specflow.numerics.components import (
     ComponentSum,
+    Contraction,
     Diagonal,
     OffDiagonal,
     SymmetricPart,
@@ -52,6 +53,18 @@ class StrainRateTensorPhysical(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return SymmetricPart(self.velocity_gradient_physical)
+
+
+@dataclass(frozen=True)
+class StrainRatePhysical(Composite):
+    r"""The strain rate $\dot\gamma = (2 S_{ij} S_{ij})^{1/2}$ at the mesh points."""
+
+    strain_rate_tensor_physical: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        strain_physical = self.strain_rate_tensor_physical
+        return (2 * Contraction(strain_physical, strain_physical)) ** 0.5
 
 
 @dataclass(frozen=True)

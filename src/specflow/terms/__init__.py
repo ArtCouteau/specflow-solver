@@ -8,6 +8,7 @@ from specflow.terms.advection import (
 from specflow.terms.base import LinearTerm, NonlinearTerm, Term
 from specflow.terms.diffusion import Diffusion
 from specflow.terms.forcing import ForcingOrnsteinUhlenbeck
+from specflow.terms.stress_closure import StressClosure, StressClosureSmagorinsky
 
 __all__ = [
     "Advection",
@@ -17,5 +18,7 @@ __all__ = [
     "ForcingOrnsteinUhlenbeck",
     "LinearTerm",
     "NonlinearTerm",
+    "StressClosure",
+    "StressClosureSmagorinsky",
     "Term",
 ]

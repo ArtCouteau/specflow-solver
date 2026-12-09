@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
 OWN_BENCHMARK = ROOT / "data" / "taylor_green_3d_32.dat"
 REGENERATE = ROOT / "scripts" / "taylor_green_3d_32.py"
+SMAGORINSKY_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_smagorinsky.dat"
+REGENERATE_SMAGORINSKY = ROOT / "scripts" / "taylor_green_3d_32_smagorinsky.py"
 OWN_BENCHMARK_VISCOSITY = 1 / 100
 VISCOSITY = 1 / 1600
 LENGTH = 2 * math.pi
@@ -166,6 +168,22 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
     expected = read_rows(OWN_BENCHMARK)
     initial = rows[0, 2:].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
+    assert initial == pytest.approx(closed_forms, rel=1e-12)
+    assert torch.equal(rows[:, 0], expected[:, 0])
+    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+
+
+def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) -> None:
+    output = tmp_path / SMAGORINSKY_BENCHMARK.name
+
+    subprocess.run(
+        [sys.executable, str(REGENERATE_SMAGORINSKY), str(output)], check=True
+    )
+
+    rows = read_rows(output)
+    expected = read_rows(SMAGORINSKY_BENCHMARK)
+    initial = rows[0, 2:5].tolist()
+    closed_forms = [1 / 8, 3 / 8, 0.75 * VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
     assert torch.equal(rows[:, 0], expected[:, 0])
     torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
