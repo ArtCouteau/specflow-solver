@@ -89,9 +89,12 @@ WINDOW = (
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
-def derived_viscosity(mesh: Mesh) -> float:
-    """Return the viscosity giving the target resolution at the target dissipation."""
-    largest = 2 * math.pi / mesh.length * mesh.points / 3
+def derived_viscosity(points: int, length: float) -> float:
+    """Return the viscosity giving the target resolution at the target dissipation.
+
+    It is that of ``points`` points per side of a domain of side ``length``.
+    """
+    largest = 2 * math.pi / length * points / 3
     kolmogorov_length = TARGET_RESOLUTION / largest
     return (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
 
@@ -190,7 +193,7 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
-    viscosity = derived_viscosity(mesh)
+    viscosity = derived_viscosity(mesh.points, mesh.length)
     diffusion = Diffusion(viscosity)
     advection = AdvectionDivergenceFormVector(
         TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY

@@ -22,9 +22,7 @@ VISCOSITY_BOUND = 0.05
 
 def dns_viscosity(mesh: Mesh) -> float:
     """Return the molecular viscosity of the forced HIT DNS at $N = 128$."""
-    return forced_hit.derived_viscosity(
-        Mesh(DNS_POINTS, mesh.length, 3, device=mesh.device)
-    )
+    return forced_hit.derived_viscosity(DNS_POINTS, mesh.length)
 
 
 def width(mesh: Mesh) -> float:
