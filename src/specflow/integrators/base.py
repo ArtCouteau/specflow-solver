@@ -31,7 +31,7 @@ class Integrator(ABC):
     tensors on the CPU, written only by the integrator.
     """
 
-    _plan: Plan
+    _step_plan: Plan
     _limiter_rate_plan: Plan | None
     _state: State
 
@@ -69,7 +69,7 @@ class Integrator(ABC):
         advanced = self.advanced(
             equations, variables, state[TIME], self.time_step_taken
         )
-        self._plan = Plan(advanced, mesh, name="step")
+        self._step_plan = Plan(advanced, mesh, name="step")
         rates = {limiter.name: limiter.rate(state) for limiter in self.limiters}
         self._limiter_rate_plan = (
             Plan(rates, mesh, name="limiter_rates") if rates else None
@@ -101,7 +101,7 @@ class Integrator(ABC):
         reaches it exactly, whatever the dtype of the values' time.
         """
         self.time_step_taken.tensor.fill_(time_step)
-        variables = self._plan.evaluate(values)
+        variables = self._step_plan.evaluate(values)
         return {**variables, TIME: self._state.time_value(time)}
 
     def propose_time_step(self, values: Mapping[str, torch.Tensor]) -> float:
@@ -134,8 +134,8 @@ class Integrator(ABC):
     def captures(self) -> frozenset[Capture]:
         """The captures the integrator's plans read, once ``setup`` builds them."""
         if self._limiter_rate_plan is None:
-            return self._plan.captures
-        return self._plan.captures | self._limiter_rate_plan.captures
+            return self._step_plan.captures
+        return self._step_plan.captures | self._limiter_rate_plan.captures
 
     @property
     def limits(self) -> dict[str, Limit]:
