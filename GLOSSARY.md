@@ -94,7 +94,7 @@ One integration of a simulation up to an end time: a fresh run from an initial s
 _Avoid_: restart, job
 
 **Time-step limiter**:
-A rule that bounds each time step from the state, such as a CFL number or a diffusion number kept below a target. The integrator takes the smallest bound of its limiters; without any, the time step is fixed.
+A rule that caps each time step from the state, such as a CFL number or a diffusion number kept below a target. The integrator takes the smallest maximum time step of its limiters; without any, the time step is fixed.
 _Avoid_: time-step controller, time stepper, step-size control
 
 **Landing tolerance**:

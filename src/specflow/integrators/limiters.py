@@ -58,7 +58,7 @@ class CFLLimiter(TimeStepLimiter):
 
 @dataclass(frozen=True)
 class Limit:
-    """A limiter's value at the proposed time step and its bound on the time step."""
+    """A limiter's value at the proposed time step and its maximum time step."""
 
     value: float
-    bound: float
+    max_time_step: float

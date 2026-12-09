@@ -23,7 +23,7 @@ class Integrator(ABC):
 
     Without limiters it always proposes ``time_step``. With limiters, the first
     proposal of a run is ``time_step``, or the snapshot's proposal on resuming,
-    and every later one is the smallest of the limiters' bounds and of
+    and every later one is the smallest of the limiters' maximum time steps and of
     ``max_growth`` times the previous proposal.
 
     It owns the capture of the time step taken, which its step plan reads, and the
@@ -32,7 +32,7 @@ class Integrator(ABC):
     """
 
     _plan: Plan
-    _bounds: Plan | None
+    _limiter_rate_plan: Plan | None
     _state: State
 
     def __init__(
@@ -63,7 +63,7 @@ class Integrator(ABC):
         self._proposed_by = GIVEN
 
     def setup(self, mesh: Mesh, equations: Sequence[Equation], state: State) -> None:
-        """Build the step and bounds plans on ``state``."""
+        """Build the step plan and the limiter rate plan on ``state``."""
         self._state = state
         variables = {e.variable: state[e.variable] for e in equations}
         advanced = self.advanced(
@@ -71,7 +71,9 @@ class Integrator(ABC):
         )
         self._plan = Plan(advanced, mesh, name="step")
         rates = {limiter.name: limiter.rate(state) for limiter in self.limiters}
-        self._bounds = Plan(rates, mesh, name="bounds") if rates else None
+        self._limiter_rate_plan = (
+            Plan(rates, mesh, name="limiter_rates") if rates else None
+        )
         self._rates = {}
 
     def start(
@@ -79,7 +81,7 @@ class Integrator(ABC):
         values: Mapping[str, torch.Tensor],
         restored_time_step: float | None = None,
     ) -> None:
-        """Check the bounds at the first ``values`` and hold the first proposal.
+        """Check the limiter rates at the first ``values`` and hold the first proposal.
 
         A resumed run passes the snapshot's proposal as ``restored_time_step``,
         which only an integrator with limiters continues from.
@@ -108,8 +110,8 @@ class Integrator(ABC):
         if self.limiters:
             proposed, proposed_by = self.max_growth * self.time_step, GROWTH
             for name, limit in self.limits.items():
-                if limit.bound < proposed:
-                    proposed, proposed_by = limit.bound, name
+                if limit.max_time_step < proposed:
+                    proposed, proposed_by = limit.max_time_step, name
             self._hold(proposed, proposed_by)
         return self.time_step
 
@@ -130,14 +132,14 @@ class Integrator(ABC):
 
     @property
     def captures(self) -> frozenset[Capture]:
-        """The captures the step and bounds plans read, once ``setup`` builds them."""
-        if self._bounds is None:
+        """The captures the integrator's plans read, once ``setup`` builds them."""
+        if self._limiter_rate_plan is None:
             return self._plan.captures
-        return self._plan.captures | self._bounds.captures
+        return self._plan.captures | self._limiter_rate_plan.captures
 
     @property
     def limits(self) -> dict[str, Limit]:
-        """Each limiter's value at the proposed time step and its bound, by name.
+        """Each limiter's value and maximum time step, by name.
 
         It is empty until ``start``.
         """
@@ -147,8 +149,8 @@ class Integrator(ABC):
             rate = self._rates.get(limiter.name)
             if rate is None:
                 continue
-            bound = limiter.target / rate if rate > 0 else math.inf
-            limits[limiter.name] = Limit(proposed * rate, bound)
+            max_time_step = limiter.target / rate if rate > 0 else math.inf
+            limits[limiter.name] = Limit(proposed * rate, max_time_step)
         return limits
 
     @property
@@ -166,9 +168,9 @@ class Integrator(ABC):
             raise ValueError(f"time step must be positive and finite, got {time_step}")
 
     def _evaluate_rates(self, values: Mapping[str, torch.Tensor]) -> None:
-        if self._bounds is None:
+        if self._limiter_rate_plan is None:
             return
-        evaluated = self._bounds.evaluate(values)
+        evaluated = self._limiter_rate_plan.evaluate(values)
         rates = {name: rate.item() for name, rate in evaluated.items()}
         for name, rate in rates.items():
             if not math.isfinite(rate):
