@@ -6,6 +6,7 @@ from specflow.graph.expressions import Capture, Multiply
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import SphericalMask
 
 TOLERANCE = 1e-14
 
@@ -60,3 +61,13 @@ def test_the_truncation_is_spherical() -> None:
     assert_close(result_spectral, torch.zeros(()))
     expected_spectral = (cosine(mesh, (3, 1)) + cosine(mesh, (3, -1))) / 2
     assert_close(kept_spectral, expected_spectral)
+
+
+def test_the_band_of_the_two_thirds_product_is_a_third_of_the_points() -> None:
+    mesh = make_mesh(12, 3)
+
+    mask = evaluate(SphericalMask(TwoThirdsProduct.radius), mesh)
+
+    integers = mesh.integer_wavenumbers.to(mesh.dtype)
+    expected = (integers.square().sum(dim=0) < (mesh.points / 3) ** 2).to(mesh.dtype)
+    assert torch.equal(mask, expected)

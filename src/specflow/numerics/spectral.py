@@ -128,7 +128,10 @@ class RemoveMean(Operation):
 
 @dataclass(frozen=True)
 class SphericalMask(Operation):
-    """The mask of the local wavenumbers with $|n| < r$, $r$ being ``radius``."""
+    """The mask of the local wavenumbers with $|n| < r N / 2$.
+
+    $r$ is ``radius``, a fraction of the Nyquist wavenumber $N / 2$.
+    """
 
     radius: float
 
@@ -136,7 +139,8 @@ class SphericalMask(Operation):
     def compute(self, mesh: Mesh) -> torch.Tensor:
         integers = mesh.integer_wavenumbers.to(mesh.dtype)
         integers_squared = integers.square_().sum(dim=0)
-        return (integers_squared < self.radius**2).to(mesh.dtype)
+        limit = self.radius * mesh.points / 2
+        return (integers_squared < limit**2).to(mesh.dtype)
 
 
 @dataclass(frozen=True)
