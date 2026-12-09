@@ -28,7 +28,7 @@ from specflow.terms import (
 )
 
 DIFFUSION_TARGET = 0.1
-VISCOSITY_BINS = 200
+VISCOSITY_BINS = 400
 
 
 def run(
@@ -40,12 +40,13 @@ def run(
     dissipation: Callable[[State, Mesh], Expression],
     viscosity_bound: float,
 ) -> None:
-    """Run forced HIT with ``closure`` of ``name``, or resume it, and log its window.
+    r"""Run forced HIT with ``closure`` of ``name``, or resume it, and log its window.
 
     ``viscosity`` is the molecular viscosity of ``Diffusion`` and of the dissipation
     rate, ``dissipation`` the closure's dissipation rate, written as
     ``dissipation_name``, and the histogram of the closure's viscosity spans
-    ``viscosity_bound``.
+    $\pm$ ``viscosity_bound``, so that its positive half, where the viscosity
+    lies, holds half of its bins.
     """
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("points", type=int, help="the number of points N")
