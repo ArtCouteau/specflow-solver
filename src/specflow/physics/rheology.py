@@ -1,11 +1,12 @@
-"""The formulas of the stress closures, pointwise in the velocity gradient."""
+"""The residual stress of a filter and the formulas of the stress closures."""
 
 from dataclasses import dataclass
 from typing import override
 
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
-from specflow.numerics.components import Contraction
+from specflow.numerics.components import Contraction, Outer
+from specflow.numerics.spectral import ToPhysical, ToSpectral
 from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
 
 
@@ -46,6 +47,27 @@ class SmagorinskyStressPhysical(Composite):
         )
         strain_physical = StrainRateTensorPhysical(gradient_physical)
         return -2 * (viscosity_physical * strain_physical)
+
+
+@dataclass(frozen=True)
+class ResidualStressPhysical(Composite):
+    r"""The residual stress $\tau_{ij} = \overline{u_i u_j} - \bar u_i \bar u_j$.
+
+    $\bar f$ is $f$ times ``filter_spectral`` in spectral space, and the product
+    $u_i u_j$ is formed at the mesh points, so it aliases unless the filter drops
+    the modes its aliases land on.
+    """
+
+    velocity_spectral: Expression
+    filter_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        velocity_physical = ToPhysical(self.velocity_spectral)
+        product_spectral = ToSpectral(Outer(velocity_physical, velocity_physical))
+        filtered_product_physical = ToPhysical(product_spectral * self.filter_spectral)
+        filtered_physical = ToPhysical(self.velocity_spectral * self.filter_spectral)
+        return filtered_product_physical - Outer(filtered_physical, filtered_physical)
 
 
 @dataclass(frozen=True)

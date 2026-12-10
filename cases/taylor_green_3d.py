@@ -5,7 +5,7 @@ import logging
 import math
 import tempfile
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, override
@@ -192,11 +192,13 @@ def build(
     device: torch.device = torch.device("cpu"),
     interval: float = REQUESTS_INTERVAL,
     diffusion_target: float | None = None,
+    extra_series: Callable[[State], Mapping[str, TimeSeries]] | None = None,
 ) -> Case:
     r"""Return the case on $N^3$ points at $Re = 1 / \nu$, writing to ``output``.
 
     It limits the time step by the CFL number, and by the diffusion number of
-    its diffusive terms when ``diffusion_target`` is given.
+    its diffusive terms when ``diffusion_target`` is given. ``extra_series``,
+    given the state, returns more time series for the outputs.
     """
     viscosity = 1 / reynolds
     mesh = Mesh(points, LENGTH, 3, device=device)
@@ -228,6 +230,7 @@ def build(
         {
             TIME_SERIES: TimeSeries(time_series, interval),
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
+            **({} if extra_series is None else extra_series(state)),
         },
     )
     velocity_physical = flows.taylor_green_3d_physical(mesh)

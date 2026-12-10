@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 import torch
 
+import a_priori
 import taylor_green_3d
 
 REYNOLDS = 1250
@@ -21,7 +22,13 @@ class DNSRuns:
             pytest.skip(f"the {points}^3 run is above --largest-mesh")
         if points not in self.outputs:
             output = self.directory / str(points)
-            taylor_green_3d.build(points, REYNOLDS, output, device=self.device).run()
+            taylor_green_3d.build(
+                points,
+                REYNOLDS,
+                output,
+                device=self.device,
+                extra_series=a_priori.series(points),
+            ).run()
             for snapshot in output.glob("snapshot_*.h5"):
                 snapshot.unlink()
             self.outputs[points] = output
