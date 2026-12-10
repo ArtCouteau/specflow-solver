@@ -1,12 +1,17 @@
-"""The 3D Taylor-Green vortex at Re 1600, compared with the Incompact3d reference."""
+"""The 3D Taylor-Green vortex, compared with the Incompact3d reference at its Re."""
 
 import argparse
 import logging
 import math
+import tempfile
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar, override
 
 import h5py
+import numpy as np
 import torch
 
 from specflow.equation import Equation
@@ -17,8 +22,9 @@ from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments
-from specflow.numerics.spectral import Plane, Project, ToPhysical
+from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.shells import ShellCounts, ShellWavenumbers
+from specflow.numerics.spectral import Plane, Project, SphericalMask, ToPhysical
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import (
@@ -36,14 +42,24 @@ from specflow.physics.kinematics import (
     VelocityGradientPhysical,
     VorticitySpectral,
 )
+from specflow.physics.rheology import ResolvedDissipationPhysical
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceFormVector, Diffusion, Term
+from specflow.snapshots import code_commit
+from specflow.terms import (
+    AdvectionDivergenceFormVector,
+    Diffusion,
+    StressClosure,
+    StressClosureCarreau,
+    StressClosureSmagorinsky,
+    Term,
+)
 
-REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
+DATA = Path(__file__).resolve().parents[1] / "data"
+REFERENCES: dict[float, Path] = {1600: DATA / "TGV_Re1600.dat"}
 VELOCITY = "velocity"
 LENGTH = 2 * math.pi
-VISCOSITY = 1 / 1600
+REYNOLDS = 1600
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
@@ -54,15 +70,247 @@ PLANES_INTERVAL = 0.1
 END = 20.0
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
+BENCHMARK_END = 1.0
+BENCHMARK_INTERVAL = 0.05
+BENCHMARK_COLUMNS = (
+    "step",
+    "time",
+    "energy",
+    "enstrophy",
+    "dissipation_rate",
+    "kinetic_energy_rate",
+    "enstrophy_rate",
+    "helicity",
+)
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
-def reference_peak() -> tuple[float, float]:
+class Closure(ABC):
+    """A stress closure of the case, with the dataset name of its dissipation rate."""
+
+    dissipation_name: ClassVar[str]
+
+    @abstractmethod
+    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
+        """Return the closure's term on ``mesh`` beside the molecular viscosity."""
+
+    @abstractmethod
+    def description(self) -> str:
+        """Return the closure's parameters, for the header of a benchmark."""
+
+
+@dataclass(frozen=True)
+class Smagorinsky(Closure):
+    r"""Smagorinsky's closure at the width $\Delta = L / N$, filtered by 2/3."""
+
+    dissipation_name: ClassVar[str] = "residual_dissipation_rate"
+    coefficient: float = 0.17
+
+    @override
+    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
+        return StressClosureSmagorinsky(
+            velocity=VELOCITY,
+            coefficient=self.coefficient,
+            width=mesh.length / mesh.points,
+            filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+        )
+
+    @override
+    def description(self) -> str:
+        return (
+            f"Smagorinsky coefficient {self.coefficient}, width L / N, "
+            "filter the 2/3 mask"
+        )
+
+
+@dataclass(frozen=True)
+class Carreau(Closure):
+    r"""Carreau's law with the molecular viscosity as $\nu_\infty$, filtered by 2/3."""
+
+    dissipation_name: ClassVar[str] = "resolved_dissipation_rate"
+    zero_shear_viscosity: float = 1 / 100
+    time_constant: float = 1.0
+    power_index: float = 0.5
+
+    @override
+    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
+        return StressClosureCarreau(
+            velocity=VELOCITY,
+            zero_shear_viscosity=self.zero_shear_viscosity,
+            infinite_shear_viscosity=viscosity,
+            time_constant=self.time_constant,
+            power_index=self.power_index,
+            filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+        )
+
+    @override
+    def description(self) -> str:
+        return (
+            f"Carreau zero-shear viscosity {self.zero_shear_viscosity}, "
+            f"time constant {self.time_constant}, power index {self.power_index}, "
+            "filter the 2/3 mask"
+        )
+
+
+CLOSURES: dict[str, Closure] = {"smagorinsky": Smagorinsky(), "carreau": Carreau()}
+
+
+@dataclass(frozen=True)
+class Case:
+    """What a run of the case needs, and the reference it is compared with."""
+
+    simulation: Simulation
+    outputs: Outputs
+    initial: dict[str, torch.Tensor]
+    reference: Path | None
+
+    def run(self, end: float = END) -> None:
+        """Run the case from its initial state up to ``end``."""
+        self.simulation.run(self.initial, end, self.outputs)
+
+    def resume(self, end: float = END) -> None:
+        """Resume the case from its latest snapshot up to ``end``."""
+        self.simulation.resume(end, self.outputs)
+
+
+def build(
+    points: int,
+    reynolds: float,
+    output: Path,
+    closure: Closure | None = None,
+    device: torch.device = torch.device("cpu"),
+    interval: float = REQUESTS_INTERVAL,
+) -> Case:
+    r"""Return the case on $N^3$ points at $Re = 1 / \nu$, writing to ``output``."""
+    viscosity = 1 / reynolds
+    mesh = Mesh(points, LENGTH, 3, device=device)
+    terms: dict[str, Term] = {
+        "diffusion": Diffusion(viscosity),
+        "advection": AdvectionDivergenceFormVector(
+            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+        ),
+    }
+    closure_term = None if closure is None else closure.term(mesh, viscosity)
+    if closure_term is not None:
+        terms["closure"] = closure_term
+    equation = Equation(VELOCITY, list(terms.values()), projection=Project)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator)
+    state = simulation.state
+    time_series = requests(state, equation, viscosity, terms)
+    if closure is not None and closure_term is not None:
+        time_series[closure.dissipation_name] = closure_dissipation_rate(
+            state, closure_term
+        )
+    outputs = Outputs(
+        output,
+        SNAPSHOT_INTERVAL,
+        {
+            TIME_SERIES: TimeSeries(time_series, interval),
+            PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
+        },
+    )
+    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
+    return Case(simulation, outputs, initial, REFERENCES.get(reynolds))
+
+
+def write_benchmark(
+    path: Path,
+    points: int,
+    reynolds: float,
+    closure: Closure | None,
+    device: torch.device,
+) -> None:
+    """Run the case up to the benchmark's end and write its scalar rows to ``path``."""
+    columns: list[str] = list(BENCHMARK_COLUMNS)
+    if closure is not None:
+        columns.insert(columns.index("dissipation_rate") + 1, closure.dissipation_name)
+    with tempfile.TemporaryDirectory() as directory:
+        output = Path(directory)
+        case = build(points, reynolds, output, closure, device, BENCHMARK_INTERVAL)
+        case.run(BENCHMARK_END)
+        with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
+            rows = np.stack(
+                [np.asarray(series[name], dtype=np.float64) for name in columns],
+                axis=1,
+            )
+    closure_text = "no closure" if closure is None else closure.description()
+    header = "\n".join(
+        [
+            "3D Taylor-Green vortex, our own benchmark",
+            f"points {points}, length 2 pi, Reynolds number {reynolds}, "
+            f"{closure_text}, IFRK4, CFL target {CFL_TARGET}, "
+            f"initial time step {INITIAL_TIME_STEP}, end {BENCHMARK_END}, "
+            f"requests interval {BENCHMARK_INTERVAL}",
+            f"commit {code_commit() or 'unknown'}",
+            " ".join(columns),
+        ]
+    )
+    formats = ["%d"] + (len(columns) - 1) * ["%.17e"]
+    np.savetxt(path, rows, fmt=formats, header=header)
+
+
+def closure_dissipation_rate(state: State, closure: StressClosure) -> Expression:
+    r"""Return the rate $\langle \sigma_{ij} S_{ij} \rangle$ the closure dissipates."""
+    gradient_physical = VelocityGradientPhysical(state[VELOCITY])
+    return VolumeAverage(
+        ResolvedDissipationPhysical(closure.stress_physical(state), gradient_physical)
+    )
+
+
+def requests(
+    state: State,
+    equation: Equation,
+    viscosity: float,
+    budget_terms: Mapping[str, Term],
+) -> dict[str, Expression]:
+    """Return the requests of the scalars time series, by dataset name."""
+    velocity = state[VELOCITY]
+    budgets = {
+        name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
+        for name, term in budget_terms.items()
+    }
+    tendency = equation.tendency(state, state[TIME])
+    derivatives_physical = LongitudinalDerivativesPhysical(velocity)
+    return {
+        "energy": KineticEnergy(velocity),
+        "dissipation_rate": DissipationRate(velocity, viscosity),
+        "enstrophy": Enstrophy(velocity),
+        "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
+        "enstrophy_rate": EnstrophyRate(velocity, tendency),
+        "helicity": Helicity(velocity),
+        "energy_spectrum": EnergySpectrum(velocity),
+        **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
+        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
+        "longitudinal_derivative_counts": Histogram(
+            derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
+        ),
+        "shell_wavenumbers": ShellWavenumbers(),
+        "shell_counts": ShellCounts(),
+    }
+
+
+def planes(state: State, viscosity: float) -> dict[str, Expression]:
+    """Return the requests of the planes time series, by dataset name."""
+    velocity = state[VELOCITY]
+    vorticity_physical = ToPhysical(VorticitySpectral(velocity))
+    gradient_physical = VelocityGradientPhysical(velocity)
+    fields: dict[str, Expression] = {
+        "velocity": ToPhysical(velocity),
+        "vorticity": vorticity_physical,
+        "dissipation": DissipationPhysical(gradient_physical, viscosity),
+        "enstrophy": EnstrophyPhysical(vorticity_physical),
+    }
+    return {f"{name}_plane": Plane(field) for name, field in fields.items()}
+
+
+def reference_peak(reference: Path) -> tuple[float, float]:
     """Return the time and value of the reference's peak dissipation."""
     rows = [
         [float(value) for value in line.split()]
-        for line in REFERENCE.read_text(encoding="utf-8").splitlines()
+        for line in reference.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.startswith("#")
     ]
     columns = torch.tensor(rows, dtype=torch.float64).T
@@ -90,94 +338,39 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
     return torch.from_numpy(dataset[()])
 
 
-def requests(
-    state: State, equation: Equation, budget_terms: Mapping[str, Term]
-) -> dict[str, Expression]:
-    """Return the requests of the scalars time series, by dataset name."""
-    velocity = state[VELOCITY]
-    budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
-        for name, term in budget_terms.items()
-    }
-    tendency = equation.tendency(state, state[TIME])
-    derivatives_physical = LongitudinalDerivativesPhysical(velocity)
-    return {
-        "energy": KineticEnergy(velocity),
-        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
-        "enstrophy": Enstrophy(velocity),
-        "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
-        "enstrophy_rate": EnstrophyRate(velocity, tendency),
-        "helicity": Helicity(velocity),
-        "energy_spectrum": EnergySpectrum(velocity),
-        **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
-        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
-        "longitudinal_derivative_counts": Histogram(
-            derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
-        ),
-        "shell_wavenumbers": ShellWavenumbers(),
-        "shell_counts": ShellCounts(),
-    }
-
-
-def planes(state: State) -> dict[str, Expression]:
-    """Return the requests of the planes time series, by dataset name."""
-    velocity = state[VELOCITY]
-    vorticity_physical = ToPhysical(VorticitySpectral(velocity))
-    gradient_physical = VelocityGradientPhysical(velocity)
-    fields: dict[str, Expression] = {
-        "velocity": ToPhysical(velocity),
-        "vorticity": vorticity_physical,
-        "dissipation": DissipationPhysical(gradient_physical, VISCOSITY),
-        "enstrophy": EnstrophyPhysical(vorticity_physical),
-    }
-    return {f"{name}_plane": Plane(field) for name, field in fields.items()}
-
-
 def main() -> None:
-    """Run the case, or resume it, and log its peak dissipation."""
+    """Run the case, resume it or write its benchmark, and log its peak dissipation."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
+    parser.add_argument("--reynolds", type=float, default=REYNOLDS)
+    parser.add_argument("--closure", choices=sorted(CLOSURES))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--benchmark", type=Path, help="write the benchmark there")
     arguments = parser.parse_args()
     points: int = arguments.points
+    reynolds: float = arguments.reynolds
+    closure = None if arguments.closure is None else CLOSURES[arguments.closure]
     output: Path = arguments.output or Path(f"taylor_green_3d_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    mesh = Mesh(points, LENGTH, 3, device=device)
-    diffusion = Diffusion(VISCOSITY)
-    advection = AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
-    )
-    equation = Equation(VELOCITY, [diffusion, advection], projection=Project)
-
-    budget_terms = {"advection": advection, "diffusion": diffusion}
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
-    simulation = Simulation(mesh, [equation], integrator)
-    state = simulation.state
-    time_series = requests(state, equation, budget_terms)
-    outputs = Outputs(
-        output,
-        SNAPSHOT_INTERVAL,
-        {
-            TIME_SERIES: TimeSeries(time_series, REQUESTS_INTERVAL),
-            PLANES: TimeSeries(planes(state), PLANES_INTERVAL),
-        },
-    )
+    if arguments.benchmark is not None:
+        write_benchmark(arguments.benchmark, points, reynolds, closure, device)
+        return
+    case = build(points, reynolds, output, closure, device)
     if arguments.resume:
-        simulation.resume(END, outputs)
+        case.resume()
     else:
-        velocity_physical = flows.taylor_green_3d_physical(mesh)
-        initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
-        simulation.run(initial, END, outputs)
+        case.run()
 
     peak_time, peak_dissipation = series_peak(output, "dissipation_rate")
-    reference_time, reference_dissipation = reference_peak()
-    logger.info(
-        f"peak dissipation {peak_dissipation:.5g} at t = {peak_time:.4g}; "
-        f"reference {reference_dissipation:.5g} at t = {reference_time:.4g}"
-    )
+    logger.info(f"peak dissipation {peak_dissipation:.5g} at t = {peak_time:.4g}")
+    if case.reference is not None:
+        reference_time, reference_dissipation = reference_peak(case.reference)
+        logger.info(
+            f"reference {reference_dissipation:.5g} at t = {reference_time:.4g}"
+        )
 
 
 if __name__ == "__main__":
