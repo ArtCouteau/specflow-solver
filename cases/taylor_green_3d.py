@@ -12,6 +12,7 @@ from typing import ClassVar, override
 
 import h5py
 import numpy as np
+import numpy.typing as npt
 import torch
 
 from case import Case
@@ -23,9 +24,16 @@ from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments
-from specflow.numerics.reductions import VolumeAverage
+from specflow.numerics.elementwise import SquaredNormScalar
+from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 from specflow.numerics.shells import ShellCounts, ShellWavenumbers
-from specflow.numerics.spectral import Plane, Project, SphericalMask, ToPhysical
+from specflow.numerics.spectral import (
+    Gradient,
+    Plane,
+    Project,
+    SphericalMask,
+    ToPhysical,
+)
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import (
@@ -84,6 +92,23 @@ BENCHMARK_COLUMNS = (
     "enstrophy_rate",
     "helicity",
 )
+
+COMPONENTS = ("u", "v", "w")
+DIRECTIONS = ("x", "y", "z")
+REFERENCE_COLUMNS = (
+    "time",
+    "energy",
+    "energy_decay_rate",
+    "dissipation_rate",
+    "enstrophy",
+    *(f"{component}_mean_square" for component in COMPONENTS),
+    *(
+        f"d{component}_d{direction}_mean_square"
+        for component in COMPONENTS
+        for direction in DIRECTIONS
+    ),
+)
+LANDING_TOLERANCE = 1e-9
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
@@ -267,6 +292,7 @@ def requests(
     }
     tendency = equation.tendency(state, state[TIME])
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
+    gradient = Gradient(velocity)
     return {
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, viscosity),
@@ -274,6 +300,8 @@ def requests(
         "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
         "enstrophy_rate": EnstrophyRate(velocity, tendency),
         "helicity": Helicity(velocity),
+        "velocity_mean_squares": ParsevalSum(SquaredNormScalar(velocity)),
+        "velocity_gradient_mean_squares": ParsevalSum(SquaredNormScalar(gradient)),
         "energy_spectrum": EnergySpectrum(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
@@ -329,6 +357,70 @@ def read_column(series: h5py.File, name: str) -> torch.Tensor:
     if not isinstance(dataset, h5py.Dataset):
         raise ValueError(f"time series entry {name!r} is not a dataset")
     return torch.from_numpy(dataset[()])
+
+
+def read_reference(reference: Path) -> dict[str, npt.NDArray[np.float64]]:
+    """Return the columns of an Incompact3d reference, by name."""
+    rows = np.loadtxt(reference, dtype=np.float64, comments="#")
+    return {name: rows[:, index] for index, name in enumerate(REFERENCE_COLUMNS)}
+
+
+def read_columns(output: Path) -> dict[str, npt.NDArray[np.float64]]:
+    """Return the Incompact3d columns formed from a run's time series, by name."""
+    with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
+        names = (
+            "time",
+            "energy",
+            "kinetic_energy_rate",
+            "dissipation_rate",
+            "enstrophy",
+            "velocity_mean_squares",
+            "velocity_gradient_mean_squares",
+        )
+        values = {name: read_column(series, name).numpy() for name in names}
+    rows = len(values["time"])
+    mean_squares = np.concatenate(
+        [
+            values["velocity_mean_squares"].reshape(rows, -1),
+            values["velocity_gradient_mean_squares"].reshape(rows, -1),
+        ],
+        axis=1,
+    )
+    scalars = [
+        values["time"],
+        values["energy"],
+        -values["kinetic_energy_rate"],
+        values["dissipation_rate"],
+        values["enstrophy"],
+    ]
+    columns = np.concatenate([np.stack(scalars, axis=1), mean_squares], axis=1)
+    return {name: columns[:, index] for index, name in enumerate(REFERENCE_COLUMNS)}
+
+
+def column_errors(
+    columns: Mapping[str, npt.NDArray[np.float64]],
+    reference: Mapping[str, npt.NDArray[np.float64]],
+    end: float = END,
+) -> dict[str, float]:
+    r"""Return the error of each column over $[0, t_\text{end}]$.
+
+    The error is $\int |q - q_\text{ref}| \, \mathrm{d}t / \int |q_\text{ref}| \,
+    \mathrm{d}t$, with the run interpolated onto the reference's output times.
+    """
+    time = columns["time"]
+    if time[-1] < end * (1 - LANDING_TOLERANCE):
+        raise ValueError(f"the run ends at {time[-1]}, before {end}")
+    kept = reference["time"] <= end * (1 + LANDING_TOLERANCE)
+    reference_time = reference["time"][kept]
+    errors: dict[str, float] = {}
+    for name in REFERENCE_COLUMNS[1:]:
+        expected = reference[name][kept]
+        values = np.interp(reference_time, time, columns[name])
+        difference = np.trapezoid(np.abs(values - expected), reference_time)
+        errors[name] = float(
+            difference / np.trapezoid(np.abs(expected), reference_time)
+        )
+    return errors
 
 
 def main() -> None:
