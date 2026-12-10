@@ -10,6 +10,7 @@ import numpy as np
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
+from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -17,7 +18,12 @@ from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.spectral import Project, SphericalMask
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
-from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
+from specflow.physics.energetics import (
+    DissipationRate,
+    Enstrophy,
+    KineticEnergy,
+    KineticEnergyRate,
+)
 from specflow.physics.kinematics import VelocityGradientPhysical
 from specflow.physics.rheology import (
     ResidualDissipationPhysical,
@@ -51,6 +57,7 @@ COLUMNS = (
     "enstrophy",
     "dissipation_rate",
     "residual_dissipation_rate",
+    "kinetic_energy_rate",
 )
 
 
@@ -72,7 +79,8 @@ def run(directory: Path) -> np.ndarray:
     equation = Equation(VELOCITY, terms, projection=Project)
     integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
-    velocity = simulation.state[VELOCITY]
+    state = simulation.state
+    velocity = state[VELOCITY]
     gradient_physical = VelocityGradientPhysical(velocity)
     stress_physical = SmagorinskyStressPhysical(gradient_physical, COEFFICIENT, WIDTH)
     residual_dissipation_physical = ResidualDissipationPhysical(
@@ -83,6 +91,9 @@ def run(directory: Path) -> np.ndarray:
         "enstrophy": Enstrophy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
         "residual_dissipation_rate": VolumeAverage(residual_dissipation_physical),
+        "kinetic_energy_rate": KineticEnergyRate(
+            velocity, equation.tendency(state, state[TIME])
+        ),
     }
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
     outputs = Outputs(directory, END, time_series)
@@ -112,7 +123,7 @@ def main(output: Path) -> None:
             " ".join(COLUMNS),
         ]
     )
-    np.savetxt(output, rows, fmt=["%d"] + 5 * ["%.17e"], header=header)
+    np.savetxt(output, rows, fmt=["%d"] + 6 * ["%.17e"], header=header)
 
 
 if __name__ == "__main__":

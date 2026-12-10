@@ -159,6 +159,24 @@ def assert_matches_reference_peak(
     assert peak_time == pytest.approx(PEAK_TIME, abs=PEAK_TIME_TOLERANCE)
 
 
+def read_columns(path: Path) -> dict[str, torch.Tensor]:
+    names = path.read_text(encoding="utf-8").splitlines()[3].split()[1:]
+    rows = read_rows(path)
+    return {name: rows[:, index] for index, name in enumerate(names)}
+
+
+def assert_rate_is_minus_the_total_dissipation(
+    path: Path, closure_column: str | None
+) -> None:
+    columns = read_columns(path)
+    total = columns["dissipation_rate"].clone()
+    if closure_column is not None:
+        total += columns[closure_column]
+    torch.testing.assert_close(
+        columns["kinetic_energy_rate"], -total, rtol=1e-10, atol=0
+    )
+
+
 def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
     tmp_path: Path,
 ) -> None:
@@ -168,11 +186,12 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
 
     rows = read_rows(output)
     expected = read_rows(OWN_BENCHMARK)
-    initial = rows[0, 2:].tolist()
+    initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
     assert torch.equal(rows[:, 0], expected[:, 0])
     torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_rate_is_minus_the_total_dissipation(OWN_BENCHMARK, None)
 
 
 def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) -> None:
@@ -189,6 +208,9 @@ def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) ->
     assert initial == pytest.approx(closed_forms, rel=1e-12)
     assert torch.equal(rows[:, 0], expected[:, 0])
     torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_rate_is_minus_the_total_dissipation(
+        SMAGORINSKY_BENCHMARK, "residual_dissipation_rate"
+    )
 
 
 def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> None:
@@ -200,6 +222,9 @@ def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> Non
     expected = read_rows(CARREAU_BENCHMARK)
     assert torch.equal(rows[:, 0], expected[:, 0])
     torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_rate_is_minus_the_total_dissipation(
+        CARREAU_BENCHMARK, "resolved_dissipation_rate"
+    )
 
 
 @pytest.mark.gpu

@@ -18,6 +18,12 @@ from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
+from specflow.graph.state import TIME
+from specflow.physics.energetics import (
+    DissipationRate,
+    KineticEnergy,
+    KineticEnergyRate,
+)
 from specflow.physics.kinematics import DivergenceRms
 from specflow.simulation import Simulation
 from specflow.snapshots import snapshots
@@ -60,7 +66,15 @@ def main() -> None:
     integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
-    requests = {"divergence": DivergenceRms(state[VELOCITY])}
+    velocity = state[VELOCITY]
+    requests = {
+        "divergence": DivergenceRms(velocity),
+        "kinetic_energy": KineticEnergy(velocity),
+        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
+        "kinetic_energy_rate": KineticEnergyRate(
+            velocity, equation.tendency(state, state[TIME])
+        ),
+    }
     outputs = Outputs(
         arguments.output,
         SNAPSHOT_INTERVAL,

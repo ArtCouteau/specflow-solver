@@ -6,7 +6,12 @@ from typing import override
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import ParsevalSum
-from specflow.numerics.components import Contraction, Outer, SquaredNormVector
+from specflow.numerics.components import (
+    Contraction,
+    Outer,
+    RealInner,
+    SquaredNormVector,
+)
 from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
 from specflow.numerics.spectral import RemoveMean
@@ -25,6 +30,21 @@ class KineticEnergy(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * ParsevalSum(SquaredNormVector(self.velocity_spectral))
+
+
+@dataclass(frozen=True)
+class KineticEnergyRate(Composite):
+    r"""The rate $\langle u_i \partial_t u_i \rangle$ of the kinetic energy.
+
+    The tendency $\hat r_i$ is the equation's whole tendency, as it stands.
+    """
+
+    velocity_spectral: Expression
+    tendency_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return ParsevalSum(RealInner(self.velocity_spectral, self.tendency_spectral))
 
 
 @dataclass(frozen=True)
