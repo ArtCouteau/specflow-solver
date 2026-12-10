@@ -1,4 +1,4 @@
-"""Energy and budget spectra of spectral fields, binned into shells."""
+"""Energy, budget and variance spectra of fields, binned into shells."""
 
 from dataclasses import dataclass
 from typing import override
@@ -9,6 +9,7 @@ from specflow.numerics.components import Outer, RealInner, SquaredNormVector
 from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
 from specflow.numerics.shells import ShellSum
+from specflow.numerics.spectral import RemoveMean, ToSpectral
 from specflow.physics.kinematics import VorticitySpectral
 
 
@@ -95,3 +96,43 @@ class ReynoldsStressSpectrum(Composite):
             Conjugate(self.velocity_spectral), self.velocity_spectral
         )
         return ShellSum(RealPart(product_spectral))
+
+
+@dataclass(frozen=True)
+class VarianceSpectrum(Composite):
+    r"""The spectrum of the variance $\langle f'^2 \rangle$ of a scalar field.
+
+    Its shell integral misses the Nyquist content of ``field_physical``, which
+    `ToSpectral` drops, so for a nonlinear function at the mesh points it falls
+    short of the variance at the mesh points.
+    """
+
+    field_physical: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        fluctuation_spectral = RemoveMean(ToSpectral(self.field_physical))
+        return ShellSum(SquaredNormScalar(fluctuation_spectral))
+
+
+@dataclass(frozen=True)
+class MeanViscosityBudgetSpectrum(Composite):
+    r"""The budget $-2 \langle\nu\rangle \Omega(\kappa_m)$ of the mean viscosity.
+
+    The part of the viscous budget of a stress $2 \nu S_{ij}$ that a Newtonian
+    fluid of viscosity $\langle\nu\rangle$ would dissipate; the viscous budget
+    minus it is the transfer by $\nu'$. The split is exact when the stress's
+    filter is 1 wherever the solenoidal velocity has content, since
+    $\partial_j (2 \langle\nu\rangle S_{ij})$ is then
+    $-\langle\nu\rangle \kappa^2 \hat u_i$; under a smoothing filter $F$ of the
+    part $\nu_e$ of the viscosity, $(1 - F) \langle\nu_e\rangle \kappa^2$ would
+    fall into the fluctuating part. ``mean_viscosity`` is an expression of the
+    state.
+    """
+
+    velocity_spectral: Expression
+    mean_viscosity: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return -2 * self.mean_viscosity * EnstrophySpectrum(self.velocity_spectral)
