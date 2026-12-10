@@ -30,8 +30,9 @@ type _Visited = dict[int, tuple[Expression, int]]
 class Plan:
     """The ordered, merged nodes of named requests, evaluated in one pass.
 
-    When built, a plan computes every geometry and constant node, and every
-    operation all of whose operands are so computed, and keeps those tensors.
+    When built, a plan reads its geometry from the mesh and makes its constants
+    tensors; it computes no operation then, and every evaluation computes each
+    operation once.
 
     A timed plan synchronizes the mesh's device (CUDA or MPS) before and after each
     evaluation, and keeps its number of evaluations and their total wall time.
@@ -55,14 +56,12 @@ class Plan:
         self._operands: list[tuple[tuple[str, int], ...]] = []
         self._built_by: list[str] = []
         self._indices: dict[object, int] = {}
-        self._fixed: dict[int, torch.Tensor] = {}
-        self._folded: frozenset[int] = frozenset()
+        self._leaves: dict[int, torch.Tensor] = {}
         visited: _Visited = {}
         self._outputs = {
             request: self._visit(expression, "", visited)
             for request, expression in requests.items()
         }
-        self._fold()
         self._frees = self._last_reads()
         self.arguments = frozenset(
             node.name for node in self._nodes if isinstance(node, Argument)
@@ -76,8 +75,7 @@ class Plan:
         """Return the tensor of each request from the arguments' values, by name.
 
         A missing argument is refused, and the values the plan does not read are
-        ignored. Each capture is read as it is now. A request computed when the
-        plan was built is returned as a copy.
+        ignored. Each capture is read as it is now.
         """
         if not self._timed:
             return self._evaluate(values)
@@ -95,10 +93,8 @@ class Plan:
             raise ValueError(
                 f"plan {self.name} misses the arguments {', '.join(missing)}"
             )
-        computed = dict(self._fixed)
+        computed = dict(self._leaves)
         for index, node in enumerate(self._nodes):
-            if index in self._folded:
-                continue
             if isinstance(node, Argument):
                 computed[index] = values[node.name]
             elif isinstance(node, Capture):
@@ -108,12 +104,7 @@ class Plan:
                 computed[index] = node.compute(self._mesh, **operands)
             for freed in self._frees[index]:
                 del computed[freed]
-        return {
-            request: computed[index].clone()
-            if index in self._folded
-            else computed[index]
-            for request, index in self._outputs.items()
-        }
+        return {request: computed[index] for request, index in self._outputs.items()}
 
     def description(self) -> str:
         """Return the table of the nodes, with what built them, outputs and frees."""
@@ -176,31 +167,17 @@ class Plan:
             self._nodes.append(node)
             self._operands.append(operands)
             self._built_by.append(built_by)
-            self._fix(index)
+            self._read(index)
         return index
 
-    def _fix(self, index: int) -> None:
+    def _read(self, index: int) -> None:
         node = self._nodes[index]
         if isinstance(node, Geometry):
-            self._fixed[index] = node.read(self._mesh)
+            self._leaves[index] = node.read(self._mesh)
         elif isinstance(node, Constant):
-            self._fixed[index] = torch.tensor(
+            self._leaves[index] = torch.tensor(
                 node.value, dtype=self._mesh.dtype, device=self._mesh.device
             )
-        elif isinstance(node, Operation) and all(
-            operand in self._fixed for _, operand in self._operands[index]
-        ):
-            operands = {name: self._fixed[i] for name, i in self._operands[index]}
-            self._fixed[index] = node.compute(self._mesh, **operands)
-
-    def _fold(self) -> None:
-        self._folded = frozenset(self._fixed)
-        read = set(self._outputs.values())
-        for reader, operands in enumerate(self._operands):
-            if reader not in self._fixed:
-                read.update(operand for _, operand in operands)
-        for index in self._fixed.keys() - read:
-            del self._fixed[index]
 
     def _last_reads(self) -> list[list[int]]:
         last_readers = {
@@ -211,8 +188,7 @@ class Plan:
         requested = set(self._outputs.values())
         frees: list[list[int]] = [[] for _ in self._nodes]
         for index, node in enumerate(self._nodes):
-            folded = index in self._folded
-            if isinstance(node, Operation) and index not in requested and not folded:
+            if isinstance(node, Operation) and index not in requested:
                 frees[last_readers[index]].append(index)
         return frees
 
