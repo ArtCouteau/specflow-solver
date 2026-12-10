@@ -18,7 +18,7 @@ from case import Case
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter
+from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -50,6 +50,7 @@ from specflow.snapshots import code_commit
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
+    DiffusiveTerm,
     StressClosure,
     StressClosureCarreau,
     StressClosureSmagorinsky,
@@ -164,8 +165,13 @@ def build(
     closure: Closure | None = None,
     device: torch.device = torch.device("cpu"),
     interval: float = REQUESTS_INTERVAL,
+    diffusion_target: float | None = None,
 ) -> Case:
-    r"""Return the case on $N^3$ points at $Re = 1 / \nu$, writing to ``output``."""
+    r"""Return the case on $N^3$ points at $Re = 1 / \nu$, writing to ``output``.
+
+    It limits the time step by the CFL number, and by the diffusion number of
+    its diffusive terms when ``diffusion_target`` is given.
+    """
     viscosity = 1 / reynolds
     mesh = Mesh(points, LENGTH, 3, device=device)
     terms: dict[str, Term] = {
@@ -178,7 +184,11 @@ def build(
     if closure_term is not None:
         terms["closure"] = closure_term
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    limiters: list[TimeStepLimiter] = [CFLLimiter(VELOCITY, CFL_TARGET)]
+    if diffusion_target is not None:
+        diffusive = [term for term in terms.values() if isinstance(term, DiffusiveTerm)]
+        limiters.append(DiffusionLimiter(diffusive, diffusion_target))
+    integrator = IFRK4(INITIAL_TIME_STEP, limiters)
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     time_series = requests(state, equation, viscosity, terms)
