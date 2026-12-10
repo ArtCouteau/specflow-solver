@@ -44,6 +44,7 @@ convention = "google"
 
 [tool.pyright]
 include = ["src", "tests", "cases", "scripts"]
+extraPaths = ["cases"]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
 reportImplicitOverride = "error"
@@ -54,7 +55,7 @@ reportUnknownArgumentType = "warning"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "cases"]
 addopts = ["--strict-markers"]
 markers = [
     "gpu: a heavy benchmark run that needs a CUDA device; kept out of CI",

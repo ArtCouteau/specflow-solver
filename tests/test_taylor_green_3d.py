@@ -1,6 +1,3 @@
-import math
-import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -8,37 +5,18 @@ import h5py
 import pytest
 import torch
 
-from specflow.equation import Equation
-from specflow.graph.expressions import Expression
-from specflow.integrators import IFRK4, CFLLimiter
-from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.spectral import Project
-from specflow.outputs import (
-    Outputs,
-    TimeSeries,
-)
-from specflow.physics import flows
-from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
-from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceFormVector, Diffusion
+import taylor_green_3d
 
-ROOT = Path(__file__).resolve().parents[1]
-REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
-OWN_BENCHMARK = ROOT / "data" / "taylor_green_3d_32.dat"
-REGENERATE = ROOT / "scripts" / "taylor_green_3d_32.py"
-SMAGORINSKY_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_smagorinsky.dat"
-REGENERATE_SMAGORINSKY = ROOT / "scripts" / "taylor_green_3d_32_smagorinsky.py"
-CARREAU_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_carreau.dat"
-REGENERATE_CARREAU = ROOT / "scripts" / "taylor_green_3d_32_carreau.py"
-OWN_BENCHMARK_VISCOSITY = 1 / 100
-VISCOSITY = 1 / 1600
-LENGTH = 2 * math.pi
-CFL_TARGET = 0.5
-INITIAL_TIME_STEP = 1e-3
+OWN_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32.dat"
+SMAGORINSKY_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32_smagorinsky.dat"
+CARREAU_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32_carreau.dat"
+BENCHMARK_POINTS = 32
+OWN_BENCHMARK_REYNOLDS = 100
+REYNOLDS = 1600
+VISCOSITY = 1 / REYNOLDS
+CPU = torch.device("cpu")
 DIAGNOSTICS = ("energy", "dissipation_rate", "enstrophy")
 END = 10.0
-REQUESTS_INTERVAL = 0.02
 TIME_SERIES = "time_series"
 PEAK_DISSIPATION = 1.28486e-2
 PEAK_DISSIPATION_TOLERANCE = 0.03
@@ -66,7 +44,7 @@ def read_rows(path: Path) -> torch.Tensor:
 
 
 def read_reference() -> dict[str, torch.Tensor]:
-    columns = read_rows(REFERENCE).T
+    columns = read_rows(taylor_green_3d.REFERENCES[REYNOLDS]).T
     return {
         "time": columns[0],
         "energy": columns[1],
@@ -75,38 +53,11 @@ def read_reference() -> dict[str, torch.Tensor]:
     }
 
 
-def make_mesh(points: int, device: torch.device) -> Mesh:
-    return Mesh(points, LENGTH, 3, device=device)
-
-
-def make_equation(mesh: Mesh) -> Equation:
-    terms = [
-        Diffusion(VISCOSITY),
-        AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
-        ),
-    ]
-    return Equation("velocity", terms, projection=Project)
-
-
 def run_taylor_green_3d(
     points: int, end: float, path: Path, device: torch.device
 ) -> dict[str, torch.Tensor]:
-    mesh = make_mesh(points, device)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
-    simulation = Simulation(mesh, [make_equation(mesh)], integrator)
-    velocity = simulation.state["velocity"]
-    requests: dict[str, Expression] = {
-        "energy": KineticEnergy(velocity),
-        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
-        "enstrophy": Enstrophy(velocity),
-    }
-    time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
-    outputs = Outputs(path, END, time_series)
-
-    initial = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
-    simulation.run(initial, end, outputs)
+    case = taylor_green_3d.build(points, REYNOLDS, path, device=device)
+    case.run(end)
 
     with h5py.File(path / f"{TIME_SERIES}.h5", "r") as series:
         names = ("time", "step", *DIAGNOSTICS)
@@ -193,11 +144,13 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
 ) -> None:
     output = tmp_path / OWN_BENCHMARK.name
 
-    subprocess.run([sys.executable, str(REGENERATE), str(output)], check=True)
+    taylor_green_3d.write_benchmark(
+        output, BENCHMARK_POINTS, OWN_BENCHMARK_REYNOLDS, None, CPU
+    )
 
     rows = read_rows(output)
     initial = rows[0, 2:5].tolist()
-    closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
+    closed_forms = [1 / 8, 3 / 8, 0.75 / OWN_BENCHMARK_REYNOLDS]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
     assert_reproduces(output, OWN_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(OWN_BENCHMARK, None)
@@ -206,8 +159,8 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
 def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) -> None:
     output = tmp_path / SMAGORINSKY_BENCHMARK.name
 
-    subprocess.run(
-        [sys.executable, str(REGENERATE_SMAGORINSKY), str(output)], check=True
+    taylor_green_3d.write_benchmark(
+        output, BENCHMARK_POINTS, REYNOLDS, taylor_green_3d.Smagorinsky(), CPU
     )
 
     rows = read_rows(output)
@@ -223,7 +176,9 @@ def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) ->
 def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> None:
     output = tmp_path / CARREAU_BENCHMARK.name
 
-    subprocess.run([sys.executable, str(REGENERATE_CARREAU), str(output)], check=True)
+    taylor_green_3d.write_benchmark(
+        output, BENCHMARK_POINTS, REYNOLDS, taylor_green_3d.Carreau(), CPU
+    )
 
     assert_reproduces(output, CARREAU_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(
