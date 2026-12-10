@@ -11,6 +11,7 @@ from specflow.numerics.shells import (
     ShellWavenumbers,
     WithoutShellZero,
 )
+from specflow.numerics.spectral import band_edge
 
 
 @dataclass(frozen=True)
@@ -124,12 +125,16 @@ class LargeEddyTime(Composite):
 
 @dataclass(frozen=True)
 class Resolution(Composite):
-    r"""The resolution $\kappa_\text{max} \eta$ of the mesh."""
+    r"""The resolution $\kappa_\text{max} \eta$ of the band $|n| < r N / 2$.
+
+    $r$ is ``radius``, that of the dealiased product of advection.
+    """
 
     dissipation_rate: Expression
     viscosity: float
+    radius: float
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        largest = 2 * math.pi / mesh.length * mesh.points / 3
+        largest = band_edge(self.radius, mesh.points, mesh.length)
         return largest * KolmogorovLength(self.dissipation_rate, self.viscosity)

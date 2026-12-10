@@ -17,6 +17,7 @@ The conventions of the math in Specflow's glossary, ADRs, issues and docstrings.
 ## Wavenumbers
 
 - Wavenumbers are dimensional: $\kappa = 2 \pi n / L$, with $n$ the integer wavenumber.
+- $\kappa_\text{max} = r \frac{2 \pi}{L} \frac{N}{2}$ is the edge of the band $|n| < r N / 2$ that the dealiased product of advection keeps, $r$ being its radius.
 - $\hat f(\kappa)$ is a Fourier coefficient of $f$, normalized by the mean: $\hat f(\kappa) = \langle f \, e^{-i \kappa_j x_j} \rangle$, so that $f = \sum_n \hat f(\kappa) \, e^{i \kappa_j x_j}$ and $\langle |f|^2 \rangle = \sum_n |\hat f(\kappa)|^2$. A hat appears only in a formula about the coefficients.
 
 ## Averages
