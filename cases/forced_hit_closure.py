@@ -13,7 +13,6 @@ from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments
 from specflow.numerics.spectral import Project
 from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
@@ -63,7 +62,9 @@ def run(
     diffusion = Diffusion(molecular_viscosity)
     stress_closure = closure(mesh)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable=forced_hit.VELOCITY, velocity=forced_hit.VELOCITY
+        forced_hit.DEALIASED_PRODUCT,
+        variable=forced_hit.VELOCITY,
+        velocity=forced_hit.VELOCITY,
     )
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,

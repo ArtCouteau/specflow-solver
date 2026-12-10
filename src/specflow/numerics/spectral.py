@@ -1,5 +1,6 @@
 """Spectral operations: transforms, derivatives, projection, masks and planes."""
 
+import math
 from dataclasses import dataclass
 from typing import override
 
@@ -159,6 +160,15 @@ class SphericalMask(Operation):
         integers_squared = integers.square_().sum(dim=0)
         limit_squared = (self.radius * mesh.points / 2) ** 2 * (1 - 1e-12)
         return (integers_squared < limit_squared).to(mesh.dtype)
+
+
+def band_edge(radius: float, points: int, length: float) -> float:
+    r"""Return the edge $\kappa_\text{max}$ of the band $|n| < r N / 2$.
+
+    $\kappa_\text{max} = r \frac{2 \pi}{L} \frac{N}{2}$, where $r$ is ``radius``,
+    $N$ is ``points`` and $L$ is ``length``.
+    """
+    return radius * math.pi / length * points
 
 
 @dataclass(frozen=True)
