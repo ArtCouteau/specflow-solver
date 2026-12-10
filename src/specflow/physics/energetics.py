@@ -115,6 +115,19 @@ class Enstrophy(Composite):
 
 
 @dataclass(frozen=True)
+class Helicity(Composite):
+    r"""The helicity $\tfrac12 \langle u_i \omega_i \rangle$, in 3D."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        vorticity_spectral = VorticitySpectral(self.velocity_spectral)
+        density_spectral = RealInner(self.velocity_spectral, vorticity_spectral)
+        return 0.5 * ParsevalSum(density_spectral)
+
+
+@dataclass(frozen=True)
 class DissipationPhysical(Composite):
     r"""The local dissipation $2 \nu S_{ij} S_{ij}$ at the mesh points."""
 
