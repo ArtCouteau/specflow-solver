@@ -11,8 +11,16 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Divergence, Project
 from specflow.numerics.shells import ShellIntegral
-from specflow.physics.energetics import KineticEnergy, KineticEnergyRate
-from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.physics.energetics import (
+    EnstrophyRate,
+    KineticEnergy,
+    KineticEnergyRate,
+)
+from specflow.physics.spectra import (
+    BudgetSpectrum,
+    EnergySpectrum,
+    EnstrophyBudgetSpectrum,
+)
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
@@ -175,6 +183,33 @@ def test_the_budget_spectra_sum_to_the_kinetic_energy_rate_of_the_tendency() -> 
     results = Plan(budgets, mesh, name="budget integrals").evaluate(values)
     rate = evaluate(
         KineticEnergyRate(velocity, equation.tendency(state, time)), mesh, values
+    )
+
+    total = torch.stack(list(results.values())).sum(dim=0)
+    assert abs(rate.item()) > 0
+    torch.testing.assert_close(total, rate, rtol=0, atol=TOLERANCE * abs(rate.item()))
+
+
+def test_the_enstrophy_budget_spectra_sum_to_the_enstrophy_rate_of_the_tendency() -> (
+    None
+):
+    mesh = make_mesh(3)
+    forcing = make_forcing(mesh)
+    forcing.stochastic_process.advance(0.1)
+    equation = forced_navier_stokes(mesh, forcing)
+    state = State(mesh, ["velocity"])
+    values = state.populate({"velocity": random_velocity_spectral(mesh)}, 0.0)
+    velocity, time = state["velocity"], state["time"]
+
+    budgets = {
+        f"term_{index}": ShellIntegral(
+            EnstrophyBudgetSpectrum(velocity, equation.contribution(term, state, time))
+        )
+        for index, term in enumerate(equation.terms)
+    }
+    results = Plan(budgets, mesh, name="enstrophy budget integrals").evaluate(values)
+    rate = evaluate(
+        EnstrophyRate(velocity, equation.tendency(state, time)), mesh, values
     )
 
     total = torch.stack(list(results.values())).sum(dim=0)

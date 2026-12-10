@@ -48,6 +48,22 @@ class KineticEnergyRate(Composite):
 
 
 @dataclass(frozen=True)
+class EnstrophyRate(Composite):
+    r"""The rate of the enstrophy $\tfrac12 \langle \omega^2 \rangle$ of the tendency.
+
+    The $\kappa^2$-weighted twin of `KineticEnergyRate`.
+    """
+
+    velocity_spectral: Expression
+    tendency_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        density_spectral = RealInner(self.velocity_spectral, self.tendency_spectral)
+        return ParsevalSum(density_spectral * WavenumbersSquared())
+
+
+@dataclass(frozen=True)
 class FluctuationKineticEnergy(Composite):
     r"""The kinetic energy $\tfrac12 \langle u'_i u'_i \rangle$ of the fluctuation."""
 

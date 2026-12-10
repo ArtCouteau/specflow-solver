@@ -144,6 +144,7 @@ def run(
             names=(
                 *forced_hit.WINDOW,
                 f"{name}_budget_spectrum",
+                f"{name}_enstrophy_budget_spectrum",
                 dissipation_name,
                 "viscosity_moments",
                 "viscosity_counts",
