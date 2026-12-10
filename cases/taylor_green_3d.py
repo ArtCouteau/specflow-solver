@@ -56,10 +56,10 @@ from specflow.terms import (
 )
 
 DATA = Path(__file__).resolve().parents[1] / "data"
-REFERENCES: dict[float, Path] = {1600: DATA / "TGV_Re1600.dat"}
+REFERENCES: dict[float, Path] = {1250: DATA / "TGV_Re1250.dat"}
 VELOCITY = "velocity"
 LENGTH = 2 * math.pi
-REYNOLDS = 1600
+REYNOLDS = 1250
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
