@@ -26,6 +26,7 @@ from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,
     EnstrophyPhysical,
+    EnstrophyRate,
     KineticEnergy,
     KineticEnergyRate,
 )
@@ -97,14 +98,14 @@ def requests(
         name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
         for name, term in budget_terms.items()
     }
+    tendency = equation.tendency(state, state[TIME])
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
     return {
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
         "enstrophy": Enstrophy(velocity),
-        "kinetic_energy_rate": KineticEnergyRate(
-            velocity, equation.tendency(state, state[TIME])
-        ),
+        "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
+        "enstrophy_rate": EnstrophyRate(velocity, tendency),
         "energy_spectrum": EnergySpectrum(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),

@@ -31,8 +31,10 @@ from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,
     EnstrophyPhysical,
+    EnstrophyRate,
     FluctuationKineticEnergy,
     KineticEnergy,
+    KineticEnergyRate,
     ReynoldsStress,
 )
 from specflow.physics.kinematics import (
@@ -44,6 +46,8 @@ from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import (
     BudgetSpectrum,
     EnergySpectrum,
+    EnstrophyBudgetSpectrum,
+    EnstrophySpectrum,
     ReynoldsStressSpectrum,
 )
 from specflow.processing.statistics import read_window_statistic, window_statistic
@@ -85,11 +89,15 @@ WINDOW = (
     "fluctuation_kinetic_energy",
     "dissipation_rate",
     "enstrophy",
+    "enstrophy_rate",
+    "kinetic_energy_rate",
     "injection_rate",
     "energy_spectrum",
+    "enstrophy_spectrum",
     "reynolds_stress",
     "reynolds_stress_spectrum",
     *(f"{term}_budget_spectrum" for term in BUDGET_TERMS),
+    *(f"{term}_enstrophy_budget_spectrum" for term in BUDGET_TERMS),
     "longitudinal_derivative_moments",
     "longitudinal_derivative_counts",
 )
@@ -131,18 +139,32 @@ def requests(
         name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
         for name, term in budget_terms.items()
     }
+    enstrophy_budgets = {
+        name: EnstrophyBudgetSpectrum(
+            velocity, equation.contribution(term, state, state[TIME])
+        )
+        for name, term in budget_terms.items()
+    }
+    tendency = equation.tendency(state, state[TIME])
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
     return {
         "kinetic_energy": KineticEnergy(velocity),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, viscosity),
         "enstrophy": Enstrophy(velocity),
+        "enstrophy_rate": EnstrophyRate(velocity, tendency),
+        "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
+        **{
+            f"{name}_enstrophy_budget_spectrum": budget
+            for name, budget in enstrophy_budgets.items()
+        },
         "injection_rate": ShellIntegral(budgets["forcing"]),
         "flux": SpectralFlux(budgets["advection"]),
         "shell_wavenumbers": ShellWavenumbers(),
         "shell_counts": ShellCounts(),
         "energy_spectrum": EnergySpectrum(velocity),
+        "enstrophy_spectrum": EnstrophySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),

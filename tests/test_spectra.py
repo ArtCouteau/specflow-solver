@@ -8,11 +8,13 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
+from specflow.numerics.elementwise import Absolute
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
 from specflow.numerics.shells import ShellIntegral, SpectralFlux
 from specflow.physics.energetics import (
     DissipationRate,
+    Enstrophy,
     FluctuationKineticEnergy,
     KineticEnergy,
     ReynoldsStress,
@@ -20,6 +22,8 @@ from specflow.physics.energetics import (
 from specflow.physics.spectra import (
     BudgetSpectrum,
     EnergySpectrum,
+    EnstrophyBudgetSpectrum,
+    EnstrophySpectrum,
     ReynoldsStressSpectrum,
 )
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
@@ -130,6 +134,54 @@ def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(dimension: int) 
     results = energies(mesh, velocity)
     assert results["fluctuation"] < results["energy"]
     assert_sums_to_the_energies(mesh, velocity)
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_enstrophy_spectrum_of_a_random_velocity_sums_to_its_enstrophy(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension)
+    velocity = Capture("velocity", velocity_spectral(mesh))
+
+    results = Plan(
+        {
+            "integral": ShellIntegral(EnstrophySpectrum(velocity)),
+            "enstrophy": Enstrophy(velocity),
+        },
+        mesh,
+        name="enstrophies",
+    ).evaluate({})
+
+    assert results["enstrophy"] > 0
+    torch.testing.assert_close(
+        results["integral"], results["enstrophy"], rtol=TOLERANCE, atol=0
+    )
+
+
+def test_the_enstrophy_budget_of_2d_advection_integrates_to_zero() -> None:
+    mesh = make_mesh(2)
+    state = State(mesh, ["velocity"])
+    velocity = state["velocity"]
+    advection = AdvectionDivergenceFormVector(
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
+    )
+    equation = Equation("velocity", [advection], projection=Project)
+    budget = EnstrophyBudgetSpectrum(
+        velocity, equation.contribution(advection, state, state["time"])
+    )
+    values = state.populate({"velocity": velocity_spectral(mesh)}, 0.0)
+
+    results = Plan(
+        {
+            "integral": ShellIntegral(budget),
+            "absolute": ShellIntegral(Absolute(budget)),
+        },
+        mesh,
+        name="advection enstrophy budget",
+    ).evaluate(values)
+
+    assert results["absolute"] > 1e3 * TOLERANCE
+    assert abs(results["integral"]) <= TOLERANCE * results["absolute"]
 
 
 def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
