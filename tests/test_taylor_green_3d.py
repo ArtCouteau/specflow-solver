@@ -14,6 +14,9 @@ REYNOLDS = 1250
 VISCOSITY = 1 / REYNOLDS
 CPU = torch.device("cpu")
 HELICITY_ROUND_OFF = 1e-12
+SHORT_POINTS = 16
+SHORT_END = 0.5
+SHORT_TOLERANCE = 1e-3
 
 
 def read_rows(path: Path) -> torch.Tensor:
@@ -98,3 +101,16 @@ def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> Non
     assert_rate_is_minus_the_total_dissipation(
         CARREAU_BENCHMARK, "resolved_dissipation_rate"
     )
+
+
+def test_a_short_coarse_run_matches_every_incompact3d_column(tmp_path: Path) -> None:
+    case = taylor_green_3d.build(SHORT_POINTS, REYNOLDS, tmp_path)
+
+    case.run(SHORT_END)
+
+    assert case.reference is not None
+    reference = taylor_green_3d.read_reference(case.reference)
+    columns = taylor_green_3d.read_columns(tmp_path)
+    errors = taylor_green_3d.column_errors(columns, reference, SHORT_END)
+    assert errors.keys() == set(taylor_green_3d.REFERENCE_COLUMNS[1:])
+    assert max(errors.values()) <= SHORT_TOLERANCE
