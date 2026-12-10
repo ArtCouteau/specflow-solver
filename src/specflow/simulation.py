@@ -226,8 +226,19 @@ class Simulation:
 
     @staticmethod
     def _log_cuda_memory(device: torch.device) -> None:
-        logger.info(torch.cuda.memory_summary(device))
-        peak = torch.cuda.max_memory_allocated(device) / 1e9
+        """Log the memory summary and peak of a CUDA device.
+
+        A CUDA error while reading them, such as after a device-side assert, is
+        logged as a warning instead of raised, so it never masks the error of a
+        failed run.
+        """
+        try:
+            summary = torch.cuda.memory_summary(device)
+            peak = torch.cuda.max_memory_allocated(device) / 1e9
+        except RuntimeError:
+            logger.warning("no CUDA memory report", exc_info=True)
+            return
+        logger.info(summary)
         logger.info(f"peak memory allocated {peak:.3f} GB")
 
     @staticmethod

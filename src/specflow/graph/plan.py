@@ -32,7 +32,8 @@ class Plan:
 
     When built, a plan reads its geometry from the mesh and makes its constants
     tensors; it computes no operation then, and every evaluation computes each
-    operation once.
+    operation once. A request of a geometry or a constant returns a copy, so the
+    caller never holds the mesh's own arrays.
 
     A timed plan synchronizes the mesh's device (CUDA or MPS) before and after each
     evaluation, and keeps its number of evaluations and their total wall time.
@@ -104,7 +105,12 @@ class Plan:
                 computed[index] = node.compute(self._mesh, **operands)
             for freed in self._frees[index]:
                 del computed[freed]
-        return {request: computed[index] for request, index in self._outputs.items()}
+        return {
+            request: computed[index].clone()
+            if index in self._leaves
+            else computed[index]
+            for request, index in self._outputs.items()
+        }
 
     def description(self) -> str:
         """Return the table of the nodes, with what built them, outputs and frees."""

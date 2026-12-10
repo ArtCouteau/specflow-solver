@@ -148,18 +148,19 @@ class SphericalMask(Operation):
     r"""The mask of the local wavenumbers with $|n| < r N / 2$.
 
     $r$ is ``radius``, a fraction of the Nyquist wavenumber $N / 2$. The mask
-    compares $\kappa^2$ with $\kappa_\text{max}^2 = (r \frac{N}{2} \frac{2 \pi}{L})^2$;
-    a relative margin of $10^{-12}$ on $\kappa_\text{max}^2$ drops a mode on the
-    edge at any $N$, whatever the round-off of $r$, such as $2 \sqrt2 / 3$.
+    compares the exact integers $|n|^2$ with $\lceil (r N / 2)^2 (1 - 10^{-12})
+    \rceil$, so it is the same in float32 and float64; the relative margin of
+    $10^{-12}$ drops a mode on the edge at any $N$, whatever the round-off of $r$,
+    such as $2 \sqrt2 / 3$.
     """
 
     radius: float
 
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
-        edge = band_edge(self.radius, mesh.points, mesh.length)
-        limit_squared = edge**2 * (1 - 1e-12)
-        return (mesh.wavenumbers_squared < limit_squared).to(mesh.dtype)
+        limit_squared = (self.radius * mesh.points / 2) ** 2 * (1 - 1e-12)
+        squared = mesh.integer_wavenumbers_squared()
+        return (squared < math.ceil(limit_squared)).to(mesh.dtype)
 
 
 def band_edge(radius: float, points: int, length: float) -> float:
