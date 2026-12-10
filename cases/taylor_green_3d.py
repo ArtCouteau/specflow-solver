@@ -253,9 +253,10 @@ def reference_errors(output: Path, reference: Path) -> Callable[[], None]:
         with h5py.File(output / f"{TIME_SERIES}.h5", "r+") as series:
             for name in ("energy", "dissipation_rate"):
                 values = np.interp(columns["time"], expected["time"], expected[name])
-                series[f"{name}_error"] = np.abs(columns[name] - values) / np.abs(
-                    values
-                )
+                key = f"{name}_error"
+                if key in series:
+                    del series[key]
+                series[key] = np.abs(columns[name] - values) / np.abs(values)
 
     return analysis
 
