@@ -46,6 +46,7 @@ PEAK_TIME = 8.98
 PEAK_TIME_TOLERANCE = 0.2
 RESOLVED_END = 7.0
 RESOLVED_TOLERANCE = 0.01
+HELICITY_ROUND_OFF = 1e-12
 
 
 @pytest.fixture
@@ -165,6 +166,16 @@ def read_columns(path: Path) -> dict[str, torch.Tensor]:
     return {name: rows[:, index] for index, name in enumerate(names)}
 
 
+def assert_reproduces(output: Path, benchmark: Path) -> None:
+    columns, expected = read_columns(output), read_columns(benchmark)
+    assert columns.keys() == expected.keys()
+    assert torch.equal(columns["step"], expected["step"])
+    for name in columns.keys() - {"step", "helicity"}:
+        torch.testing.assert_close(columns[name], expected[name], rtol=1e-10, atol=0)
+    bound = 2 * torch.sqrt(columns["energy"] * columns["enstrophy"])
+    assert torch.all(columns["helicity"].abs() <= HELICITY_ROUND_OFF * bound)
+
+
 def assert_rate_is_minus_the_total_dissipation(
     path: Path, closure_column: str | None
 ) -> None:
@@ -185,12 +196,10 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
     subprocess.run([sys.executable, str(REGENERATE), str(output)], check=True)
 
     rows = read_rows(output)
-    expected = read_rows(OWN_BENCHMARK)
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
-    assert torch.equal(rows[:, 0], expected[:, 0])
-    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_reproduces(output, OWN_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(OWN_BENCHMARK, None)
 
 
@@ -202,12 +211,10 @@ def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) ->
     )
 
     rows = read_rows(output)
-    expected = read_rows(SMAGORINSKY_BENCHMARK)
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
-    assert torch.equal(rows[:, 0], expected[:, 0])
-    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_reproduces(output, SMAGORINSKY_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(
         SMAGORINSKY_BENCHMARK, "residual_dissipation_rate"
     )
@@ -218,10 +225,7 @@ def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> Non
 
     subprocess.run([sys.executable, str(REGENERATE_CARREAU), str(output)], check=True)
 
-    rows = read_rows(output)
-    expected = read_rows(CARREAU_BENCHMARK)
-    assert torch.equal(rows[:, 0], expected[:, 0])
-    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_reproduces(output, CARREAU_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(
         CARREAU_BENCHMARK, "resolved_dissipation_rate"
     )
