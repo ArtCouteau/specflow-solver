@@ -80,6 +80,7 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
+@pytest.mark.quick
 def test_advection_conserves_energy(dimension: int) -> None:
     mesh = make_mesh(dimension)
     equation = Equation("velocity", [advection(mesh)], projection=Project)

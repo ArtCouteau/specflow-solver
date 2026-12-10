@@ -1,6 +1,7 @@
 import math
 from pathlib import Path
 
+import pytest
 import torch
 
 from specflow.equation import Equation
@@ -45,10 +46,12 @@ def run(
     return norm(final_spectral - expected_spectral) / norm(expected_spectral)
 
 
+@pytest.mark.quick
 def test_ifrk4_is_exact_to_round_off(tmp_path: Path) -> None:
     assert run(IFRK4, 0.03, 0.8, tmp_path) <= 1e-12
 
 
+@pytest.mark.quick
 def test_rk4_converges_at_fourth_order(tmp_path: Path) -> None:
     coarse = run(RK4, 0.02, 0.8, tmp_path / "coarse")
     fine = run(RK4, 0.01, 0.8, tmp_path / "fine")

@@ -56,7 +56,11 @@ reportUnknownArgumentType = "warning"
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = ["--strict-markers"]
-markers = ["gpu: a heavy benchmark run that needs a CUDA device; kept out of CI"]
+markers = [
+    "gpu: a heavy benchmark run that needs a CUDA device; kept out of CI",
+    "quick: one physics check per term, per integrator and per closure, plus the source check; about 10 s in total",
+    "validation: a case run on a prescribed mesh against a reference or a benchmark; run by hand on a GPU",
+]
 
 [tool.uv]
 constraint-dependencies = ["torch==2.14.1"]
