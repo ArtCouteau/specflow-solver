@@ -237,9 +237,16 @@ def log_window(
 
 
 def build(
-    points: int, output: Path, device: torch.device = torch.device("cpu")
+    points: int,
+    output: Path,
+    device: torch.device = torch.device("cpu"),
+    planes_interval: float = PLANES_INTERVAL,
+    end: float = END,
 ) -> Case:
-    """Return the case on ``points`` points per side, writing to ``output``."""
+    """Return the case on ``points`` points per side, writing to ``output``.
+
+    The planes are written every ``planes_interval`` and the run ends at ``end``.
+    """
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh.points, mesh.length)
     diffusion = Diffusion(viscosity)
@@ -265,15 +272,15 @@ def build(
         SNAPSHOT_INTERVAL,
         {
             TIME_SERIES: TimeSeries(time_series, SNAPSHOT_INTERVAL),
-            PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
+            PLANES: TimeSeries(planes(state, viscosity), planes_interval),
         },
     )
     initial = {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        analyze_window(mesh, output, WINDOW, viscosity)
+        analyze_window(mesh, output, WINDOW, viscosity, end)
 
-    return Case(simulation, outputs, initial, END, analysis=analysis)
+    return Case(simulation, outputs, initial, end, analysis=analysis)
 
 
 def analyze_window(
@@ -281,9 +288,19 @@ def analyze_window(
     output: Path,
     names: Sequence[str],
     viscosity: float,
+    end: float,
     closure_dissipation: str | None = None,
 ) -> None:
-    """Write the window statistic of ``names`` unless it exists, and log it."""
+    """Write the window statistic of ``names`` unless it exists, and log it.
+
+    A run whose ``end`` falls before the window's end is not analyzed.
+    """
+    if end < END:
+        logger.info(
+            f"the run ends at {end:g}, before the window's end {END:g}; "
+            f"its analysis is skipped"
+        )
+        return
     statistics = output / TIME_STATISTICS_NAME
     if not statistics.exists():
         window_statistic(
@@ -304,13 +321,19 @@ def main() -> None:
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--planes-interval", type=float, default=PLANES_INTERVAL, metavar="DT"
+    )
+    parser.add_argument("--end", type=float, default=END, metavar="T")
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"forced_hit_{points}")
+    planes_interval: float = arguments.planes_interval
+    end: float = arguments.end
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    case = build(points, output, device)
+    case = build(points, output, device, planes_interval=planes_interval, end=end)
     if arguments.resume:
         case.resume()
     else:

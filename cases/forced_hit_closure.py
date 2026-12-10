@@ -61,8 +61,13 @@ def build(
     points: int,
     output: Path,
     device: torch.device = torch.device("cpu"),
+    planes_interval: float = forced_hit.PLANES_INTERVAL,
+    end: float = forced_hit.END,
 ) -> Case:
-    """Return forced HIT with the closure of ``setup``, writing to ``output``."""
+    """Return forced HIT with the closure of ``setup``, writing to ``output``.
+
+    The planes are written every ``planes_interval`` and the run ends at ``end``.
+    """
     name = setup.name
     mesh = Mesh(points, forced_hit.LENGTH, 3, device=device)
     molecular_viscosity = setup.viscosity(mesh)
@@ -125,7 +130,7 @@ def build(
             forced_hit.TIME_SERIES: TimeSeries(time_series, interval),
             forced_hit.PLANES: TimeSeries(
                 forced_hit.planes(state, molecular_viscosity),
-                forced_hit.PLANES_INTERVAL,
+                planes_interval,
             ),
             "cfl_number": TimeSeries(
                 {"cfl_number": CFLNumber(velocity, integrator.proposed_time_step)},
@@ -155,10 +160,10 @@ def build(
 
     def analysis() -> None:
         forced_hit.analyze_window(
-            mesh, output, names, molecular_viscosity, setup.dissipation_name
+            mesh, output, names, molecular_viscosity, end, setup.dissipation_name
         )
 
-    return Case(simulation, outputs, initial, forced_hit.END, analysis=analysis)
+    return Case(simulation, outputs, initial, end, analysis=analysis)
 
 
 def main(setup: ClosureSetup) -> None:
@@ -167,13 +172,24 @@ def main(setup: ClosureSetup) -> None:
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--planes-interval",
+        type=float,
+        default=forced_hit.PLANES_INTERVAL,
+        metavar="DT",
+    )
+    parser.add_argument("--end", type=float, default=forced_hit.END, metavar="T")
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"forced_hit_{setup.name}_{points}")
+    planes_interval: float = arguments.planes_interval
+    end: float = arguments.end
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    case = build(setup, points, output, device)
+    case = build(
+        setup, points, output, device, planes_interval=planes_interval, end=end
+    )
     if arguments.resume:
         case.resume()
     else:

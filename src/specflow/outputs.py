@@ -171,19 +171,36 @@ class OutputWriter:
         """The captures the plans of the requests read."""
         return frozenset().union(*(plan.captures for plan in self._plans.values()))
 
-    def resume(self, values: Mapping[str, torch.Tensor]) -> None:
+    def resume(
+        self,
+        values: Mapping[str, torch.Tensor],
+        time: float,
+        step: int,
+        due: Collection[str],
+    ) -> None:
         """Check the time series at the first ``values`` of a resumed run.
 
-        Their rows after the latest snapshot are cut off.
+        Their rows after the latest snapshot are cut off. A time series with no
+        file yet, as in a directory holding only a snapshot, starts with a row of
+        ``values`` at ``time`` and ``step`` if it is in ``due``, the time series
+        with an output time at ``time``.
         """
         with h5py.File(latest_snapshot_path(self._path), "r") as snapshot:
             latest_step = int(read_number(snapshot.attrs, "step"))
+        written = {
+            name: writer
+            for name, writer in self._series.items()
+            if writer.path.exists()
+        }
         if self._series:
             results = self._plans[frozenset(self._series)].evaluate(values)
-            for writer in self._series.values():
-                writer.check(results)
+            for name, writer in self._series.items():
+                if name in written:
+                    writer.check(results)
+                elif name in due:
+                    writer.sample(results, time, step)
         if self._mesh.decomposition.rank == 0:
-            for writer in self._series.values():
+            for writer in written.values():
                 writer.cut_back(latest_step)
 
     def sample(
@@ -250,20 +267,18 @@ class _SeriesWriter:
             buffer.append(results[name].to("cpu", copy=True))
 
     def check(self, results: Mapping[str, torch.Tensor]) -> None:
-        shapes: dict[str, tuple[int, ...]] = {}
-        if self.path.exists():
-            with h5py.File(self.path, "r") as series:
-                interval = read_number(series.attrs, "interval")
-                if interval != self._interval:
-                    raise ValueError(
-                        f"the time series {self.path.name} has the interval "
-                        f"{interval}, expected {self._interval}"
-                    )
-                shapes = {
-                    name: tuple(read_dataset(series, name).shape[1:])
-                    for name in map(str, series)
-                    if name not in RESERVED_NAMES
-                }
+        with h5py.File(self.path, "r") as series:
+            interval = read_number(series.attrs, "interval")
+            if interval != self._interval:
+                raise ValueError(
+                    f"the time series {self.path.name} has the interval "
+                    f"{interval}, expected {self._interval}"
+                )
+            shapes = {
+                name: tuple(read_dataset(series, name).shape[1:])
+                for name in map(str, series)
+                if name not in RESERVED_NAMES
+            }
         if shapes.keys() != self._buffers.keys():
             raise ValueError(
                 f"the time series {self.path.name} holds the requests "

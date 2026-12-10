@@ -148,10 +148,19 @@ class Simulation:
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
+        starting: frozenset[str] = frozenset()
         if outputs is not None:
             intervals = {
                 name: series.interval for name, series in outputs.time_series.items()
             }
+            tolerance = Simulation._landing_tolerance(
+                outputs.snapshot_interval, intervals
+            )
+            starting = frozenset(
+                name
+                for name, interval in intervals.items()
+                if Simulation._is_output_time(time, interval, tolerance)
+            )
             stops = Simulation._stops(
                 time, end, outputs.snapshot_interval, intervals, resumed
             )
@@ -174,7 +183,7 @@ class Simulation:
                 )
                 snapshot.resume_processes(processes)
                 if writer is not None:
-                    writer.resume(values)
+                    writer.resume(values, time, step, starting)
             with Simulation._naming_step(step):
                 integrator.start(
                     values, None if snapshot is None else snapshot.time_step
@@ -256,7 +265,7 @@ class Simulation:
         intervals: Mapping[str, float],
         resumed: bool,
     ) -> list[_Stop]:
-        tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
+        tolerance = Simulation._landing_tolerance(snapshot_interval, intervals)
         stops = [
             _Stop(output_time, True, frozenset())
             for output_time in Simulation._output_times(
@@ -291,6 +300,12 @@ class Simulation:
             )
             merged.append(_Stop(end, True, samples))
         return merged
+
+    @staticmethod
+    def _landing_tolerance(
+        snapshot_interval: float, intervals: Mapping[str, float]
+    ) -> float:
+        return LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
 
     @staticmethod
     def _output_times(
