@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from case import Case
+from case import Case, no_analysis
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import TIME, State
@@ -235,7 +235,30 @@ def build(
     )
     velocity_physical = flows.taylor_green_3d_physical(mesh)
     initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
-    return Case(simulation, outputs, initial, END, REFERENCES.get(reynolds))
+    reference = REFERENCES.get(reynolds)
+    analysis = no_analysis if reference is None else reference_errors(output, reference)
+    return Case(simulation, outputs, initial, END, reference, analysis)
+
+
+def reference_errors(output: Path, reference: Path) -> Callable[[], None]:
+    r"""Return the analysis writing the relative errors to ``reference``.
+
+    It adds ``energy_error`` and ``dissipation_rate_error``, $|q - q_\text{ref}| /
+    |q_\text{ref}|$ at each output time, to the time series in ``output``.
+    """
+
+    def analysis() -> None:
+        expected = read_reference(reference)
+        columns = read_columns(output)
+        with h5py.File(output / f"{TIME_SERIES}.h5", "r+") as series:
+            for name in ("energy", "dissipation_rate"):
+                values = np.interp(columns["time"], expected["time"], expected[name])
+                key = f"{name}_error"
+                if key in series:
+                    del series[key]
+                series[key] = np.abs(columns[name] - values) / np.abs(values)
+
+    return analysis
 
 
 def write_benchmark(
