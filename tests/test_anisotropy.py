@@ -88,6 +88,8 @@ def test_the_weights_do_not_depend_on_the_frame() -> None:
     rotation, _ = torch.linalg.qr(
         torch.randn(3, 3, generator=generator, dtype=mesh.dtype)
     )
+    if torch.linalg.det(rotation) < 0:
+        rotation[:, 0] = -rotation[:, 0]
     rotated = rotation @ stress @ rotation.T
 
     results = Plan(
