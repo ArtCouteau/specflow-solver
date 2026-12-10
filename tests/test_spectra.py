@@ -15,8 +15,13 @@ from specflow.physics.energetics import (
     DissipationRate,
     FluctuationKineticEnergy,
     KineticEnergy,
+    ReynoldsStress,
 )
-from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.physics.spectra import (
+    BudgetSpectrum,
+    EnergySpectrum,
+    ReynoldsStressSpectrum,
+)
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 12
@@ -197,3 +202,32 @@ def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() ->
 
     expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
     assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_reynolds_stresses_have_the_energies_as_their_trace(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension, 3.0)
+    velocity = Capture("velocity", velocity_spectral(mesh))
+    requests = {
+        "stress": ReynoldsStress(velocity),
+        "stress_spectrum": ReynoldsStressSpectrum(velocity),
+        "spectrum": EnergySpectrum(velocity),
+        "fluctuation": FluctuationKineticEnergy(velocity),
+    }
+
+    results = Plan(requests, mesh, name="reynolds stresses").evaluate({})
+
+    stress_trace = torch.diagonal(results["stress"], dim1=0, dim2=1).sum(-1)
+    torch.testing.assert_close(
+        stress_trace, 2 * results["fluctuation"], rtol=TOLERANCE, atol=0
+    )
+    spectrum_trace = torch.diagonal(results["stress_spectrum"], dim1=0, dim2=1)
+    assert results["spectrum"][0] > 0
+    torch.testing.assert_close(
+        spectrum_trace.sum(-1),
+        2 * results["spectrum"],
+        rtol=TOLERANCE,
+        atol=TOLERANCE,
+    )

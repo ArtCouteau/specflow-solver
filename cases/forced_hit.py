@@ -33,6 +33,7 @@ from specflow.physics.energetics import (
     EnstrophyPhysical,
     FluctuationKineticEnergy,
     KineticEnergy,
+    ReynoldsStress,
 )
 from specflow.physics.kinematics import (
     LongitudinalDerivativesPhysical,
@@ -40,7 +41,11 @@ from specflow.physics.kinematics import (
     VorticitySpectral,
 )
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
-from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.physics.spectra import (
+    BudgetSpectrum,
+    EnergySpectrum,
+    ReynoldsStressSpectrum,
+)
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
@@ -82,6 +87,8 @@ WINDOW = (
     "enstrophy",
     "injection_rate",
     "energy_spectrum",
+    "reynolds_stress",
+    "reynolds_stress_spectrum",
     *(f"{term}_budget_spectrum" for term in BUDGET_TERMS),
     "longitudinal_derivative_moments",
     "longitudinal_derivative_counts",
@@ -136,6 +143,8 @@ def requests(
         "shell_wavenumbers": ShellWavenumbers(),
         "shell_counts": ShellCounts(),
         "energy_spectrum": EnergySpectrum(velocity),
+        "reynolds_stress": ReynoldsStress(velocity),
+        "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
