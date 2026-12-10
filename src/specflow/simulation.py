@@ -220,7 +220,15 @@ class Simulation:
                     plans += writer.plans
                 wall = clock.perf_counter() - run_start
                 logger.info(Simulation._timing_table(plans, wall))
+            if self.mesh.device.type == "cuda":
+                Simulation._log_cuda_memory(self.mesh.device)
         return values
+
+    @staticmethod
+    def _log_cuda_memory(device: torch.device) -> None:
+        logger.info(torch.cuda.memory_summary(device))
+        peak = torch.cuda.max_memory_allocated(device) / 1e9
+        logger.info(f"peak memory allocated {peak:.3f} GB")
 
     @staticmethod
     def _timing_table(plans: Sequence[Plan], wall: float) -> str:

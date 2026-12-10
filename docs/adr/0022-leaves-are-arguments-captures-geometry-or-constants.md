@@ -1,5 +1,5 @@
 ---
-Status: accepted, supersedes ADR-0021, amends ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0016, ADR-0017 and ADR-0018, amended by ADR-0024
+Status: accepted, supersedes ADR-0021, amends ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0016, ADR-0017 and ADR-0018, amended by ADR-0024 and ADR-0027
 ---
 
 # Leaves are arguments, captures, geometry or constants
