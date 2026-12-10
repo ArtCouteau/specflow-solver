@@ -186,7 +186,7 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
 
     rows = read_rows(output)
     expected = read_rows(OWN_BENCHMARK)
-    initial = rows[0, 2:].tolist()
+    initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
     assert torch.equal(rows[:, 0], expected[:, 0])
