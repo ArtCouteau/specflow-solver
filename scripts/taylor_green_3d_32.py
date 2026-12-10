@@ -10,13 +10,19 @@ import numpy as np
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
+from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
-from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
+from specflow.physics.energetics import (
+    DissipationRate,
+    Enstrophy,
+    KineticEnergy,
+    KineticEnergyRate,
+)
 from specflow.simulation import Simulation
 from specflow.snapshots import code_commit
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
@@ -31,7 +37,14 @@ INITIAL_TIME_STEP = 1e-3
 END = 1.0
 REQUESTS_INTERVAL = 0.05
 TIME_SERIES = "time_series"
-COLUMNS = ("step", "time", "energy", "enstrophy", "dissipation_rate")
+COLUMNS = (
+    "step",
+    "time",
+    "energy",
+    "enstrophy",
+    "dissipation_rate",
+    "kinetic_energy_rate",
+)
 
 
 def run(directory: Path) -> np.ndarray:
@@ -46,11 +59,15 @@ def run(directory: Path) -> np.ndarray:
     equation = Equation(VELOCITY, terms, projection=Project)
     integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
-    velocity = simulation.state[VELOCITY]
+    state = simulation.state
+    velocity = state[VELOCITY]
     requests: dict[str, Expression] = {
         "energy": KineticEnergy(velocity),
         "enstrophy": Enstrophy(velocity),
         "dissipation_rate": DissipationRate(velocity, VISCOSITY),
+        "kinetic_energy_rate": KineticEnergyRate(
+            velocity, equation.tendency(state, state[TIME])
+        ),
     }
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
     outputs = Outputs(directory, END, time_series)
@@ -78,7 +95,7 @@ def main(output: Path) -> None:
             " ".join(COLUMNS),
         ]
     )
-    np.savetxt(output, rows, fmt=["%d"] + 4 * ["%.17e"], header=header)
+    np.savetxt(output, rows, fmt=["%d"] + 5 * ["%.17e"], header=header)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,9 @@
 import math
+import subprocess
+import sys
 from pathlib import Path
 
+import h5py
 import torch
 
 from specflow.equation import Equation
@@ -18,6 +21,9 @@ VELOCITY = "velocity"
 POINTS = 16
 LENGTH = 1.0
 VISCOSITY = 0.025
+CASE = Path(__file__).resolve().parents[1] / "cases" / "taylor_green_2d.py"
+CASE_VISCOSITY = 0.01
+WAVENUMBER_SQUARED = 2
 
 
 def make_mesh() -> Mesh:
@@ -73,3 +79,28 @@ def test_rk4_converges_at_fourth_order(tmp_path: Path) -> None:
 
     assert abs(math.log2(coarse / fine) - 4) <= 0.1
     assert divergence <= 1e-12
+
+
+def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
+    dataset = file[name]
+    assert isinstance(dataset, h5py.Dataset)
+    return torch.as_tensor(dataset[()])
+
+
+def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_time(
+    tmp_path: Path,
+) -> None:
+    subprocess.run(
+        [sys.executable, str(CASE), "--output", str(tmp_path)],
+        check=True,
+        capture_output=True,
+    )
+
+    with h5py.File(tmp_path / "time_series.h5", "r") as series:
+        energy = read_dataset(series, "kinetic_energy")
+        dissipation = read_dataset(series, "dissipation_rate")
+        rate = read_dataset(series, "kinetic_energy_rate")
+    closed_form = -2 * CASE_VISCOSITY * WAVENUMBER_SQUARED * energy
+    assert len(rate) > 10
+    torch.testing.assert_close(rate, closed_form, rtol=1e-12, atol=0)
+    torch.testing.assert_close(rate, -dissipation, rtol=1e-12, atol=0)
