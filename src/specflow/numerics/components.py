@@ -7,6 +7,7 @@ import torch
 
 from specflow.graph.expressions import Composite, Expression, Operation
 from specflow.mesh import Mesh
+from specflow.numerics.elementwise import Conjugate, RealPart
 
 
 @dataclass(frozen=True)
@@ -108,15 +109,15 @@ class SquaredNormVector(Operation):
 
 
 @dataclass(frozen=True)
-class RealInner(Operation):
+class RealInner(Composite):
     r"""The real inner product $\mathrm{Re}(a_i^* b_i)$ of two vector fields."""
 
     a: Expression
     b: Expression
 
     @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return torch.mul(a.conj(), b).real.sum(dim=-mesh.dimension - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return RealPart(Inner(Conjugate(self.a), self.b))
 
 
 @dataclass(frozen=True)
