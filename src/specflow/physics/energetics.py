@@ -6,8 +6,13 @@ from typing import override
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import ParsevalSum
-from specflow.numerics.components import Contraction, SquaredNormVector
-from specflow.numerics.elementwise import SquaredNormScalar
+from specflow.numerics.components import (
+    Contraction,
+    Outer,
+    RealInner,
+    SquaredNormVector,
+)
+from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
 from specflow.numerics.spectral import RemoveMean
 from specflow.physics.kinematics import (
@@ -28,6 +33,37 @@ class KineticEnergy(Composite):
 
 
 @dataclass(frozen=True)
+class KineticEnergyRate(Composite):
+    r"""The rate $\langle u_i \partial_t u_i \rangle$ of the kinetic energy.
+
+    The tendency $\hat r_i$ is the equation's whole tendency, as it stands.
+    """
+
+    velocity_spectral: Expression
+    tendency_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return ParsevalSum(RealInner(self.velocity_spectral, self.tendency_spectral))
+
+
+@dataclass(frozen=True)
+class EnstrophyRate(Composite):
+    r"""The rate of the enstrophy $\tfrac12 \langle \omega^2 \rangle$ of the tendency.
+
+    The $\kappa^2$-weighted twin of `KineticEnergyRate`.
+    """
+
+    velocity_spectral: Expression
+    tendency_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        density_spectral = RealInner(self.velocity_spectral, self.tendency_spectral)
+        return ParsevalSum(density_spectral * WavenumbersSquared())
+
+
+@dataclass(frozen=True)
 class FluctuationKineticEnergy(Composite):
     r"""The kinetic energy $\tfrac12 \langle u'_i u'_i \rangle$ of the fluctuation."""
 
@@ -36,6 +72,20 @@ class FluctuationKineticEnergy(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * ParsevalSum(RemoveMean(SquaredNormVector(self.velocity_spectral)))
+
+
+@dataclass(frozen=True)
+class ReynoldsStress(Composite):
+    r"""The Reynolds stresses $\langle u'_i u'_j \rangle$, $i$ on the first axis."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        product_spectral = Outer(
+            Conjugate(self.velocity_spectral), self.velocity_spectral
+        )
+        return ParsevalSum(RemoveMean(RealPart(product_spectral)))
 
 
 @dataclass(frozen=True)
@@ -62,6 +112,19 @@ class Enstrophy(Composite):
     def expand(self, mesh: Mesh) -> Expression:
         vorticity_spectral = VorticitySpectral(self.velocity_spectral)
         return 0.5 * ParsevalSum(_squared(mesh, vorticity_spectral))
+
+
+@dataclass(frozen=True)
+class Helicity(Composite):
+    r"""The helicity $\tfrac12 \langle u_i \omega_i \rangle$, in 3D."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        vorticity_spectral = VorticitySpectral(self.velocity_spectral)
+        density_spectral = RealInner(self.velocity_spectral, vorticity_spectral)
+        return 0.5 * ParsevalSum(density_spectral)
 
 
 @dataclass(frozen=True)

@@ -89,6 +89,22 @@ _Avoid_: slice, cut
 The time integration of a set of equations from an initial state over a time interval, together with its outputs.
 _Avoid_: solver
 
+**Case**:
+A self-contained setup of one flow that builds its simulation from a few parameters, the mesh size above all, for tests and users alike.
+_Avoid_: setup, example, configuration
+
+**Reference**:
+Published data of a flow from another code, such as the Incompact3d Taylor-Green vortex, that a run is compared with.
+_Avoid_: benchmark, ground truth
+
+**Benchmark**:
+The stored output of one of our own runs of a case, which later runs of that case must reproduce.
+_Avoid_: reference, golden file, baseline
+
+**Validation**:
+A case run on a prescribed mesh and compared with a reference or a benchmark under stated acceptance criteria.
+_Avoid_: verification, validation case
+
 **Run**:
 One integration of a simulation up to an end time: a fresh run from an initial state at time 0, or a resumed run from the latest snapshot.
 _Avoid_: restart, job

@@ -3,11 +3,12 @@
 import argparse
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import torch
 
+from case import Case
 from specflow.equation import Equation
 from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
@@ -31,8 +32,12 @@ from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,
     EnstrophyPhysical,
+    EnstrophyRate,
     FluctuationKineticEnergy,
+    Helicity,
     KineticEnergy,
+    KineticEnergyRate,
+    ReynoldsStress,
 )
 from specflow.physics.kinematics import (
     LongitudinalDerivativesPhysical,
@@ -40,7 +45,14 @@ from specflow.physics.kinematics import (
     VorticitySpectral,
 )
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
-from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.physics.spectra import (
+    BudgetSpectrum,
+    EnergySpectrum,
+    EnstrophyBudgetSpectrum,
+    EnstrophySpectrum,
+    HelicitySpectrum,
+    ReynoldsStressSpectrum,
+)
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
@@ -80,9 +92,17 @@ WINDOW = (
     "fluctuation_kinetic_energy",
     "dissipation_rate",
     "enstrophy",
+    "enstrophy_rate",
+    "helicity",
+    "kinetic_energy_rate",
     "injection_rate",
     "energy_spectrum",
+    "enstrophy_spectrum",
+    "helicity_spectrum",
+    "reynolds_stress",
+    "reynolds_stress_spectrum",
     *(f"{term}_budget_spectrum" for term in BUDGET_TERMS),
+    *(f"{term}_enstrophy_budget_spectrum" for term in BUDGET_TERMS),
     "longitudinal_derivative_moments",
     "longitudinal_derivative_counts",
 )
@@ -124,18 +144,36 @@ def requests(
         name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
         for name, term in budget_terms.items()
     }
+    enstrophy_budgets = {
+        name: EnstrophyBudgetSpectrum(
+            velocity, equation.contribution(term, state, state[TIME])
+        )
+        for name, term in budget_terms.items()
+    }
+    tendency = equation.tendency(state, state[TIME])
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
     return {
         "kinetic_energy": KineticEnergy(velocity),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, viscosity),
         "enstrophy": Enstrophy(velocity),
+        "enstrophy_rate": EnstrophyRate(velocity, tendency),
+        "helicity": Helicity(velocity),
+        "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
+        **{
+            f"{name}_enstrophy_budget_spectrum": budget
+            for name, budget in enstrophy_budgets.items()
+        },
         "injection_rate": ShellIntegral(budgets["forcing"]),
         "flux": SpectralFlux(budgets["advection"]),
         "shell_wavenumbers": ShellWavenumbers(),
         "shell_counts": ShellCounts(),
         "energy_spectrum": EnergySpectrum(velocity),
+        "enstrophy_spectrum": EnstrophySpectrum(velocity),
+        "helicity_spectrum": HelicitySpectrum(velocity),
+        "reynolds_stress": ReynoldsStress(velocity),
+        "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
@@ -198,18 +236,10 @@ def log_window(
     )
 
 
-def main() -> None:
-    """Run the case, or resume it, then write and log its window statistic."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("points", type=int, help="the number of points N")
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--resume", action="store_true")
-    arguments = parser.parse_args()
-    points: int = arguments.points
-    output: Path = arguments.output or Path(f"forced_hit_{points}")
-    configure_logging()
-
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def build(
+    points: int, output: Path, device: torch.device = torch.device("cpu")
+) -> Case:
+    """Return the case on ``points`` points per side, writing to ``output``."""
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh.points, mesh.length)
     diffusion = Diffusion(viscosity)
@@ -238,23 +268,54 @@ def main() -> None:
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
-    if arguments.resume:
-        simulation.resume(END, outputs)
-    else:
-        simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, END, outputs)
+    initial = {VELOCITY: initial_velocity_spectral(mesh)}
 
+    def analysis() -> None:
+        analyze_window(mesh, output, WINDOW, viscosity)
+
+    return Case(simulation, outputs, initial, END, analysis=analysis)
+
+
+def analyze_window(
+    mesh: Mesh,
+    output: Path,
+    names: Sequence[str],
+    viscosity: float,
+    closure_dissipation: str | None = None,
+) -> None:
+    """Write the window statistic of ``names`` unless it exists, and log it."""
     statistics = output / TIME_STATISTICS_NAME
     if not statistics.exists():
         window_statistic(
             output,
             time_series=TIME_SERIES,
             path=statistics,
-            names=WINDOW,
+            names=names,
             start=WINDOW_START,
             end=END,
             block_length=BLOCK_LENGTH,
         )
-    log_window(mesh, statistics, viscosity)
+    log_window(mesh, statistics, viscosity, closure_dissipation)
+
+
+def main() -> None:
+    """Run the case, or resume it, then write and log its window statistic."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("points", type=int, help="the number of points N")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--resume", action="store_true")
+    arguments = parser.parse_args()
+    points: int = arguments.points
+    output: Path = arguments.output or Path(f"forced_hit_{points}")
+    configure_logging()
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    case = build(points, output, device)
+    if arguments.resume:
+        case.resume()
+    else:
+        case.run()
+    case.analyze()
 
 
 if __name__ == "__main__":

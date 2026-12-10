@@ -1,0 +1,46 @@
+"""The anisotropy of Reynolds-stress tensors."""
+
+from dataclasses import dataclass
+from typing import override
+
+import torch
+
+from specflow.graph.expressions import Expression, Operation
+from specflow.mesh import Mesh
+
+
+@dataclass(frozen=True)
+class BarycentricWeights(Operation):
+    r"""The barycentric weights of a Reynolds-stress tensor, on a leading axis.
+
+    With $b_{ij} = R_{ij} / R_{kk} - \delta_{ij} / 3$ and its eigenvalues
+    $\lambda_1 \ge \lambda_2 \ge \lambda_3$ (Banerjee et al. 2007), the weights
+    are $C_1 = \lambda_1 - \lambda_2$ (one-component limit),
+    $C_2 = 2 (\lambda_2 - \lambda_3)$ (two-component limit) and
+    $C_3 = 3 \lambda_3 + 1$ (isotropic limit), which sum to 1. They are NaN
+    where $R_{kk} = 0$.
+
+    The components $R_{ij}$ sit on axes 0 and 1 and every later axis is
+    broadcast: $(3, 3)$ gives $(3,)$ and $(3, 3, \text{shells})$ gives
+    $(3, \text{shells})$. 3D only.
+
+    Meant for window means (ADR-0025); the weights carry no standard error.
+    The weights times the energy are the energies of the one-component,
+    two-component and isotropic parts, legacy Specflow's $\tfrac12 \gamma$,
+    $\beta$ and $\tfrac32 \alpha$ in the eigenframe.
+    """
+
+    reynolds_stress: Expression
+
+    @override
+    def compute(self, mesh: Mesh, reynolds_stress: torch.Tensor) -> torch.Tensor:
+        stress = reynolds_stress.movedim((0, 1), (-2, -1))
+        trace = torch.diagonal(stress, dim1=-2, dim2=-1).sum(-1)
+        empty = trace == 0
+        anisotropy = stress / trace.masked_fill(empty, 1)[..., None, None]
+        anisotropy -= torch.eye(3, dtype=stress.dtype, device=stress.device) / 3
+        smallest, middle, largest = torch.linalg.eigvalsh(anisotropy).unbind(-1)
+        weights = torch.stack(
+            [largest - middle, 2 * (middle - smallest), 3 * smallest + 1]
+        )
+        return weights.masked_fill_(empty, torch.nan)

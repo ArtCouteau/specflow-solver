@@ -39,6 +39,13 @@ repos:
         types: [python]
         pass_filenames: false
 
+      - id: pytest-quick
+        name: pytest quick tier
+        entry: uv run pytest -m quick -q
+        language: system
+        types: [python]
+        pass_filenames: false
+
       - id: pytest
         name: pytest
         entry: uv run pytest -m "not gpu" -q

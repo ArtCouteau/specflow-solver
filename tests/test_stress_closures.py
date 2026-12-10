@@ -5,7 +5,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression
-from specflow.graph.plan import evaluate
+from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
@@ -26,7 +26,7 @@ from specflow.physics.rheology import (
     SmagorinskyStressPhysical,
     SmagorinskyViscosityPhysical,
 )
-from specflow.physics.spectra import BudgetSpectrum
+from specflow.physics.spectra import BudgetSpectrum, MeanViscosityBudgetSpectrum
 from specflow.terms import (
     Diffusion,
     StressClosure,
@@ -101,6 +101,7 @@ def test_smagorinsky_at_a_zero_coefficient_contributes_exactly_zero(
     assert torch.count_nonzero(c_spectral).item() == 0
 
 
+@pytest.mark.quick
 def test_the_smagorinsky_budget_closes_on_minus_its_residual_dissipation() -> None:
     mesh = make_mesh()
     velocity_spectral = band_limited_velocity_spectral(mesh)
@@ -181,6 +182,7 @@ def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
     )
 
 
+@pytest.mark.quick
 def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
     mesh = make_mesh()
     velocity_spectral = band_limited_velocity_spectral(mesh)
@@ -234,3 +236,44 @@ def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
     sheared = strain_rate > 1e-3
     assert sheared.any()
     assert viscosity(1e12)[sheared].max().item() < 1e-5 * excess
+
+
+def test_carreau_at_a_unit_power_index_has_a_mean_viscosity_budget_only() -> None:
+    mesh = make_mesh()
+    closure = carreau(1.0, SphericalMask(TwoThirdsProduct.radius))
+    diffusion = Diffusion(INFINITE_SHEAR)
+    equation = Equation("velocity", [diffusion, closure], projection=Project)
+    state = State(mesh, ["velocity"])
+    velocity = state["velocity"]
+    mean_viscosity = INFINITE_SHEAR + VolumeAverage(closure.viscosity_physical(state))
+    closure_budget, diffusion_budget = (
+        BudgetSpectrum(velocity, equation.contribution(term, state, state["time"]))
+        for term in (closure, diffusion)
+    )
+    viscous_budget = closure_budget + diffusion_budget
+    mean_budget = MeanViscosityBudgetSpectrum(velocity, mean_viscosity)
+    requests = {
+        "mean_viscosity": mean_viscosity,
+        "viscous_budget": viscous_budget,
+        "mean_budget": mean_budget,
+        "fluctuating_budget": viscous_budget - mean_budget,
+    }
+    values = state.populate({"velocity": band_limited_velocity_spectral(mesh)}, 0.0)
+
+    results = Plan(requests, mesh, name="viscous budget split").evaluate(values)
+
+    scale = results["viscous_budget"].abs().max().item()
+    assert scale > 0
+    assert results["mean_viscosity"].item() == pytest.approx(ZERO_SHEAR, rel=TOLERANCE)
+    torch.testing.assert_close(
+        results["mean_budget"],
+        results["viscous_budget"],
+        rtol=0.0,
+        atol=TOLERANCE * scale,
+    )
+    torch.testing.assert_close(
+        results["fluctuating_budget"],
+        torch.zeros_like(results["viscous_budget"]),
+        rtol=0.0,
+        atol=TOLERANCE * scale,
+    )

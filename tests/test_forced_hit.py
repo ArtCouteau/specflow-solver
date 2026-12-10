@@ -11,6 +11,7 @@ import h5py
 import pytest
 import torch
 
+import forced_hit
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
@@ -110,7 +111,9 @@ def test_the_forced_flow_balances_injection_and_dissipation(
     output = tmp_path / "output"
     wall_start = time.perf_counter()
 
-    logged = run_case(GPU_POINTS, output, cpu=False).stderr
+    case = forced_hit.build(GPU_POINTS, output, torch.device("cuda"))
+    case.run()
+    case.analyze()
 
     window = read_window_statistic(output / TIME_STATISTICS_NAME)
     injection = window["mean/injection_rate"].item()
@@ -120,7 +123,6 @@ def test_the_forced_flow_balances_injection_and_dissipation(
         + window["standard_error/dissipation_rate"].item()
     )
     record_property("wall_time", time.perf_counter() - wall_start)
-    record_property("log", logged)
     assert math.isfinite(injection)
     assert abs(injection - dissipation) <= 2 * errors
     assert SKEWNESS_RANGE[0] <= skewness(window, GPU_POINTS) <= SKEWNESS_RANGE[1]

@@ -8,15 +8,27 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
+from specflow.numerics.elementwise import Absolute
 from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.spectral import Project
-from specflow.numerics.shells import ShellIntegral, SpectralFlux
+from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
+from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
 from specflow.physics.energetics import (
     DissipationRate,
+    Enstrophy,
     FluctuationKineticEnergy,
+    Helicity,
     KineticEnergy,
+    ReynoldsStress,
 )
-from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.physics.spectra import (
+    BudgetSpectrum,
+    EnergySpectrum,
+    EnstrophyBudgetSpectrum,
+    EnstrophySpectrum,
+    HelicitySpectrum,
+    ReynoldsStressSpectrum,
+    VarianceSpectrum,
+)
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 12
@@ -127,6 +139,54 @@ def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(dimension: int) 
     assert_sums_to_the_energies(mesh, velocity)
 
 
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_enstrophy_spectrum_of_a_random_velocity_sums_to_its_enstrophy(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension)
+    velocity = Capture("velocity", velocity_spectral(mesh))
+
+    results = Plan(
+        {
+            "integral": ShellIntegral(EnstrophySpectrum(velocity)),
+            "enstrophy": Enstrophy(velocity),
+        },
+        mesh,
+        name="enstrophies",
+    ).evaluate({})
+
+    assert results["enstrophy"] > 0
+    torch.testing.assert_close(
+        results["integral"], results["enstrophy"], rtol=TOLERANCE, atol=0
+    )
+
+
+def test_the_enstrophy_budget_of_2d_advection_integrates_to_zero() -> None:
+    mesh = make_mesh(2)
+    state = State(mesh, ["velocity"])
+    velocity = state["velocity"]
+    advection = AdvectionDivergenceFormVector(
+        TwoThirdsProduct, variable="velocity", velocity="velocity"
+    )
+    equation = Equation("velocity", [advection], projection=Project)
+    budget = EnstrophyBudgetSpectrum(
+        velocity, equation.contribution(advection, state, state["time"])
+    )
+    values = state.populate({"velocity": velocity_spectral(mesh)}, 0.0)
+
+    results = Plan(
+        {
+            "integral": ShellIntegral(budget),
+            "absolute": ShellIntegral(Absolute(budget)),
+        },
+        mesh,
+        name="advection enstrophy budget",
+    ).evaluate(values)
+
+    assert results["absolute"] > 1e3 * TOLERANCE
+    assert abs(results["integral"]) <= TOLERANCE * results["absolute"]
+
+
 def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
     mesh = make_mesh(3)
     shell = round(math.sqrt(3))
@@ -138,6 +198,46 @@ def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
     torch.testing.assert_close(spectrum, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
+def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> None:
+    integer = 2
+    mesh = make_mesh(3)
+    a, b, c = 1.0, 0.7, 0.4
+    x, y, z = mesh.coordinates * integer
+    velocity_physical = torch.stack(
+        [
+            a * torch.sin(z) + c * torch.cos(y),
+            b * torch.sin(x) + a * torch.cos(z),
+            c * torch.sin(y) + b * torch.cos(x),
+        ]
+    )
+    velocity = Capture("velocity", mesh.decomposition.to_spectral(velocity_physical))
+
+    results = Plan(
+        {
+            "helicity": Helicity(velocity),
+            "energy": KineticEnergy(velocity),
+            "helicity_spectrum": HelicitySpectrum(velocity),
+            "energy_spectrum": EnergySpectrum(velocity),
+            "wavenumbers": ShellWavenumbers(),
+        },
+        mesh,
+        name="helicities",
+    ).evaluate({})
+
+    assert results["energy"] > 0
+    torch.testing.assert_close(
+        results["helicity"], integer * results["energy"], rtol=TOLERANCE, atol=0
+    )
+    torch.testing.assert_close(
+        results["helicity_spectrum"],
+        results["wavenumbers"] * results["energy_spectrum"],
+        rtol=TOLERANCE,
+        atol=TOLERANCE,
+    )
+    assert results["helicity_spectrum"][integer] > 0
+
+
+@pytest.mark.quick
 def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
     mesh = make_mesh(3)
     velocity = velocity_spectral(mesh)
@@ -197,3 +297,52 @@ def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() ->
 
     expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
     assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_reynolds_stresses_have_the_energies_as_their_trace(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension, 3.0)
+    velocity = Capture("velocity", velocity_spectral(mesh))
+    requests = {
+        "stress": ReynoldsStress(velocity),
+        "stress_spectrum": ReynoldsStressSpectrum(velocity),
+        "spectrum": EnergySpectrum(velocity),
+        "fluctuation": FluctuationKineticEnergy(velocity),
+    }
+
+    results = Plan(requests, mesh, name="reynolds stresses").evaluate({})
+
+    stress_trace = torch.diagonal(results["stress"], dim1=0, dim2=1).sum(-1)
+    torch.testing.assert_close(
+        stress_trace, 2 * results["fluctuation"], rtol=TOLERANCE, atol=0
+    )
+    spectrum_trace = torch.diagonal(results["stress_spectrum"], dim1=0, dim2=1)
+    assert results["spectrum"][0] > 0
+    torch.testing.assert_close(
+        spectrum_trace.sum(-1),
+        2 * results["spectrum"],
+        rtol=TOLERANCE,
+        atol=TOLERANCE,
+    )
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_variance_spectrum_of_a_field_without_nyquist_content_sums_to_its_variance(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension, 3.0)
+    generator = torch.Generator().manual_seed(0)
+    noise_physical = torch.randn(
+        mesh.physical_shape, generator=generator, dtype=mesh.dtype
+    )
+    noise = Capture("noise", 0.3 + noise_physical)
+    field_physical = evaluate(ToPhysical(ToSpectral(noise)), mesh)
+    field = Capture("field", field_physical)
+
+    integral = evaluate(ShellIntegral(VarianceSpectrum(field)), mesh)
+
+    variance = (field_physical - field_physical.mean()).square().mean()
+    assert variance > 0
+    torch.testing.assert_close(integral, variance, rtol=TOLERANCE, atol=0)

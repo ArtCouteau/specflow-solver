@@ -1,58 +1,28 @@
-import math
-import subprocess
-import sys
-from collections.abc import Callable
 from pathlib import Path
 
 import h5py
 import pytest
 import torch
 
-from specflow.equation import Equation
-from specflow.graph.expressions import Expression
-from specflow.integrators import IFRK4, CFLLimiter
-from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.spectral import Project
-from specflow.outputs import (
-    Outputs,
-    TimeSeries,
-)
-from specflow.physics import flows
-from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
-from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceFormVector, Diffusion
+import taylor_green_3d
 
-ROOT = Path(__file__).resolve().parents[1]
-REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
-OWN_BENCHMARK = ROOT / "data" / "taylor_green_3d_32.dat"
-REGENERATE = ROOT / "scripts" / "taylor_green_3d_32.py"
-SMAGORINSKY_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_smagorinsky.dat"
-REGENERATE_SMAGORINSKY = ROOT / "scripts" / "taylor_green_3d_32_smagorinsky.py"
-CARREAU_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_carreau.dat"
-REGENERATE_CARREAU = ROOT / "scripts" / "taylor_green_3d_32_carreau.py"
-OWN_BENCHMARK_VISCOSITY = 1 / 100
-VISCOSITY = 1 / 1600
-LENGTH = 2 * math.pi
-CFL_TARGET = 0.5
-INITIAL_TIME_STEP = 1e-3
-DIAGNOSTICS = ("energy", "dissipation_rate", "enstrophy")
-END = 10.0
-REQUESTS_INTERVAL = 0.02
-TIME_SERIES = "time_series"
-PEAK_DISSIPATION = 1.28486e-2
-PEAK_DISSIPATION_TOLERANCE = 0.03
-PEAK_TIME = 8.98
-PEAK_TIME_TOLERANCE = 0.2
-RESOLVED_END = 7.0
-RESOLVED_TOLERANCE = 0.01
-
-
-@pytest.fixture
-def cuda() -> torch.device:
-    if not torch.cuda.is_available():
-        pytest.skip("needs a CUDA device")
-    return torch.device("cuda")
+OWN_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32.dat"
+SMAGORINSKY_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32_smagorinsky.dat"
+CARREAU_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32_carreau.dat"
+BENCHMARK_POINTS = 32
+OWN_BENCHMARK_REYNOLDS = 100
+REYNOLDS = 1250
+VISCOSITY = 1 / REYNOLDS
+CPU = torch.device("cpu")
+HELICITY_ROUND_OFF = 1e-12
+SHORT_POINTS = 16
+SHORT_END = 0.5
+SHORT_TOLERANCE = 1e-3
+SPECTRUM_FINE_POINTS = 24
+GPU_RTOL = 1e-8
+GPU_POINTS = 64
+GPU_END = 5.0
+DIFFUSION_TARGET = 0.5
 
 
 def read_rows(path: Path) -> torch.Tensor:
@@ -64,99 +34,65 @@ def read_rows(path: Path) -> torch.Tensor:
     return torch.tensor(rows, dtype=torch.float64)
 
 
-def read_reference() -> dict[str, torch.Tensor]:
-    columns = read_rows(REFERENCE).T
-    return {
-        "time": columns[0],
-        "energy": columns[1],
-        "dissipation_rate": columns[3],
-        "enstrophy": columns[4],
-    }
+def read_columns(path: Path) -> dict[str, torch.Tensor]:
+    names = path.read_text(encoding="utf-8").splitlines()[3].split()[1:]
+    rows = read_rows(path)
+    return {name: rows[:, index] for index, name in enumerate(names)}
 
 
-def make_mesh(points: int, device: torch.device) -> Mesh:
-    return Mesh(points, LENGTH, 3, device=device)
+def assert_reproduces(output: Path, benchmark: Path, rtol: float = 1e-10) -> None:
+    columns, expected = read_columns(output), read_columns(benchmark)
+    assert columns.keys() == expected.keys()
+    assert torch.equal(columns["step"], expected["step"])
+    for name in columns.keys() - {"step", "helicity"}:
+        torch.testing.assert_close(columns[name], expected[name], rtol=rtol, atol=0)
+    bound = 2 * torch.sqrt(columns["energy"] * columns["enstrophy"])
+    assert torch.all(columns["helicity"].abs() <= HELICITY_ROUND_OFF * bound)
 
 
-def make_equation(mesh: Mesh) -> Equation:
-    terms = [
-        Diffusion(VISCOSITY),
-        AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
-        ),
-    ]
-    return Equation("velocity", terms, projection=Project)
-
-
-def run_taylor_green_3d(
-    points: int, end: float, path: Path, device: torch.device
-) -> dict[str, torch.Tensor]:
-    mesh = make_mesh(points, device)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
-    simulation = Simulation(mesh, [make_equation(mesh)], integrator)
-    velocity = simulation.state["velocity"]
-    requests: dict[str, Expression] = {
-        "energy": KineticEnergy(velocity),
-        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
-        "enstrophy": Enstrophy(velocity),
-    }
-    time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
-    outputs = Outputs(path, END, time_series)
-
-    initial = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
-    simulation.run(initial, end, outputs)
-
-    with h5py.File(path / f"{TIME_SERIES}.h5", "r") as series:
-        names = ("time", "step", *DIAGNOSTICS)
-        return {name: read_dataset(series, name) for name in names}
-
-
-def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
-    dataset = file[name]
-    assert isinstance(dataset, h5py.Dataset)
-    return torch.as_tensor(dataset[()])
-
-
-def peak(time: torch.Tensor, values: torch.Tensor) -> tuple[float, float]:
-    index = int(values.argmax().item())
-    return time[index].item(), values[index].item()
-
-
-def interpolate(
-    time: torch.Tensor, reference_time: torch.Tensor, reference: torch.Tensor
-) -> torch.Tensor:
-    upper = torch.searchsorted(reference_time, time).clamp(1, len(reference_time) - 1)
-    lower = upper - 1
-    weight = (time - reference_time[lower]) / (
-        reference_time[upper] - reference_time[lower]
-    )
-    return torch.lerp(reference[lower], reference[upper], weight)
-
-
-def resolved_error(time: torch.Tensor, dissipation: torch.Tensor) -> float:
-    reference = read_reference()
-    resolved = time <= RESOLVED_END
-    expected = interpolate(
-        time[resolved], reference["time"], reference["dissipation_rate"]
-    )
-    return (dissipation[resolved] / expected - 1).abs().max().item()
-
-
-def assert_matches_reference_curve(
-    time: torch.Tensor, dissipation: torch.Tensor
+def assert_rate_is_minus_the_total_dissipation(
+    path: Path, closure_column: str | None
 ) -> None:
-    assert resolved_error(time, dissipation) <= RESOLVED_TOLERANCE
-
-
-def assert_matches_reference_peak(
-    time: torch.Tensor, dissipation: torch.Tensor
-) -> None:
-    peak_time, peak_dissipation = peak(time, dissipation)
-    assert peak_dissipation == pytest.approx(
-        PEAK_DISSIPATION, rel=PEAK_DISSIPATION_TOLERANCE
+    columns = read_columns(path)
+    total = columns["dissipation_rate"].clone()
+    if closure_column is not None:
+        total += columns[closure_column]
+    torch.testing.assert_close(
+        columns["kinetic_energy_rate"], -total, rtol=1e-10, atol=0
     )
-    assert peak_time == pytest.approx(PEAK_TIME, abs=PEAK_TIME_TOLERANCE)
+
+
+@pytest.fixture
+def cuda() -> torch.device:
+    if not torch.cuda.is_available():
+        pytest.skip("needs a CUDA device")
+    return torch.device("cuda")
+
+
+def read_datasets(path: Path) -> dict[str, bytes]:
+    entries: dict[str, bytes] = {}
+
+    def collect(name: str, item: object) -> None:
+        if isinstance(item, h5py.Dataset) and name != "commit":
+            entries[name] = item[()].tobytes()
+
+    with h5py.File(path, "r") as file:
+        file.visititems(collect)
+    return entries
+
+
+def run_limited(
+    output: Path, closure: taylor_green_3d.Closure | None, device: torch.device
+) -> None:
+    case = taylor_green_3d.build(
+        GPU_POINTS,
+        REYNOLDS,
+        output,
+        closure,
+        device,
+        diffusion_target=DIFFUSION_TARGET,
+    )
+    case.run(GPU_END)
 
 
 def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
@@ -164,59 +100,113 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
 ) -> None:
     output = tmp_path / OWN_BENCHMARK.name
 
-    subprocess.run([sys.executable, str(REGENERATE), str(output)], check=True)
+    taylor_green_3d.write_benchmark(
+        output, BENCHMARK_POINTS, OWN_BENCHMARK_REYNOLDS, None, CPU
+    )
 
     rows = read_rows(output)
-    expected = read_rows(OWN_BENCHMARK)
-    initial = rows[0, 2:].tolist()
-    closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
+    initial = rows[0, 2:5].tolist()
+    closed_forms = [1 / 8, 3 / 8, 0.75 / OWN_BENCHMARK_REYNOLDS]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
-    assert torch.equal(rows[:, 0], expected[:, 0])
-    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_reproduces(output, OWN_BENCHMARK)
+    assert_rate_is_minus_the_total_dissipation(OWN_BENCHMARK, None)
 
 
 def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) -> None:
     output = tmp_path / SMAGORINSKY_BENCHMARK.name
 
-    subprocess.run(
-        [sys.executable, str(REGENERATE_SMAGORINSKY), str(output)], check=True
+    taylor_green_3d.write_benchmark(
+        output, BENCHMARK_POINTS, REYNOLDS, taylor_green_3d.Smagorinsky(), CPU
     )
 
     rows = read_rows(output)
-    expected = read_rows(SMAGORINSKY_BENCHMARK)
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
-    assert torch.equal(rows[:, 0], expected[:, 0])
-    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_reproduces(output, SMAGORINSKY_BENCHMARK)
+    assert_rate_is_minus_the_total_dissipation(
+        SMAGORINSKY_BENCHMARK, "residual_dissipation_rate"
+    )
 
 
 def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> None:
     output = tmp_path / CARREAU_BENCHMARK.name
 
-    subprocess.run([sys.executable, str(REGENERATE_CARREAU), str(output)], check=True)
+    taylor_green_3d.write_benchmark(
+        output, BENCHMARK_POINTS, REYNOLDS, taylor_green_3d.Carreau(), CPU
+    )
 
-    rows = read_rows(output)
-    expected = read_rows(CARREAU_BENCHMARK)
-    assert torch.equal(rows[:, 0], expected[:, 0])
-    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+    assert_reproduces(output, CARREAU_BENCHMARK)
+    assert_rate_is_minus_the_total_dissipation(
+        CARREAU_BENCHMARK, "resolved_dissipation_rate"
+    )
+
+
+def test_a_short_coarse_run_matches_every_incompact3d_column(tmp_path: Path) -> None:
+    case = taylor_green_3d.build(SHORT_POINTS, REYNOLDS, tmp_path)
+
+    case.run(SHORT_END)
+
+    assert case.reference is not None
+    reference = taylor_green_3d.read_reference(case.reference)
+    columns = taylor_green_3d.read_columns(tmp_path)
+    errors = taylor_green_3d.column_errors(columns, reference, SHORT_END)
+    assert errors.keys() == set(taylor_green_3d.REFERENCE_COLUMNS[1:])
+    assert max(errors.values()) <= SHORT_TOLERANCE
+
+
+def test_a_short_coarse_run_matches_a_finer_spectrum_over_its_resolved_band(
+    tmp_path: Path,
+) -> None:
+    coarse, fine = tmp_path / "coarse", tmp_path / "fine"
+    taylor_green_3d.build(SHORT_POINTS, REYNOLDS, coarse).run(SHORT_END)
+    taylor_green_3d.build(SPECTRUM_FINE_POINTS, REYNOLDS, fine).run(SHORT_END)
+
+    error = taylor_green_3d.spectrum_error(
+        taylor_green_3d.read_spectrum(coarse, SHORT_END),
+        taylor_green_3d.read_spectrum(fine, SHORT_END),
+        SHORT_POINTS,
+    )
+
+    assert error <= SHORT_TOLERANCE
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("points", [64, 128, 256])
-def test_the_dissipation_converges_to_the_reference(
-    points: int,
-    cuda: torch.device,
+@pytest.mark.parametrize(
+    ("benchmark", "reynolds", "closure"),
+    [
+        (OWN_BENCHMARK, OWN_BENCHMARK_REYNOLDS, None),
+        (SMAGORINSKY_BENCHMARK, REYNOLDS, taylor_green_3d.Smagorinsky()),
+        (CARREAU_BENCHMARK, REYNOLDS, taylor_green_3d.Carreau()),
+    ],
+    ids=["newtonian", "smagorinsky", "carreau"],
+)
+def test_the_32_runs_on_cuda_reproduce_the_cpu_benchmarks(
     tmp_path: Path,
-    record_property: Callable[[str, object], None],
+    cuda: torch.device,
+    benchmark: Path,
+    reynolds: float,
+    closure: taylor_green_3d.Closure | None,
 ) -> None:
-    series = run_taylor_green_3d(points, END, tmp_path, cuda)
+    output = tmp_path / benchmark.name
 
-    time, dissipation = series["time"], series["dissipation_rate"]
-    peak_time, peak_dissipation = peak(time, dissipation)
-    record_property("peak_time_error", peak_time - PEAK_TIME)
-    record_property("peak_dissipation_error", peak_dissipation - PEAK_DISSIPATION)
-    record_property("resolved_error", resolved_error(time, dissipation))
-    if points == 256:
-        assert_matches_reference_curve(time, dissipation)
-        assert_matches_reference_peak(time, dissipation)
+    taylor_green_3d.write_benchmark(output, BENCHMARK_POINTS, reynolds, closure, cuda)
+
+    assert_reproduces(output, benchmark, GPU_RTOL)
+
+
+@pytest.mark.gpu
+def test_smagorinsky_without_a_coefficient_is_the_newtonian_run_byte_for_byte(
+    tmp_path: Path, cuda: torch.device
+) -> None:
+    newtonian, closed = tmp_path / "newtonian", tmp_path / "closed"
+
+    run_limited(newtonian, None, cuda)
+    run_limited(closed, taylor_green_3d.Smagorinsky(coefficient=0.0), cuda)
+
+    for path in sorted(newtonian.iterdir()):
+        expected = read_datasets(path)
+        written = read_datasets(closed / path.name)
+        assert expected.keys() <= written.keys()
+        for key, content in expected.items():
+            assert written[key] == content, (path.name, key)
