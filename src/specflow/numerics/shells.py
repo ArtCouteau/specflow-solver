@@ -16,9 +16,13 @@ def _width(mesh: Mesh) -> float:
 
 
 def _indices(mesh: Mesh) -> torch.Tensor:
-    r"""Return the shell $\mathrm{round}(|n|)$ of each local wavenumber."""
-    squared = mesh.integer_wavenumbers.square().sum(dim=0).to(mesh.dtype)
-    return squared.sqrt_().round_().to(torch.int64)
+    r"""Return the shell $\mathrm{round}(|\kappa| / \Delta\kappa)$ of each mode.
+
+    $|\kappa| / \Delta\kappa = |n|$ is never a half-integer, so the round-off of
+    $\kappa^2$ cannot move a mode to another shell.
+    """
+    magnitudes = mesh.wavenumbers_squared.sqrt().div_(_width(mesh))
+    return magnitudes.round_().to(torch.int64)
 
 
 def _centres(mesh: Mesh) -> torch.Tensor:
