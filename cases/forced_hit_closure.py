@@ -1,7 +1,7 @@
 """The run shared by the forced HIT cases with a stress closure."""
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import torch
@@ -38,6 +38,10 @@ def run(
     dissipation_name: str,
     dissipation: Callable[[State, Mesh], Expression],
     viscosity_bound: float,
+    viscous_requests: Callable[
+        [State, Equation, Diffusion, StressClosure], Mapping[str, Expression]
+    ]
+    | None = None,
 ) -> None:
     r"""Run forced HIT with ``closure`` of ``name``, or resume it, and log its window.
 
@@ -45,7 +49,8 @@ def run(
     rate, ``dissipation`` the closure's dissipation rate, written as
     ``dissipation_name``, and the histogram of the closure's viscosity spans
     $\pm$ ``viscosity_bound``, so that its positive half, where the viscosity
-    lies, holds half of its bins.
+    lies, holds half of its bins. ``viscous_requests``, unless None, returns further
+    requests of ``Diffusion`` and the closure, written and kept in the window.
     """
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("points", type=int, help="the number of points N")
@@ -96,8 +101,14 @@ def run(
     state = simulation.state
     velocity = state[forced_hit.VELOCITY]
     viscosity_physical = stress_closure.viscosity_physical(state)
+    viscous = (
+        {}
+        if viscous_requests is None
+        else viscous_requests(state, equation, diffusion, stress_closure)
+    )
     time_series = {
         **forced_hit.requests(state, equation, budget_terms, molecular_viscosity),
+        **viscous,
         dissipation_name: dissipation(state, mesh),
         "viscosity_moments": RawMoments(viscosity_physical),
         "viscosity_counts": Histogram(
@@ -148,6 +159,7 @@ def run(
                 dissipation_name,
                 "viscosity_moments",
                 "viscosity_counts",
+                *viscous,
             ),
             start=forced_hit.WINDOW_START,
             end=forced_hit.END,

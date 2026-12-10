@@ -10,7 +10,7 @@ from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.elementwise import Absolute
 from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.spectral import Project
+from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
 from specflow.numerics.shells import ShellIntegral, SpectralFlux
 from specflow.physics.energetics import (
     DissipationRate,
@@ -25,6 +25,7 @@ from specflow.physics.spectra import (
     EnstrophyBudgetSpectrum,
     EnstrophySpectrum,
     ReynoldsStressSpectrum,
+    VarianceSpectrum,
 )
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
@@ -283,3 +284,23 @@ def test_the_reynolds_stresses_have_the_energies_as_their_trace(
         rtol=TOLERANCE,
         atol=TOLERANCE,
     )
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_variance_spectrum_of_a_field_without_nyquist_content_sums_to_its_variance(
+    dimension: int,
+) -> None:
+    mesh = make_mesh(dimension, 3.0)
+    generator = torch.Generator().manual_seed(0)
+    noise_physical = torch.randn(
+        mesh.physical_shape, generator=generator, dtype=mesh.dtype
+    )
+    noise = Capture("noise", 0.3 + noise_physical)
+    field_physical = evaluate(ToPhysical(ToSpectral(noise)), mesh)
+    field = Capture("field", field_physical)
+
+    integral = evaluate(ShellIntegral(VarianceSpectrum(field)), mesh)
+
+    variance = (field_physical - field_physical.mean()).square().mean()
+    assert variance > 0
+    torch.testing.assert_close(integral, variance, rtol=TOLERANCE, atol=0)

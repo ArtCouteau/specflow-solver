@@ -8,6 +8,8 @@ viscosity of the fluid is their sum.
 
 import forced_hit
 import forced_hit_closure
+from specflow.equation import Equation
+from specflow.graph import TIME
 from specflow.graph.expressions import Expression
 from specflow.graph.state import State
 from specflow.mesh import Mesh
@@ -18,7 +20,12 @@ from specflow.physics.rheology import (
     CarreauStressPhysical,
     ResolvedDissipationPhysical,
 )
-from specflow.terms import StressClosure, StressClosureCarreau
+from specflow.physics.spectra import (
+    BudgetSpectrum,
+    MeanViscosityBudgetSpectrum,
+    VarianceSpectrum,
+)
+from specflow.terms import Diffusion, StressClosure, StressClosureCarreau
 
 INFINITE_SHEAR_VISCOSITY = 1 / 1600
 ZERO_SHEAR_VISCOSITY = 1 / 100
@@ -59,6 +66,33 @@ def resolved_dissipation_rate(state: State, mesh: Mesh) -> Expression:
     )
 
 
+def viscous_requests(
+    state: State, equation: Equation, diffusion: Diffusion, closure: StressClosure
+) -> dict[str, Expression]:
+    r"""Return the viscosity variance spectrum and the split of the viscous budget.
+
+    The viscous budget, the closure's plus ``Diffusion``'s, splits into the
+    mean-viscosity part, $\langle\nu\rangle = \nu_\infty + \langle \nu_e \rangle$,
+    exact under the closure's mask, and the fluctuating-viscosity part.
+    """
+    velocity = state[forced_hit.VELOCITY]
+    viscosity_physical = closure.viscosity_physical(state)
+    mean_viscosity = INFINITE_SHEAR_VISCOSITY + VolumeAverage(viscosity_physical)
+    closure_budget, diffusion_budget = (
+        BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
+        for term in (closure, diffusion)
+    )
+    viscous_budget = closure_budget + diffusion_budget
+    mean_budget = MeanViscosityBudgetSpectrum(velocity, mean_viscosity)
+    return {
+        "viscosity_variance_spectrum": VarianceSpectrum(viscosity_physical),
+        "mean_viscosity": mean_viscosity,
+        "viscous_budget_spectrum": viscous_budget,
+        "mean_viscosity_budget_spectrum": mean_budget,
+        "fluctuating_viscosity_budget_spectrum": viscous_budget - mean_budget,
+    }
+
+
 def main() -> None:
     """Run the case, or resume it, then write and log its window statistic."""
     forced_hit_closure.run(
@@ -69,6 +103,7 @@ def main() -> None:
         "resolved_dissipation_rate",
         resolved_dissipation_rate,
         VISCOSITY_BOUND,
+        viscous_requests,
     )
 
 
