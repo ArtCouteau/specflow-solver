@@ -22,6 +22,7 @@ from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,
     EnstrophyRate,
+    Helicity,
     KineticEnergy,
     KineticEnergyRate,
 )
@@ -60,6 +61,7 @@ COLUMNS = (
     "residual_dissipation_rate",
     "kinetic_energy_rate",
     "enstrophy_rate",
+    "helicity",
 )
 
 
@@ -96,6 +98,7 @@ def run(directory: Path) -> np.ndarray:
         "residual_dissipation_rate": VolumeAverage(residual_dissipation_physical),
         "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
         "enstrophy_rate": EnstrophyRate(velocity, tendency),
+        "helicity": Helicity(velocity),
     }
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
     outputs = Outputs(directory, END, time_series)
@@ -125,7 +128,7 @@ def main(output: Path) -> None:
             " ".join(COLUMNS),
         ]
     )
-    np.savetxt(output, rows, fmt=["%d"] + 7 * ["%.17e"], header=header)
+    np.savetxt(output, rows, fmt=["%d"] + 8 * ["%.17e"], header=header)
 
 
 if __name__ == "__main__":

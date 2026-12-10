@@ -69,6 +69,22 @@ class EnstrophyBudgetSpectrum(Composite):
 
 
 @dataclass(frozen=True)
+class HelicitySpectrum(Composite):
+    r"""The helicity spectrum $H(\kappa_m)$ of $\tfrac12 \langle u_i \omega_i \rangle$.
+
+    In 3D, with $|H(\kappa_m)| \le \kappa_m E(\kappa_m)$ shell by shell.
+    """
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        vorticity_spectral = VorticitySpectral(self.velocity_spectral)
+        density_spectral = RealInner(self.velocity_spectral, vorticity_spectral)
+        return 0.5 * ShellSum(density_spectral)
+
+
+@dataclass(frozen=True)
 class ReynoldsStressSpectrum(Composite):
     r"""The Reynolds-stress spectrum $\mathrm{Re}(\hat u_i^* \hat u_j)$ per shell."""
 

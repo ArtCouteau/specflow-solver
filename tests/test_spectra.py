@@ -11,11 +11,12 @@ from specflow.mesh import Mesh
 from specflow.numerics.elementwise import Absolute
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
-from specflow.numerics.shells import ShellIntegral, SpectralFlux
+from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
 from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,
     FluctuationKineticEnergy,
+    Helicity,
     KineticEnergy,
     ReynoldsStress,
 )
@@ -24,6 +25,7 @@ from specflow.physics.spectra import (
     EnergySpectrum,
     EnstrophyBudgetSpectrum,
     EnstrophySpectrum,
+    HelicitySpectrum,
     ReynoldsStressSpectrum,
     VarianceSpectrum,
 )
@@ -194,6 +196,45 @@ def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
     expected = torch.zeros_like(spectrum)
     expected[shell] = 0.125 / shell_width(mesh)
     torch.testing.assert_close(spectrum, expected, rtol=TOLERANCE, atol=TOLERANCE)
+
+
+def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> None:
+    integer = 2
+    mesh = make_mesh(3)
+    a, b, c = 1.0, 0.7, 0.4
+    x, y, z = mesh.coordinates * integer
+    velocity_physical = torch.stack(
+        [
+            a * torch.sin(z) + c * torch.cos(y),
+            b * torch.sin(x) + a * torch.cos(z),
+            c * torch.sin(y) + b * torch.cos(x),
+        ]
+    )
+    velocity = Capture("velocity", mesh.decomposition.to_spectral(velocity_physical))
+
+    results = Plan(
+        {
+            "helicity": Helicity(velocity),
+            "energy": KineticEnergy(velocity),
+            "helicity_spectrum": HelicitySpectrum(velocity),
+            "energy_spectrum": EnergySpectrum(velocity),
+            "wavenumbers": ShellWavenumbers(),
+        },
+        mesh,
+        name="helicities",
+    ).evaluate({})
+
+    assert results["energy"] > 0
+    torch.testing.assert_close(
+        results["helicity"], integer * results["energy"], rtol=TOLERANCE, atol=0
+    )
+    torch.testing.assert_close(
+        results["helicity_spectrum"],
+        results["wavenumbers"] * results["energy_spectrum"],
+        rtol=TOLERANCE,
+        atol=TOLERANCE,
+    )
+    assert results["helicity_spectrum"][integer] > 0
 
 
 def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:

@@ -27,6 +27,7 @@ from specflow.physics.energetics import (
     Enstrophy,
     EnstrophyPhysical,
     EnstrophyRate,
+    Helicity,
     KineticEnergy,
     KineticEnergyRate,
 )
@@ -106,6 +107,7 @@ def requests(
         "enstrophy": Enstrophy(velocity),
         "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
         "enstrophy_rate": EnstrophyRate(velocity, tendency),
+        "helicity": Helicity(velocity),
         "energy_spectrum": EnergySpectrum(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
