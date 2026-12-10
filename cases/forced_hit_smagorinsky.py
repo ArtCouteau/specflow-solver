@@ -1,7 +1,12 @@
 """Forced HIT with Smagorinsky's closure, at the viscosity of the $N = 128$ DNS."""
 
+from pathlib import Path
+
+import torch
+
 import forced_hit
 import forced_hit_closure
+from case import Case
 from specflow.graph.expressions import Expression
 from specflow.graph.state import State
 from specflow.mesh import Mesh
@@ -50,17 +55,27 @@ def residual_dissipation_rate(state: State, mesh: Mesh) -> Expression:
     )
 
 
+SETUP = forced_hit_closure.ClosureSetup(
+    name="smagorinsky",
+    description=__doc__ or "",
+    viscosity=dns_viscosity,
+    closure=closure,
+    dissipation_name="residual_dissipation_rate",
+    dissipation=residual_dissipation_rate,
+    viscosity_bound=VISCOSITY_BOUND,
+)
+
+
+def build(
+    points: int, output: Path, device: torch.device = torch.device("cpu")
+) -> Case:
+    """Return the case on ``points`` points per side, writing to ``output``."""
+    return forced_hit_closure.build(SETUP, points, output, device)
+
+
 def main() -> None:
     """Run the case, or resume it, then write and log its window statistic."""
-    forced_hit_closure.run(
-        __doc__ or "",
-        "smagorinsky",
-        dns_viscosity,
-        closure,
-        "residual_dissipation_rate",
-        residual_dissipation_rate,
-        VISCOSITY_BOUND,
-    )
+    forced_hit_closure.main(SETUP)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import h5py
 import numpy as np
 import torch
 
+from case import Case
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import TIME, State
@@ -156,24 +157,6 @@ class Carreau(Closure):
 CLOSURES: dict[str, Closure] = {"smagorinsky": Smagorinsky(), "carreau": Carreau()}
 
 
-@dataclass(frozen=True)
-class Case:
-    """What a run of the case needs, and the reference it is compared with."""
-
-    simulation: Simulation
-    outputs: Outputs
-    initial: dict[str, torch.Tensor]
-    reference: Path | None
-
-    def run(self, end: float = END) -> None:
-        """Run the case from its initial state up to ``end``."""
-        self.simulation.run(self.initial, end, self.outputs)
-
-    def resume(self, end: float = END) -> None:
-        """Resume the case from its latest snapshot up to ``end``."""
-        self.simulation.resume(end, self.outputs)
-
-
 def build(
     points: int,
     reynolds: float,
@@ -213,7 +196,7 @@ def build(
     )
     velocity_physical = flows.taylor_green_3d_physical(mesh)
     initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
-    return Case(simulation, outputs, initial, REFERENCES.get(reynolds))
+    return Case(simulation, outputs, initial, END, REFERENCES.get(reynolds))
 
 
 def write_benchmark(
