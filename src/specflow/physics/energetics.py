@@ -6,8 +6,13 @@ from typing import override
 from specflow.graph.expressions import Composite, Expression
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import ParsevalSum
-from specflow.numerics.components import Contraction, RealInner, SquaredNormVector
-from specflow.numerics.elementwise import SquaredNormScalar
+from specflow.numerics.components import (
+    Contraction,
+    Outer,
+    RealInner,
+    SquaredNormVector,
+)
+from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
 from specflow.numerics.spectral import RemoveMean
 from specflow.physics.kinematics import (
@@ -51,6 +56,20 @@ class FluctuationKineticEnergy(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * ParsevalSum(RemoveMean(SquaredNormVector(self.velocity_spectral)))
+
+
+@dataclass(frozen=True)
+class ReynoldsStress(Composite):
+    r"""The Reynolds stresses $\langle u'_i u'_j \rangle$, $i$ on the first axis."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        product_spectral = Outer(
+            Conjugate(self.velocity_spectral), self.velocity_spectral
+        )
+        return ParsevalSum(RemoveMean(RealPart(product_spectral)))
 
 
 @dataclass(frozen=True)
