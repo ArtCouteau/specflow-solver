@@ -22,13 +22,15 @@ class DNSRuns:
             pytest.skip(f"the {points}^3 run is above --largest-mesh")
         if points not in self.outputs:
             output = self.directory / str(points)
-            taylor_green_3d.build(
+            case = taylor_green_3d.build(
                 points,
                 REYNOLDS,
                 output,
                 device=self.device,
                 extra_series=a_priori.series(points),
-            ).run()
+            )
+            case.run()
+            case.analyze()
             for snapshot in output.glob("snapshot_*.h5"):
                 snapshot.unlink()
             self.outputs[points] = output

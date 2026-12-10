@@ -22,13 +22,15 @@ class LESRuns:
     def output(self, points: int) -> Path:
         if points not in self.outputs:
             output = self.directory / str(points)
-            taylor_green_3d.build(
+            case = taylor_green_3d.build(
                 points,
                 REYNOLDS,
                 output,
                 taylor_green_3d.Smagorinsky(),
                 device=self.device,
-            ).run()
+            )
+            case.run()
+            case.analyze()
             for snapshot in output.glob("snapshot_*.h5"):
                 snapshot.unlink()
             self.outputs[points] = output
