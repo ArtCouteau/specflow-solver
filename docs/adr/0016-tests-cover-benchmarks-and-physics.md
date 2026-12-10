@@ -1,5 +1,5 @@
 ---
-Status: accepted, amended by ADR-0018, ADR-0021, ADR-0022 and ADR-0024
+Status: accepted, amended by ADR-0018, ADR-0021, ADR-0022, ADR-0024 and ADR-0026
 ---
 
 # Tests cover benchmarks and physics only
