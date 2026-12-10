@@ -1,5 +1,5 @@
 ---
-Status: accepted, supersedes ADR-0015, amends ADR-0003, ADR-0004, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0016 and ADR-0019, amended by ADR-0021 and ADR-0022
+Status: accepted, supersedes ADR-0015, amends ADR-0003, ADR-0004, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0016 and ADR-0019, amended by ADR-0021, ADR-0022 and ADR-0027
 ---
 
 # Every computation is an expression graph evaluated by a plan

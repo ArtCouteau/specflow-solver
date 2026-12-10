@@ -1,20 +1,12 @@
-"""The arrays of the plan's mesh: geometry atoms and the composites built on them."""
+"""The arrays of the plan's mesh, read as geometry leaves."""
 
-import math
 from dataclasses import dataclass
 from typing import override
 
 import torch
 
-from specflow.graph.expressions import (
-    Composite,
-    Constant,
-    Expression,
-    Geometry,
-    Multiply,
-)
+from specflow.graph.expressions import Geometry
 from specflow.mesh import Mesh
-from specflow.numerics.components import SquaredNormVector
 
 
 @dataclass(frozen=True)
@@ -45,18 +37,18 @@ class Coordinates(Geometry):
 
 
 @dataclass(frozen=True)
-class Wavenumbers(Composite):
+class Wavenumbers(Geometry):
     r"""The wavenumbers $\kappa = 2 \pi n / L$ of the local modes, on a first axis."""
 
     @override
-    def expand(self, mesh: Mesh) -> Expression:
-        return Multiply(IntegerWavenumbers(), Constant(2 * math.pi / mesh.length))
+    def read(self, mesh: Mesh) -> torch.Tensor:
+        return mesh.wavenumbers
 
 
 @dataclass(frozen=True)
-class WavenumbersSquared(Composite):
+class WavenumbersSquared(Geometry):
     r"""The squared wavenumbers $\kappa^2$ of the local modes."""
 
     @override
-    def expand(self, mesh: Mesh) -> Expression:
-        return SquaredNormVector(Wavenumbers())
+    def read(self, mesh: Mesh) -> torch.Tensor:
+        return mesh.wavenumbers_squared
