@@ -3,11 +3,12 @@
 import argparse
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import torch
 
+from case import Case
 from specflow.equation import Equation
 from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
@@ -235,18 +236,10 @@ def log_window(
     )
 
 
-def main() -> None:
-    """Run the case, or resume it, then write and log its window statistic."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("points", type=int, help="the number of points N")
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--resume", action="store_true")
-    arguments = parser.parse_args()
-    points: int = arguments.points
-    output: Path = arguments.output or Path(f"forced_hit_{points}")
-    configure_logging()
-
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def build(
+    points: int, output: Path, device: torch.device = torch.device("cpu")
+) -> Case:
+    """Return the case on ``points`` points per side, writing to ``output``."""
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh.points, mesh.length)
     diffusion = Diffusion(viscosity)
@@ -275,23 +268,54 @@ def main() -> None:
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
-    if arguments.resume:
-        simulation.resume(END, outputs)
-    else:
-        simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, END, outputs)
+    initial = {VELOCITY: initial_velocity_spectral(mesh)}
 
+    def analysis() -> None:
+        analyze_window(mesh, output, WINDOW, viscosity)
+
+    return Case(simulation, outputs, initial, END, analysis=analysis)
+
+
+def analyze_window(
+    mesh: Mesh,
+    output: Path,
+    names: Sequence[str],
+    viscosity: float,
+    closure_dissipation: str | None = None,
+) -> None:
+    """Write the window statistic of ``names`` unless it exists, and log it."""
     statistics = output / TIME_STATISTICS_NAME
     if not statistics.exists():
         window_statistic(
             output,
             time_series=TIME_SERIES,
             path=statistics,
-            names=WINDOW,
+            names=names,
             start=WINDOW_START,
             end=END,
             block_length=BLOCK_LENGTH,
         )
-    log_window(mesh, statistics, viscosity)
+    log_window(mesh, statistics, viscosity, closure_dissipation)
+
+
+def main() -> None:
+    """Run the case, or resume it, then write and log its window statistic."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("points", type=int, help="the number of points N")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--resume", action="store_true")
+    arguments = parser.parse_args()
+    points: int = arguments.points
+    output: Path = arguments.output or Path(f"forced_hit_{points}")
+    configure_logging()
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    case = build(points, output, device)
+    if arguments.resume:
+        case.resume()
+    else:
+        case.run()
+    case.analyze()
 
 
 if __name__ == "__main__":
