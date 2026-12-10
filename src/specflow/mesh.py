@@ -118,6 +118,18 @@ class Mesh:
         on_plane = (integers[-1] == 0) | nyquist[-1]
         return 2 - on_plane.to(dtype)
 
+    def integer_wavenumbers_squared(self) -> torch.Tensor:
+        """Return the exact integers $|n|^2$ of the local modes, built at each call.
+
+        The squares of the components are summed in place, without a copy of the
+        integer wavenumbers.
+        """
+        components = self.integer_wavenumbers.unbind(dim=0)
+        squared = components[0].square()
+        for component in components[1:]:
+            squared.addcmul_(component, component)
+        return squared
+
     def coordinates(self) -> torch.Tensor:
         """Return the coordinates $x$ of the local mesh points, built at each call."""
         indices = torch.arange(self.points, device=self.device).to(self.dtype)
