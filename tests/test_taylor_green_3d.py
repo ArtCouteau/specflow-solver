@@ -18,6 +18,7 @@ HELICITY_ROUND_OFF = 1e-12
 SHORT_POINTS = 16
 SHORT_END = 0.5
 SHORT_TOLERANCE = 1e-3
+SPECTRUM_FINE_POINTS = 24
 GPU_RTOL = 1e-8
 GPU_POINTS = 64
 GPU_END = 5.0
@@ -152,6 +153,22 @@ def test_a_short_coarse_run_matches_every_incompact3d_column(tmp_path: Path) -> 
     errors = taylor_green_3d.column_errors(columns, reference, SHORT_END)
     assert errors.keys() == set(taylor_green_3d.REFERENCE_COLUMNS[1:])
     assert max(errors.values()) <= SHORT_TOLERANCE
+
+
+def test_a_short_coarse_run_matches_a_finer_spectrum_over_its_resolved_band(
+    tmp_path: Path,
+) -> None:
+    coarse, fine = tmp_path / "coarse", tmp_path / "fine"
+    taylor_green_3d.build(SHORT_POINTS, REYNOLDS, coarse).run(SHORT_END)
+    taylor_green_3d.build(SPECTRUM_FINE_POINTS, REYNOLDS, fine).run(SHORT_END)
+
+    error = taylor_green_3d.spectrum_error(
+        taylor_green_3d.read_spectrum(coarse, SHORT_END),
+        taylor_green_3d.read_spectrum(fine, SHORT_END),
+        SHORT_POINTS,
+    )
+
+    assert error <= SHORT_TOLERANCE
 
 
 @pytest.mark.gpu

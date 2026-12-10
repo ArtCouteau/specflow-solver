@@ -33,6 +33,7 @@ from specflow.numerics.spectral import (
     Project,
     SphericalMask,
     ToPhysical,
+    band_edge,
 )
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
@@ -421,6 +422,45 @@ def column_errors(
             difference / np.trapezoid(np.abs(expected), reference_time)
         )
     return errors
+
+
+@dataclass(frozen=True)
+class Spectrum:
+    r"""An energy spectrum $E(\kappa_m)$ at one time, with its shell centres."""
+
+    wavenumbers: npt.NDArray[np.float64]
+    values: npt.NDArray[np.float64]
+
+
+def read_spectrum(output: Path, time: float) -> Spectrum:
+    """Return the energy spectrum a run wrote at ``time``."""
+    with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
+        times, wavenumbers, values = (
+            read_column(series, name).numpy()
+            for name in ("time", "shell_wavenumbers", "energy_spectrum")
+        )
+    rows = np.flatnonzero(np.abs(times - time) <= LANDING_TOLERANCE * abs(time))
+    if len(rows) == 0:
+        raise ValueError(f"the run wrote no spectrum at t = {time}")
+    return Spectrum(wavenumbers[rows[0]], values[rows[0]])
+
+
+def spectrum_error(spectrum: Spectrum, reference: Spectrum, points: int) -> float:
+    r"""Return the error of a spectrum over the resolved band of a run on $N^3$ points.
+
+    The band holds the shells $m \ge 1$ whose every mode lies in the 2/3 band of
+    $N$ points, $\kappa_m + \Delta\kappa / 2 \le \kappa_\text{max}$; the error is
+    $\int |E - E_\text{ref}| \, \mathrm{d}\kappa / \int |E_\text{ref}| \,
+    \mathrm{d}\kappa$ over it.
+    """
+    wavenumbers = spectrum.wavenumbers
+    width = wavenumbers[1] - wavenumbers[0]
+    edge = band_edge(TwoThirdsProduct.radius, points, LENGTH)
+    band = (wavenumbers >= width / 2) & (wavenumbers + width / 2 <= edge)
+    kept = wavenumbers[band]
+    expected = reference.values[: len(wavenumbers)][band]
+    difference = np.trapezoid(np.abs(spectrum.values[band] - expected), kept)
+    return float(difference / np.trapezoid(np.abs(expected), kept))
 
 
 def main() -> None:
