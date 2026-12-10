@@ -1,11 +1,10 @@
 import math
-import subprocess
-import sys
 from pathlib import Path
 
 import h5py
 import torch
 
+import taylor_green_2d
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, Integrator
 from specflow.mesh import Mesh
@@ -21,7 +20,6 @@ VELOCITY = "velocity"
 POINTS = 16
 LENGTH = 1.0
 VISCOSITY = 0.025
-CASE = Path(__file__).resolve().parents[1] / "cases" / "taylor_green_2d.py"
 CASE_VISCOSITY = 0.01
 WAVENUMBER_SQUARED = 2
 
@@ -90,11 +88,7 @@ def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
 def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_time(
     tmp_path: Path,
 ) -> None:
-    subprocess.run(
-        [sys.executable, str(CASE), "--output", str(tmp_path)],
-        check=True,
-        capture_output=True,
-    )
+    taylor_green_2d.build(tmp_path).run()
 
     with h5py.File(tmp_path / "time_series.h5", "r") as series:
         energy = read_dataset(series, "kinetic_energy")
