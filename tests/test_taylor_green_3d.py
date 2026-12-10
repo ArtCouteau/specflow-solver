@@ -19,7 +19,6 @@ GPU_RTOL = 1e-8
 GPU_POINTS = 64
 GPU_END = 5.0
 DIFFUSION_TARGET = 0.5
-OUTPUT_FILES = ("time_series.h5", "planes.h5")
 
 
 def read_rows(path: Path) -> torch.Tensor:
@@ -172,9 +171,9 @@ def test_smagorinsky_without_a_coefficient_is_the_newtonian_run_byte_for_byte(
     run_limited(newtonian, None, cuda)
     run_limited(closed, taylor_green_3d.Smagorinsky(coefficient=0.0), cuda)
 
-    for name in OUTPUT_FILES:
-        expected = read_datasets(newtonian / name)
-        written = read_datasets(closed / name)
+    for path in sorted(newtonian.iterdir()):
+        expected = read_datasets(path)
+        written = read_datasets(closed / path.name)
         assert expected.keys() <= written.keys()
         for key, content in expected.items():
-            assert written[key] == content, (name, key)
+            assert written[key] == content, (path.name, key)
