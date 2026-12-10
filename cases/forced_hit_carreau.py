@@ -11,7 +11,6 @@ import forced_hit_closure
 from specflow.graph.expressions import Expression
 from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.spectral import SphericalMask
 from specflow.physics.kinematics import VelocityGradientPhysical
@@ -34,14 +33,14 @@ def infinite_shear_viscosity(mesh: Mesh) -> float:
 
 
 def closure(mesh: Mesh) -> StressClosure:
-    """Return Carreau's closure of the excess viscosity, filtered by the 2/3 mask."""
+    """Return Carreau's closure of the excess viscosity, in the band of advection."""
     return StressClosureCarreau(
         velocity=forced_hit.VELOCITY,
         zero_shear_viscosity=ZERO_SHEAR_VISCOSITY,
         infinite_shear_viscosity=INFINITE_SHEAR_VISCOSITY,
         time_constant=TIME_CONSTANT,
         power_index=POWER_INDEX,
-        filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+        filter_spectral=SphericalMask(forced_hit.DEALIASED_PRODUCT.radius),
     )
 
 

@@ -17,7 +17,7 @@ from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
-from specflow.numerics.spectral import Plane, Project, ToPhysical
+from specflow.numerics.spectral import Plane, Project, ToPhysical, band_edge
 from specflow.numerics.shells import (
     ShellCounts,
     ShellIntegral,
@@ -52,6 +52,7 @@ from specflow.terms import (
 
 VELOCITY = "velocity"
 FORCING = "forcing"
+DEALIASED_PRODUCT = TwoThirdsProduct
 LENGTH = 2 * math.pi
 LARGEST_FORCED_WAVENUMBER = 2 * 2 * math.pi / LENGTH
 TARGET_DISSIPATION = 0.1
@@ -94,7 +95,7 @@ def derived_viscosity(points: int, length: float) -> float:
 
     It is that of ``points`` points per side of a domain of side ``length``.
     """
-    largest = 2 * math.pi / length * points / 3
+    largest = band_edge(DEALIASED_PRODUCT.radius, points, length)
     kolmogorov_length = TARGET_RESOLUTION / largest
     return (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
 
@@ -104,7 +105,7 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     wavenumbers = evaluate(ShellWavenumbers(), mesh)
     ratio = wavenumbers / LARGEST_FORCED_WAVENUMBER
     spectrum = ratio.pow(4).mul_(ratio.square().mul_(-2).exp_())
-    largest = 2 * math.pi / mesh.length * mesh.points / 3
+    largest = band_edge(DEALIASED_PRODUCT.radius, mesh.points, mesh.length)
     spectrum.masked_fill_(wavenumbers > largest, 0.0)
     spectrum.mul_(INITIAL_ENERGY / (spectrum.sum() * wavenumbers[1]))
     generator = torch.Generator().manual_seed(VELOCITY_SEED)
@@ -180,7 +181,9 @@ def log_window(
     energy = Capture("energy", window["mean/fluctuation_kinetic_energy"])
     dissipation_rate = Capture("dissipation_rate", total)
     reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
-    resolution = evaluate(Resolution(dissipation_rate, viscosity), mesh)
+    resolution = evaluate(
+        Resolution(dissipation_rate, viscosity, DEALIASED_PRODUCT.radius), mesh
+    )
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
     skewness = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)[2]
     shares = ", ".join(
@@ -211,7 +214,7 @@ def main() -> None:
     viscosity = derived_viscosity(mesh.points, mesh.length)
     diffusion = Diffusion(viscosity)
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+        DEALIASED_PRODUCT, variable=VELOCITY, velocity=VELOCITY
     )
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,

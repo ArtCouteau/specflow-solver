@@ -5,7 +5,6 @@ import forced_hit_closure
 from specflow.graph.expressions import Expression
 from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.spectral import SphericalMask
 from specflow.physics.kinematics import VelocityGradientPhysical
@@ -31,12 +30,12 @@ def width(mesh: Mesh) -> float:
 
 
 def closure(mesh: Mesh) -> StressClosure:
-    """Return Smagorinsky's closure, filtered by the 2/3 mask."""
+    """Return Smagorinsky's closure, filtered by the band of advection."""
     return StressClosureSmagorinsky(
         velocity=forced_hit.VELOCITY,
         coefficient=COEFFICIENT,
         width=width(mesh),
-        filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+        filter_spectral=SphericalMask(forced_hit.DEALIASED_PRODUCT.radius),
     )
 
 
