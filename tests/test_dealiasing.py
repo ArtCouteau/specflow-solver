@@ -18,7 +18,7 @@ def make_mesh(points: int, dimension: int) -> Mesh:
 def cosine(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
     wavevector = torch.tensor(integers, dtype=mesh.dtype)
     wavevector = wavevector.reshape(mesh.dimension, *mesh.dimension * (1,))
-    cosine_physical = torch.cos((wavevector * mesh.coordinates).sum(0))
+    cosine_physical = torch.cos((wavevector * mesh.coordinates()).sum(0))
     return mesh.decomposition.to_spectral(cosine_physical)
 
 

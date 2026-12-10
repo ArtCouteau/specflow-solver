@@ -107,7 +107,7 @@ def test_projected_advection_is_divergence_free() -> None:
 def test_advection_of_a_shear_by_a_uniform_flow() -> None:
     dimension = 3
     mesh = make_mesh(dimension)
-    x = mesh.coordinates[0]
+    x = mesh.coordinates()[0]
     u_physical = torch.zeros(dimension, *mesh.physical_shape, dtype=mesh.dtype)
     u_physical[0] = 0.7
     u_physical[-1] = 1.3 * torch.sin(x)
@@ -126,7 +126,7 @@ def test_advection_of_a_shear_by_a_uniform_flow() -> None:
 def test_advection_of_a_scalar_by_a_uniform_flow() -> None:
     dimension = 3
     mesh = make_mesh(dimension)
-    y = mesh.coordinates[1]
+    y = mesh.coordinates()[1]
     u_physical = torch.zeros(dimension, *mesh.physical_shape, dtype=mesh.dtype)
     u_physical[1] = 0.6
     state = {

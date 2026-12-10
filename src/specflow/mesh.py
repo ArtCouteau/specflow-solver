@@ -41,7 +41,6 @@ class Mesh:
     wavenumbers_squared: torch.Tensor = field(repr=False)
     nyquist_mask: torch.Tensor = field(repr=False)
     parseval_weights: torch.Tensor = field(repr=False)
-    coordinates: torch.Tensor = field(repr=False)
 
     def __init__(
         self,
@@ -75,9 +74,6 @@ class Mesh:
             "wavenumbers_squared": wavenumbers.square().sum(dim=0),
             "nyquist_mask": nyquist.any(dim=0).logical_not_().to(dtype),
             "parseval_weights": Mesh._parseval_weights(integers, nyquist, dtype),
-            "coordinates": Mesh._coordinates(
-                split, length / points, dtype, integers.device
-            ),
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
@@ -122,14 +118,9 @@ class Mesh:
         on_plane = (integers[-1] == 0) | nyquist[-1]
         return 2 - on_plane.to(dtype)
 
-    @staticmethod
-    def _coordinates(
-        decomposition: Decomposition,
-        spacing: float,
-        dtype: torch.dtype,
-        device: torch.device,
-    ) -> torch.Tensor:
-        indices = torch.arange(decomposition.points, device=device).to(dtype)
-        axes = [indices[s] for s in decomposition.physical_slices]
+    def coordinates(self) -> torch.Tensor:
+        """Return the coordinates $x$ of the local mesh points, built at each call."""
+        indices = torch.arange(self.points, device=self.device).to(self.dtype)
+        axes = [indices[s] for s in self.decomposition.physical_slices]
         grids = torch.meshgrid(*axes, indexing="ij")
-        return torch.stack(grids).mul_(spacing)
+        return torch.stack(grids).mul_(self.spacing)

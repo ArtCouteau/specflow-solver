@@ -51,7 +51,7 @@ def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
-    coordinates = mesh.coordinates
+    coordinates = mesh.coordinates()
     x, y = coordinates[0], coordinates[1]
     shape = torch.ones_like(x)
     if mesh.dimension == 3:
@@ -202,7 +202,7 @@ def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> No
     integer = 2
     mesh = make_mesh(3)
     a, b, c = 1.0, 0.7, 0.4
-    x, y, z = mesh.coordinates * integer
+    x, y, z = mesh.coordinates() * integer
     velocity_physical = torch.stack(
         [
             a * torch.sin(z) + c * torch.cos(y),
@@ -286,7 +286,7 @@ def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate
 def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() -> None:
     phase = 1.0
     mesh = make_mesh(3)
-    z = mesh.coordinates[2]
+    z = mesh.coordinates()[2]
     zero = torch.zeros_like(z)
     velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
     forcing_physical = torch.stack([0.4 * torch.cos(2 * z + phase), zero, zero])

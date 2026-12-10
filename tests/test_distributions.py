@@ -80,7 +80,7 @@ def test_the_longitudinal_derivatives_of_a_shear_vanish_and_of_a_strain_do_not()
     None
 ):
     mesh = make_mesh(2)
-    x, y = mesh.coordinates[0], mesh.coordinates[1]
+    x, y = mesh.coordinates()[0], mesh.coordinates()[1]
     velocity_physical = torch.stack([torch.sin(x) + torch.sin(y), torch.cos(x)])
 
     derivatives_physical = longitudinal_derivatives(
@@ -124,7 +124,7 @@ def test_the_mean_enstrophy_field_is_the_enstrophy() -> None:
 
 def test_standardized_moments_of_a_sine_match_their_closed_forms() -> None:
     mesh = make_mesh(1, 16)
-    field_physical = 1 + 2 * torch.sin(mesh.coordinates[0])
+    field_physical = 1 + 2 * torch.sin(mesh.coordinates()[0])
 
     field = Capture("field", field_physical)
     mean, variance, skewness, flatness = evaluate(

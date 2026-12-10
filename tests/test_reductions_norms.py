@@ -49,7 +49,7 @@ def test_the_volume_average_of_a_product_is_the_parseval_sum_of_its_values() -> 
 
 def test_the_rms_of_a_sine_is_one_over_root_two() -> None:
     mesh = make_mesh(2)
-    field_physical = torch.sin(mesh.coordinates[0])
+    field_physical = torch.sin(mesh.coordinates()[0])
     field_spectral = mesh.decomposition.to_spectral(field_physical)
 
     rms = evaluate(RmsScalar(Capture("field", field_spectral)), mesh)

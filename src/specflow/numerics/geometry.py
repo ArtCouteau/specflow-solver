@@ -41,7 +41,7 @@ class Coordinates(Geometry):
 
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
-        return mesh.coordinates
+        return mesh.coordinates()
 
 
 @dataclass(frozen=True)

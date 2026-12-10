@@ -47,7 +47,7 @@ def assert_corner(
 
 def test_the_abc_flow_with_equal_coefficients_is_isotropic() -> None:
     mesh = make_mesh()
-    x, y, z = mesh.coordinates
+    x, y, z = mesh.coordinates()
     velocity_physical = torch.stack(
         [
             torch.sin(z) + torch.cos(y),
@@ -67,7 +67,7 @@ def test_the_taylor_green_vortex_is_two_component() -> None:
 
 def test_the_shear_wave_is_one_component() -> None:
     mesh = make_mesh()
-    y = mesh.coordinates[1]
+    y = mesh.coordinates()[1]
     velocity_physical = torch.stack(
         [torch.sin(y), torch.zeros_like(y), torch.zeros_like(y)]
     )
