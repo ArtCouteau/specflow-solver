@@ -1,30 +1,21 @@
-r"""Stochastic processes: random values evolving independently of the flow.
-
-A stochastic process holds real values on the CPU and a seeded CPU generator, so
-that its sequence is the same on every device and every rank. Terms read its
-values; the simulation alone starts, resumes and advances it, once after every
-step, and stores what ``saved`` returns in each snapshot.
-"""
+"""Stochastic processes: random values evolving independently of the flow."""
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Set
+from dataclasses import dataclass, field
 from typing import override
 
 import torch
+
+from specflow.graph.expressions import Capture
 
 
 class StochasticProcess(ABC):
     """Real values on the CPU, advanced by a seeded CPU generator.
 
-    The values are zero until ``start`` or ``resume``; ``start``, ``resume`` and
-    ``advance`` overwrite them in place.
-
-    Args:
-        name: The key of the stochastic process in a snapshot.
-        numel: The number of values, positive.
-        dtype: A real floating dtype.
-        seed: The seed of the generator, restored by ``start``.
+    The ``capture`` of the values reads them as ``advance`` updates them in place;
+    a run finds the process through it in the plans that read it.
     """
 
     def __init__(self, name: str, numel: int, dtype: torch.dtype, seed: int) -> None:
@@ -36,6 +27,7 @@ class StochasticProcess(ABC):
         self._seed = seed
         self._generator = torch.Generator()
         self.values = torch.zeros(numel, dtype=dtype)
+        self.capture = StochasticProcessValues(name, self.values, self)
 
     @property
     def saved(self) -> Mapping[str, torch.Tensor]:
@@ -48,20 +40,13 @@ class StochasticProcess(ABC):
         self._draw_initial()
 
     def resume(self, saved: Mapping[str, torch.Tensor]) -> None:
-        """Set the values and the generator from what ``saved`` returned, copying them.
-
-        Raises:
-            ValueError: A key is missing or unexpected, the values have another
-                shape, or the generator state is not a ``torch.uint8`` state of
-                the generator's size.
-        """
-        expected = {"values", "generator"}
-        for key in sorted(expected - saved.keys()):
-            raise ValueError(f"stochastic process {self.name!r} is missing {key!r}")
-        for key in sorted(saved.keys() - expected):
-            raise ValueError(
-                f"stochastic process {self.name!r} holds the unexpected key {key!r}"
-            )
+        """Set the values and the generator from a copy of what ``saved`` returned."""
+        check_keys(
+            saved.keys(),
+            {"values", "generator"},
+            f"stochastic process {self.name!r}",
+            "keys",
+        )
         values = saved["values"]
         if values.shape != self.values.shape:
             raise ValueError(
@@ -96,22 +81,32 @@ class StochasticProcess(ABC):
         )
 
 
-class OrnsteinUhlenbeckProcess(StochasticProcess):
-    r"""Independent Ornstein-Uhlenbeck values, with the exact update of any step.
+@dataclass(frozen=True, eq=False)
+class StochasticProcessValues(Capture):
+    """The capture of a stochastic process's values, which knows its process."""
 
-    The values start from their steady distribution, of mean 0 and standard
-    deviation $\sigma$, and a step of $\Delta t$ maps them to
-    $a e^{-\Delta t / \tau} + \sigma \sqrt{1 - e^{-2 \Delta t / \tau}} \, \xi$.
+    process: StochasticProcess = field(repr=False)
 
-    Args:
-        name: The key of the stochastic process in a snapshot.
-        numel: The number of values, positive.
-        dtype: A real floating dtype.
-        seed: The seed of the generator, restored by ``start``.
-        correlation_time: The correlation time $\tau$, positive and finite.
-        deviation: The steady standard deviation $\sigma$ of each value,
-            non-negative and finite.
+
+def stochastic_processes_read_by(
+    captures: Iterable[Capture],
+) -> tuple[StochasticProcess, ...]:
+    """Return the processes whose values are among ``captures``, by name.
+
+    Two processes of one name are refused, since they would share a snapshot group.
     """
+    processes: dict[str, StochasticProcess] = {}
+    for capture in captures:
+        if not isinstance(capture, StochasticProcessValues):
+            continue
+        process = capture.process
+        if processes.setdefault(process.name, process) is not process:
+            raise ValueError(f"stochastic process name {process.name!r} used twice")
+    return tuple(processes[name] for name in sorted(processes))
+
+
+class OrnsteinUhlenbeckProcess(StochasticProcess):
+    """Independent Ornstein-Uhlenbeck values, with the exact update of any step."""
 
     def __init__(
         self,
@@ -133,7 +128,6 @@ class OrnsteinUhlenbeckProcess(StochasticProcess):
         super().__init__(name, numel, dtype, seed)
         self._correlation_time = correlation_time
         self._deviation = deviation
-        self.start()
 
     @override
     def advance(self, time_step: float) -> None:
@@ -145,3 +139,18 @@ class OrnsteinUhlenbeckProcess(StochasticProcess):
     @override
     def _draw_initial(self) -> None:
         self.values.copy_(self._normal()).mul_(self._deviation)
+
+
+def check_keys(keys: Set[str], expected: Set[str], owner: str, noun: str) -> None:
+    """Check that ``keys`` are ``expected``, naming every missing and unexpected key."""
+    problems: list[str] = []
+    missing = sorted(expected - keys)
+    if missing:
+        problems.append(f"misses the {noun} {', '.join(map(repr, missing))}")
+    unexpected = sorted(keys - expected)
+    if unexpected:
+        problems.append(
+            f"holds the unexpected {noun} {', '.join(map(repr, unexpected))}"
+        )
+    if problems:
+        raise ValueError(f"{owner} {' and '.join(problems)}")

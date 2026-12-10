@@ -1,0 +1,112 @@
+"""Shells of integer wavenumbers, and the flux and shell integral of a spectrum."""
+
+import math
+from dataclasses import dataclass
+from typing import override
+
+import torch
+
+from specflow.graph.expressions import Expression, Operation
+from specflow.mesh import Mesh
+
+
+def _width(mesh: Mesh) -> float:
+    r"""Return the shell width $\Delta\kappa$."""
+    return 2 * math.pi / mesh.length
+
+
+def _indices(mesh: Mesh) -> torch.Tensor:
+    r"""Return the shell $\mathrm{round}(|n|)$ of each local wavenumber."""
+    squared = mesh.integer_wavenumbers.square().sum(dim=0).to(mesh.dtype)
+    return squared.sqrt_().round_().to(torch.int64)
+
+
+def _centres(mesh: Mesh) -> torch.Tensor:
+    r"""Return the shell centres $\kappa_m = m \, \Delta\kappa$."""
+    count = round(math.sqrt(mesh.dimension) * mesh.points / 2) + 1
+    centres = torch.arange(count, dtype=mesh.dtype, device=mesh.device)
+    return centres.mul_(_width(mesh))
+
+
+@dataclass(frozen=True)
+class ShellSum(Operation):
+    r"""The spectrum $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} f(n)$."""
+
+    field_spectral: Expression
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        totals = mesh.decomposition.binned_sum(
+            field_spectral * mesh.parseval_weights,
+            _indices(mesh),
+            len(_centres(mesh)),
+        )
+        return totals.div_(_width(mesh))
+
+
+@dataclass(frozen=True)
+class ShellIntegral(Operation):
+    r"""The shell integral $\sum_m B(\kappa_m) \, \Delta\kappa$ of a spectrum."""
+
+    spectrum: Expression
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum.sum(dim=-1).mul_(_width(mesh))
+
+
+@dataclass(frozen=True)
+class SpectralFlux(Operation):
+    r"""The flux $\Pi(\kappa_m) = -\sum_{m' \le m} B(\kappa_{m'})\,\Delta\kappa$."""
+
+    spectrum: Expression
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum.cumsum(dim=-1).mul_(-_width(mesh))
+
+
+@dataclass(frozen=True)
+class WithoutShellZero(Operation):
+    r"""The values of the shells $m \ge 1$ of a spectrum, without the mean's shell 0."""
+
+    spectrum: Expression
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum[..., 1:]
+
+
+@dataclass(frozen=True)
+class ShellWavenumbers(Operation):
+    r"""The shell centres $\kappa_m$."""
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        return _centres(mesh)
+
+
+@dataclass(frozen=True)
+class ShellCounts(Operation):
+    """The number of modes in each shell, over the full set of wavenumbers."""
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        return ShellCounts._counts(mesh)
+
+    @staticmethod
+    def _counts(mesh: Mesh) -> torch.Tensor:
+        """Return the number of modes in each shell, over all the wavenumbers."""
+        modes = mesh.parseval_weights.to(torch.int64)
+        return mesh.decomposition.binned_sum(modes, _indices(mesh), len(_centres(mesh)))
+
+
+@dataclass(frozen=True)
+class ShellBroadcast(Operation):
+    r"""The spectrum broadcast to its modes: $B(\kappa_m)$ at each mode of shell $m$."""
+
+    spectrum: Expression
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        return spectrum[..., _indices(mesh)]

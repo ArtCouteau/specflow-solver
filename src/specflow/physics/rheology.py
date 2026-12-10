@@ -1,0 +1,128 @@
+"""The formulas of the stress closures, pointwise in the velocity gradient."""
+
+from dataclasses import dataclass
+from typing import override
+
+from specflow.graph.expressions import Composite, Expression
+from specflow.mesh import Mesh
+from specflow.numerics.components import Contraction
+from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
+
+
+@dataclass(frozen=True)
+class SmagorinskyViscosityPhysical(Composite):
+    r"""Smagorinsky's eddy viscosity $\nu_t = (C_s \Delta)^2 \dot\gamma$.
+
+    $C_s$ is ``coefficient`` and $\Delta$ is ``width``.
+    """
+
+    velocity_gradient_physical: Expression
+    coefficient: float
+    width: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        strain_physical = StrainRateTensorPhysical(self.velocity_gradient_physical)
+        factor = (self.coefficient * self.width) ** 2
+        return factor * StrainRatePhysical(strain_physical)
+
+
+@dataclass(frozen=True)
+class SmagorinskyStressPhysical(Composite):
+    r"""Smagorinsky's residual stress $\tau_{ij} = -2 \nu_t S_{ij}$.
+
+    The momentum equation holds $-\partial_j \tau_{ij}$.
+    """
+
+    velocity_gradient_physical: Expression
+    coefficient: float
+    width: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        gradient_physical = self.velocity_gradient_physical
+        viscosity_physical = SmagorinskyViscosityPhysical(
+            gradient_physical, self.coefficient, self.width
+        )
+        strain_physical = StrainRateTensorPhysical(gradient_physical)
+        return -2 * (viscosity_physical * strain_physical)
+
+
+@dataclass(frozen=True)
+class ResidualDissipationPhysical(Composite):
+    r"""The residual dissipation $-\tau_{ij} S_{ij}$ of a residual stress."""
+
+    residual_stress_physical: Expression
+    velocity_gradient_physical: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        strain_physical = StrainRateTensorPhysical(self.velocity_gradient_physical)
+        return -Contraction(self.residual_stress_physical, strain_physical)
+
+
+@dataclass(frozen=True)
+class CarreauViscosityPhysical(Composite):
+    r"""Carreau's excess viscosity over its infinite-shear value.
+
+    It is $(\nu_0 - \nu_\infty)(1 + (\lambda \dot\gamma)^2)^{(n-1)/2}$.
+    $\nu_0$ is ``zero_shear_viscosity``, $\nu_\infty$ ``infinite_shear_viscosity``,
+    $\lambda$ ``time_constant`` and $n$ ``power_index``. Only the excess over
+    $\nu_\infty$ is here: ``Diffusion`` carries $\nu_\infty$, which IFRK4
+    integrates exactly, and a case must add it back.
+    """
+
+    velocity_gradient_physical: Expression
+    zero_shear_viscosity: float
+    infinite_shear_viscosity: float
+    time_constant: float
+    power_index: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        strain_physical = StrainRateTensorPhysical(self.velocity_gradient_physical)
+        rate_physical = self.time_constant * StrainRatePhysical(strain_physical)
+        base = 1 + rate_physical**2
+        excess = self.zero_shear_viscosity - self.infinite_shear_viscosity
+        return excess * base ** ((self.power_index - 1) / 2)
+
+
+@dataclass(frozen=True)
+class CarreauStressPhysical(Composite):
+    r"""Carreau's viscous stress $\sigma_{ij} = 2 \nu S_{ij}$ of the excess viscosity.
+
+    The fields are those of ``CarreauViscosityPhysical``, and so is the split of
+    $\nu_\infty$ into ``Diffusion``.
+    """
+
+    velocity_gradient_physical: Expression
+    zero_shear_viscosity: float
+    infinite_shear_viscosity: float
+    time_constant: float
+    power_index: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        gradient_physical = self.velocity_gradient_physical
+        viscosity_physical = CarreauViscosityPhysical(
+            gradient_physical,
+            self.zero_shear_viscosity,
+            self.infinite_shear_viscosity,
+            self.time_constant,
+            self.power_index,
+        )
+        strain_physical = StrainRateTensorPhysical(gradient_physical)
+        return 2 * (viscosity_physical * strain_physical)
+
+
+@dataclass(frozen=True)
+class ResolvedDissipationPhysical(Composite):
+    r"""The resolved dissipation $\sigma_{ij} S_{ij}$ of a viscous stress."""
+
+    viscous_stress_physical: Expression
+    velocity_gradient_physical: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        strain_physical = StrainRateTensorPhysical(self.velocity_gradient_physical)
+        return Contraction(self.viscous_stress_physical, strain_physical)

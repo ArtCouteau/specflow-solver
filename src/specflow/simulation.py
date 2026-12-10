@@ -3,17 +3,20 @@
 import logging
 import math
 import time as clock
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import torch
 
-from specflow.equation import Equation, merge_reads, unique_processes
+from specflow.equation import Equation
+from specflow.graph.plan import Plan
+from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, OutputWriter, SavedProcesses
-from specflow.stochastic import StochasticProcess
-from specflow.terms import State
+from specflow.outputs import Outputs, OutputWriter
+from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
+from specflow.snapshots import Snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -27,28 +30,22 @@ class _Stop:
 
 @dataclass(frozen=True)
 class _StartingPoint:
-    state: State
+    values: dict[str, torch.Tensor]
     time: float
     step: int
-    time_step: float | None
-    saved: SavedProcesses | None
+    snapshot: Snapshot | None
 
 
 class Simulation:
-    """Equations advanced by an integrator, which owns its time-step controller.
+    """Equations advanced by an integrator, which owns its time-step limiters.
 
-    ``run`` starts fresh at time 0 from a given initial state and ``resume`` continues
-    the latest snapshot of the outputs. With outputs, the stops are the output times of
-    the snapshots and of every time series, each an index times its interval from time
-    0, those within the landing tolerance of the smallest interval merged into one, and
-    the end of each run; the integrator lands on them exactly, so that a resumed run
-    lands on the times of the uninterrupted one. A snapshot is written at each of its
-    output times and at the end, and stores the time step the integrator proposed from
-    its state; the online pass evaluates each time series at its own output times only,
-    the end included only when it is one. Each stochastic process the terms read is
-    advanced once after every step, and every snapshot stores it. A fresh run with
-    outputs writes a snapshot and evaluates every time series at time 0; a resumed run
-    does neither at its starting time.
+    The simulation builds its ``state`` from its equations' variables; the
+    requests of its outputs are built on it. A run advances the stochastic
+    processes that the integrator's plans and the outputs' plans read.
+
+    A run builds timed plans if ``timed`` is set when it starts, and then logs
+    the share of each plan in its wall time, which spans the whole run, the
+    building of the plans included; that building counts as outside the plans.
     """
 
     def __init__(
@@ -56,253 +53,256 @@ class Simulation:
         mesh: Mesh,
         equations: Sequence[Equation],
         integrator: Integrator,
-        outputs: Outputs | None = None,
     ) -> None:
         self.mesh = mesh
         self.equations = tuple(equations)
         self.integrator = integrator
-        self.outputs = outputs
-        self._components = self._check_consistency()
-        self._processes = self._collect_processes()
+        self.timed = False
+        self.state = State(mesh, self._check_variables())
+        self._check_linear_operators()
 
-    def run(self, initial_state: State, end: float) -> dict[str, torch.Tensor]:
-        """Return the state at ``end``, integrated from ``initial_state`` at time 0.
+    def run(
+        self,
+        initial: Mapping[str, torch.Tensor],
+        end: float,
+        outputs: Outputs | None = None,
+    ) -> dict[str, torch.Tensor]:
+        """Integrate from the initial variables, at time 0, to ``end``.
 
-        The run starts fresh: at step 0, with the controller's initial time step and
-        every stochastic process started, and its outputs refuse a directory that holds
-        snapshots. The tensors of ``initial_state`` are copied once and never modified;
-        the run executes under inference mode, so the returned tensors are inference
-        tensors.
-
-        Raises:
-            ValueError: ``end`` is before 0, the initial state does not match the
-                equations and the mesh, or a request of the outputs is invalid.
+        The tensors given are left untouched. Return the values at ``end``.
         """
-        _check_end(0.0, end)
-        self._check_state(initial_state)
-        return self._integrate(_StartingPoint(initial_state, 0.0, 0, None, None), end)
+        Simulation._check_end(0.0, end)
+        values = self.state.populate(initial, 0.0)
+        self._check_values(values)
+        return self._integrate(_StartingPoint(values, 0.0, 0, None), end, outputs)
 
-    def resume(self, end: float) -> dict[str, torch.Tensor]:
-        """Return the state at ``end``, continuing the latest snapshot of the outputs.
+    def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
+        """Integrate from the latest snapshot of ``outputs`` to ``end``.
 
-        The run starts from the snapshot's state, time, step, proposed time step and
-        stochastic processes, and executes under inference mode, so the returned
-        tensors are inference tensors.
-
-        Raises:
-            ValueError: The simulation has no outputs, ``end`` is before the
-                snapshot's time, a variable is stored under another equation's name,
-                a stochastic process is missing from the snapshot, the snapshot
-                holds a stochastic process that no term reads, a request of the
-                outputs is invalid, or a time series has another interval or holds
-                other requests or rows of other shapes.
-            FileNotFoundError: The output directory holds no snapshot.
+        The variables, the stochastic processes and the step count are restored
+        from that snapshot, and so is the proposed time step if the integrator
+        has limiters. Return the values at ``end``.
         """
-        outputs = self.outputs
-        if outputs is None:
-            raise ValueError("a simulation without outputs has nothing to resume")
         snapshot = outputs.latest_snapshot(self.mesh)
-        _check_end(snapshot.time, end)
-        self._check_state(snapshot.state)
-        self._check_equations(snapshot.equations)
-        self._check_saved(snapshot.stochastic_processes)
-        start = _StartingPoint(
-            snapshot.state,
-            snapshot.time,
-            snapshot.step,
-            snapshot.time_step,
-            snapshot.stochastic_processes,
-        )
-        return self._integrate(start, end)
+        Simulation._check_end(snapshot.time, end)
+        values = snapshot.values(self.state)
+        self._check_values(values)
+        start = _StartingPoint(values, snapshot.time, snapshot.step, snapshot)
+        return self._integrate(start, end, outputs)
 
-    def _check_consistency(self) -> dict[str, tuple[int, ...] | None]:
-        names: set[str] = set()
+    def _check_variables(self) -> tuple[str, ...]:
         variables: list[str] = []
         for equation in self.equations:
-            if equation.name in names:
-                raise ValueError(f"equation name {equation.name!r} used twice")
-            names.add(equation.name)
             if equation.variable in variables:
                 raise ValueError(
                     f"variable {equation.variable!r} evolved by more than one equation"
                 )
             variables.append(equation.variable)
-        reads = merge_reads(equation.reads for equation in self.equations)
-        for key in reads:
-            if key not in variables:
-                raise ValueError(f"terms read {key!r}, which no equation evolves")
-        return {variable: reads.get(variable) for variable in variables}
+        return tuple(variables)
 
-    def _collect_processes(self) -> tuple[StochasticProcess, ...]:
-        processes = unique_processes(
-            process
-            for equation in self.equations
-            for process in equation.stochastic_processes
+    def _check_linear_operators(self) -> None:
+        operators = {e.variable: e.linear_operator() for e in self.equations}
+        plan = Plan(
+            operators, self.mesh, name="linear operators", log_level=logging.DEBUG
         )
-        names: set[str] = set()
-        for process in processes:
-            if process.name in names:
-                raise ValueError(f"stochastic process name {process.name!r} used twice")
-            names.add(process.name)
-        return processes
-
-    def _check_equations(self, stored: Mapping[str, str]) -> None:
-        for equation in self.equations:
-            name = stored[equation.variable]
-            if name != equation.name:
-                raise ValueError(
-                    f"variable {equation.variable!r} is stored under the equation "
-                    f"{name!r} in the latest snapshot, expected {equation.name!r}"
-                )
-
-    def _check_saved(self, saved: SavedProcesses) -> None:
-        read = {process.name for process in self._processes}
-        for name in sorted(read - saved.keys()):
+        names = sorted([*plan.arguments, *(capture.name for capture in plan.captures)])
+        if names:
             raise ValueError(
-                f"stochastic process {name!r} is missing from the latest snapshot"
-            )
-        for name in sorted(saved.keys() - read):
-            raise ValueError(
-                f"the latest snapshot holds the stochastic process {name!r}, "
-                f"which no term reads"
+                "a linear operator reads only geometry and constants, not "
+                f"{', '.join(names)}"
             )
 
-    def _saved(self) -> dict[str, Mapping[str, torch.Tensor]]:
-        return {process.name: process.saved for process in self._processes}
-
-    def _check_state(self, state: State) -> None:
-        for variable in self._components:
-            if variable not in state:
-                raise ValueError(f"state is missing the variable {variable!r}")
-        for key, tensor in state.items():
-            if key not in self._components:
-                raise ValueError(f"state key {key!r} is evolved by no equation")
-            self._check_tensor(key, tensor)
+    def _check_values(self, values: Mapping[str, torch.Tensor]) -> None:
+        for variable in self.state.variables:
+            self._check_tensor(variable, values[variable])
 
     def _check_tensor(self, key: str, tensor: torch.Tensor) -> None:
         mesh = self.mesh
-        components = self._components[key]
-        if components is None:
-            expected = mesh.spectral_shape
-        else:
-            expected = components + mesh.spectral_shape
-        if tensor.ndim < len(expected) or tensor.shape[-len(expected) :] != expected:
+        scalar = mesh.spectral_shape
+        vector = (mesh.dimension, *scalar)
+        if tensor.shape not in (scalar, vector):
             raise ValueError(
-                f"state key {key!r} has shape {tuple(tensor.shape)}, "
-                f"expected (..., {', '.join(map(str, expected))})"
+                f"variable {key!r} has shape {tuple(tensor.shape)}, expected "
+                f"{scalar} for a scalar or {vector} for a vector"
             )
         if tensor.dtype != mesh.complex_dtype:
             raise ValueError(
-                f"state key {key!r} has dtype {tensor.dtype}, "
+                f"variable {key!r} has dtype {tensor.dtype}, "
                 f"expected {mesh.complex_dtype}"
             )
-        if tensor.device != mesh.wavenumbers.device:
+        if tensor.device != mesh.device:
             raise ValueError(
-                f"state key {key!r} is on device {tensor.device}, "
-                f"expected {mesh.wavenumbers.device}"
+                f"variable {key!r} is on device {tensor.device}, expected {mesh.device}"
             )
 
     @torch.inference_mode()
-    def _integrate(self, start: _StartingPoint, end: float) -> dict[str, torch.Tensor]:
+    def _integrate(
+        self, start: _StartingPoint, end: float, outputs: Outputs | None
+    ) -> dict[str, torch.Tensor]:
         integrator = self.integrator
-        outputs = self.outputs
-        resumed = start.saved is not None
-        for process in self._processes:
-            if start.saved is None:
-                process.start()
-            else:
-                process.resume(start.saved[process.name])
-        state = {key: tensor.clone() for key, tensor in start.state.items()}
+        snapshot = start.snapshot
+        resumed = snapshot is not None
+        values = start.values
         time, step = start.time, start.step
+        run_start = clock.perf_counter()
+        integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
             intervals = {
                 name: series.interval for name, series in outputs.time_series.items()
             }
-            stops = _stops(time, end, outputs.snapshot_interval, intervals, resumed)
-            due = {stop.samples for stop in stops}
-            writer = outputs.open(self.mesh, self.equations, state, time, due, resumed)
-        integrator.setup(self.equations, state, start.time_step, time=time, step=step)
-        wall_start, step_start = clock.perf_counter(), step
-        for stop in stops:
-            while time < stop.time:
-                taken = integrator.step(time, stop.time)
-                time = stop.time if taken == stop.time - time else time + taken
-                for process in self._processes:
-                    process.advance(taken)
-                step += 1
-                logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
-            if writer is not None:
-                writer.sample(stop.samples, state, time, step)
-            if writer is not None and stop.snapshot:
-                proposed = integrator.time_step
-                writer.write(state, self._saved(), time, step, proposed)
-                wall = clock.perf_counter()
-                cfl_number = integrator.cfl_number
-                cfl = "" if cfl_number is None else f"CFL {cfl_number:.3g}, "
-                per_step = (wall - wall_start) / max(step - step_start, 1)
-                logger.info(
-                    f"step {step}, time {time:.6g}, time_step {proposed:.6g}, "
-                    f"{cfl}{per_step:.3g} s per step"
-                )
-                wall_start, step_start = wall, step
-        return state
-
-
-def _check_end(time: float, end: float) -> None:
-    if not end >= time:
-        raise ValueError(f"end {end} is before {time:g}")
-
-
-def _stops(
-    time: float,
-    end: float,
-    snapshot_interval: float,
-    intervals: Mapping[str, float],
-    resumed: bool,
-) -> list[_Stop]:
-    tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
-    stops = [
-        _Stop(output_time, True, frozenset())
-        for output_time in _output_times(time, end, snapshot_interval, tolerance)
-    ]
-    for name, interval in intervals.items():
-        stops += [
-            _Stop(output_time, False, frozenset({name}))
-            for output_time in _output_times(time, end, interval, tolerance)
-        ]
-    stops.sort(key=lambda stop: stop.time)
-    merged: list[_Stop] = []
-    if not resumed:
-        merged.append(_Stop(time, True, frozenset(intervals)))
-    for stop in stops:
-        if merged and stop.time - merged[-1].time <= tolerance:
-            last = merged.pop()
-            stop = _Stop(
-                last.time, last.snapshot or stop.snapshot, last.samples | stop.samples
+            stops = Simulation._stops(
+                time, end, outputs.snapshot_interval, intervals, resumed
             )
-        merged.append(stop)
-    if end > time:
-        samples = frozenset(
-            name
-            for name, interval in intervals.items()
-            if _is_output_time(end, interval, tolerance)
-        )
-        merged.append(_Stop(end, True, samples))
-    return merged
+            due = {stop.samples for stop in stops}
+            writer = outputs.open(self.mesh, due, values, resumed, timed=self.timed)
+        try:
+            captures = integrator.captures
+            if writer is not None:
+                captures |= writer.captures
+            processes = stochastic_processes_read_by(captures)
+            if snapshot is None:
+                for process in processes:
+                    process.start()
+            else:
+                check_keys(
+                    snapshot.stochastic_processes.keys(),
+                    {process.name for process in processes},
+                    "the latest snapshot",
+                    "stochastic processes",
+                )
+                snapshot.resume_processes(processes)
+                if writer is not None:
+                    writer.resume(values)
+            with Simulation._naming_step(step):
+                integrator.start(
+                    values, None if snapshot is None else snapshot.time_step
+                )
+            wall_start, step_start = clock.perf_counter(), step
+            for stop in stops:
+                while time < stop.time:
+                    proposed = integrator.time_step
+                    if stop.time - time <= proposed * (1 + LANDING_TOLERANCE):
+                        taken, time = stop.time - time, stop.time
+                    else:
+                        taken, time = proposed, time + proposed
+                    with Simulation._naming_step(step + 1):
+                        values = integrator.step(values, taken, time)
+                        for process in processes:
+                            process.advance(taken)
+                        integrator.propose_time_step(values)
+                    step += 1
+                    logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
+                if writer is not None and stop.samples:
+                    writer.sample(stop.samples, values, time, step)
+                if writer is not None and stop.snapshot:
+                    proposed = integrator.time_step
+                    variables = {name: values[name] for name in self.state.variables}
+                    saved = {process.name: process.saved for process in processes}
+                    writer.write(variables, saved, time, step, proposed)
+                    wall = clock.perf_counter()
+                    limits = "".join(
+                        f"{name} {limit.value:.3g}, "
+                        for name, limit in integrator.limits.items()
+                    )
+                    per_step = (wall - wall_start) / max(step - step_start, 1)
+                    logger.info(
+                        f"step {step}, time {time:.6g}, time_step {proposed:.6g} "
+                        f"set by {integrator.proposed_by}, {limits}"
+                        f"{per_step:.3g} s per step"
+                    )
+                    wall_start, step_start = wall, step
+        finally:
+            if self.timed:
+                plans = integrator.plans
+                if writer is not None:
+                    plans += writer.plans
+                wall = clock.perf_counter() - run_start
+                logger.info(Simulation._timing_table(plans, wall))
+        return values
 
+    @staticmethod
+    def _timing_table(plans: Sequence[Plan], wall: float) -> str:
+        rows = [(plan.name, plan.evaluations, plan.total_time) for plan in plans]
+        rows.append(("outside plans", 0, wall - sum(row[2] for row in rows)))
+        lines = ["timing of the plans: name | evaluations | time | share of wall time"]
+        lines += [
+            f"{name} | {evaluations} | {seconds:.6f} s | "
+            f"{100 * seconds / wall if wall > 0 else 0.0:.2f} %"
+            for name, evaluations, seconds in rows
+        ]
+        lines.append(f"wall time {wall:.6f} s")
+        return "\n".join(lines)
 
-def _output_times(
-    time: float, end: float, interval: float, tolerance: float
-) -> Iterator[float]:
-    index = math.floor(time / interval) + 1
-    while index * interval - time <= tolerance:
-        index += 1
-    while end - index * interval > tolerance:
-        yield index * interval
-        index += 1
+    @staticmethod
+    @contextmanager
+    def _naming_step(step: int) -> Generator[None]:
+        try:
+            yield
+        except FloatingPointError as error:
+            raise FloatingPointError(f"{error}, step {step}") from error
 
+    @staticmethod
+    def _check_end(time: float, end: float) -> None:
+        if not end >= time:
+            raise ValueError(f"end {end} is before {time:g}")
 
-def _is_output_time(time: float, interval: float, tolerance: float) -> bool:
-    return abs(round(time / interval) * interval - time) <= tolerance
+    @staticmethod
+    def _stops(
+        time: float,
+        end: float,
+        snapshot_interval: float,
+        intervals: Mapping[str, float],
+        resumed: bool,
+    ) -> list[_Stop]:
+        tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
+        stops = [
+            _Stop(output_time, True, frozenset())
+            for output_time in Simulation._output_times(
+                time, end, snapshot_interval, tolerance
+            )
+        ]
+        for name, interval in intervals.items():
+            stops += [
+                _Stop(output_time, False, frozenset({name}))
+                for output_time in Simulation._output_times(
+                    time, end, interval, tolerance
+                )
+            ]
+        stops.sort(key=lambda stop: stop.time)
+        merged: list[_Stop] = []
+        if not resumed:
+            merged.append(_Stop(time, True, frozenset(intervals)))
+        for stop in stops:
+            if merged and stop.time - merged[-1].time <= tolerance:
+                last = merged.pop()
+                stop = _Stop(
+                    last.time,
+                    last.snapshot or stop.snapshot,
+                    last.samples | stop.samples,
+                )
+            merged.append(stop)
+        if end > time:
+            samples = frozenset(
+                name
+                for name, interval in intervals.items()
+                if Simulation._is_output_time(end, interval, tolerance)
+            )
+            merged.append(_Stop(end, True, samples))
+        return merged
+
+    @staticmethod
+    def _output_times(
+        time: float, end: float, interval: float, tolerance: float
+    ) -> Iterator[float]:
+        index = math.floor(time / interval) + 1
+        while index * interval - time <= tolerance:
+            index += 1
+        while end - index * interval > tolerance:
+            yield index * interval
+            index += 1
+
+    @staticmethod
+    def _is_output_time(time: float, interval: float, tolerance: float) -> bool:
+        return abs(round(time / interval) * interval - time) <= tolerance

@@ -11,8 +11,12 @@ import h5py
 import pytest
 import torch
 
+from specflow.graph.expressions import Capture
+from specflow.graph.plan import evaluate
+from specflow.mesh import Mesh
+from specflow.numerics.distributions import StandardizedMoments
 from specflow.outputs import TIME_STATISTICS_NAME
-from specflow.processing.distributions import standardized_moments
+from specflow.processing.statistics import read_window_statistic
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"
@@ -20,21 +24,6 @@ CPU_POINTS = 16
 GPU_POINTS = 64
 INTERRUPTED_SNAPSHOT = 30
 TIME_SERIES_FILES = ("time_series.h5", "planes.h5")
-SCALARS = (
-    "kinetic_energy",
-    "fluctuation_kinetic_energy",
-    "dissipation_rate",
-    "enstrophy",
-    "injection_rate",
-)
-AVERAGED = (
-    "advection_budget_spectrum",
-    "diffusion_budget_spectrum",
-    "energy_spectrum",
-    "forcing_budget_spectrum",
-    "longitudinal_derivative_counts",
-    "longitudinal_derivative_moments",
-)
 SKEWNESS_RANGE = (-0.6, -0.4)
 
 
@@ -60,12 +49,6 @@ def cpu_output(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return path
 
 
-def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
-    dataset = file[name]
-    assert isinstance(dataset, h5py.Dataset)
-    return torch.as_tensor(dataset[()])
-
-
 def read_file(path: Path) -> dict[str, torch.Tensor]:
     entries: dict[str, torch.Tensor] = {}
     with h5py.File(path, "r") as file:
@@ -78,18 +61,11 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
     return entries
 
 
-def read_window(path: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(path / TIME_STATISTICS_NAME, "r") as statistics:
-        return {
-            f"{kind}/{name}": read_dataset(statistics, f"{kind}/{name}")
-            for kind in ("mean", "standard_error")
-            for name in (*SCALARS, *AVERAGED)
-        }
-
-
-def skewness(window: dict[str, torch.Tensor]) -> float:
+def skewness(window: dict[str, torch.Tensor], points: int) -> float:
+    mesh = Mesh(points, 2 * math.pi, 3)
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    return standardized_moments(moments)[2].item()
+    standardized = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)
+    return standardized[2].item()
 
 
 def interrupt(source: Path, target: Path, snapshot: int) -> None:
@@ -136,7 +112,7 @@ def test_the_forced_flow_balances_injection_and_dissipation(
 
     logged = run_case(GPU_POINTS, output, cpu=False).stderr
 
-    window = read_window(output)
+    window = read_window_statistic(output / TIME_STATISTICS_NAME)
     injection = window["mean/injection_rate"].item()
     dissipation = window["mean/dissipation_rate"].item()
     errors = (
@@ -147,4 +123,4 @@ def test_the_forced_flow_balances_injection_and_dissipation(
     record_property("log", logged)
     assert math.isfinite(injection)
     assert abs(injection - dissipation) <= 2 * errors
-    assert SKEWNESS_RANGE[0] <= skewness(window) <= SKEWNESS_RANGE[1]
+    assert SKEWNESS_RANGE[0] <= skewness(window, GPU_POINTS) <= SKEWNESS_RANGE[1]

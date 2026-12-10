@@ -1,17 +1,30 @@
-"""The terms of an equation: the state, the kinds of terms and every term."""
+"""The terms of an equation: the kinds of terms and every term."""
 
-from specflow.terms.advection import Advection, DivergenceAdvection
-from specflow.terms.base import LinearTerm, NonlinearTerm, State, Term
+from specflow.terms.advection import (
+    Advection,
+    AdvectionDivergenceFormScalar,
+    AdvectionDivergenceFormVector,
+)
+from specflow.terms.base import DiffusiveTerm, LinearTerm, NonlinearTerm, Term
 from specflow.terms.diffusion import Diffusion
-from specflow.terms.forcing import OrnsteinUhlenbeckForcing
+from specflow.terms.forcing import ForcingOrnsteinUhlenbeck
+from specflow.terms.stress_closure import (
+    StressClosure,
+    StressClosureCarreau,
+    StressClosureSmagorinsky,
+)
 
 __all__ = [
     "Advection",
+    "AdvectionDivergenceFormScalar",
+    "AdvectionDivergenceFormVector",
     "Diffusion",
-    "DivergenceAdvection",
+    "DiffusiveTerm",
+    "ForcingOrnsteinUhlenbeck",
     "LinearTerm",
     "NonlinearTerm",
-    "OrnsteinUhlenbeckForcing",
-    "State",
+    "StressClosure",
+    "StressClosureCarreau",
+    "StressClosureSmagorinsky",
     "Term",
 ]

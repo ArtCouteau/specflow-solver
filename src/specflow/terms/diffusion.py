@@ -1,39 +1,26 @@
 """Diffusion of a variable."""
 
-from collections.abc import Mapping
 from typing import override
 
-import torch
+from collections.abc import Mapping
 
-from specflow.mesh import Mesh
-from specflow.terms.base import LinearTerm
+from specflow.graph.expressions import Constant, Expression
+from specflow.numerics.geometry import WavenumbersSquared
+from specflow.terms.base import DiffusiveTerm, LinearTerm
 
 
-class Diffusion(LinearTerm):
+class Diffusion(LinearTerm, DiffusiveTerm):
     r"""The linear term $\alpha \nabla^2 q$ of a variable, with a constant $\alpha$."""
 
-    def __init__(
-        self,
-        mesh: Mesh,
-        variable: str,
-        diffusivity: float,
-        components: tuple[int, ...] = (),
-    ) -> None:
-        self._variable = variable
-        self._components = components
-        self._multiplier = mesh.wavenumbers_squared * -diffusivity
+    def __init__(self, diffusivity: float) -> None:
+        self._diffusivity = diffusivity
+        self._multiplier = -diffusivity * WavenumbersSquared()
 
     @property
     @override
-    def name(self) -> str:
-        return "diffusion"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {self._variable: self._components}
-
-    @property
-    @override
-    def multiplier(self) -> torch.Tensor:
+    def multiplier(self) -> Expression:
         return self._multiplier
+
+    @override
+    def diffusivity(self, state: Mapping[str, Expression]) -> Expression:
+        return Constant(self._diffusivity)

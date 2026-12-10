@@ -25,11 +25,11 @@ _Avoid_: Fourier space, wavenumber space
 ## Evolution
 
 **State**:
-The variables at one instant, each identified by its name.
+The variables at one instant, each identified by its name, together with that instant.
 _Avoid_: solution, solution variable
 
 **Variable**:
-A named field of the state, evolved by exactly one equation (e.g. velocity).
+A named scalar or vector field of the state, evolved by exactly one equation (e.g. velocity).
 _Avoid_: unknown, prognostic field
 
 **Equation**:
@@ -94,7 +94,7 @@ One integration of a simulation up to an end time: a fresh run from an initial s
 _Avoid_: restart, job
 
 **Time-step limiter**:
-A rule that bounds each time step from the state: a fixed time step, or one set by a CFL number or a diffusion number. The integrator takes the smallest bound of its limiters.
+A rule that caps each time step from the state, such as a CFL number or a diffusion number kept below a target. The integrator takes the smallest maximum time step of its limiters; without any, the time step is fixed.
 _Avoid_: time-step controller, time stepper, step-size control
 
 **Landing tolerance**:
@@ -115,6 +115,40 @@ _Avoid_: history, log
 **Offline pass**:
 A loop over a run's snapshots, after the run, that computes diagnostics from each snapshot and adds them to it.
 _Avoid_: post-processing
+
+## Computation
+
+**Expression**:
+A node of a computation graph: a leaf, an operation or a composite.
+_Avoid_: node, graph
+
+**Leaf**:
+An expression with no operands: an argument, a capture, geometry or a constant.
+_Avoid_: input, wrapper
+
+**Argument**:
+A leaf whose value is handed in at each evaluation, identified by its name, such as a variable or the time.
+_Avoid_: input, placeholder
+
+**Capture**:
+A leaf that is the live tensor of its owner, such as the time step taken or a stochastic process's values; a stochastic process's capture leads the run to the process.
+_Avoid_: buffer, variable
+
+**Geometry**:
+A leaf that is an array of the mesh, such as the wavenumbers or the coordinates.
+_Avoid_: mesh leaf, mesh array
+
+**Operation**:
+An expression that computes a tensor from its operands' tensors.
+_Avoid_: primitive, kernel, operator
+
+**Composite**:
+A named expression that a plan expands into other expressions.
+_Avoid_: macro, formula
+
+**Plan**:
+The ordered, merged nodes of named requests, evaluated in one pass.
+_Avoid_: evaluator, schedule
 
 ## Parallelism
 

@@ -1,0 +1,7 @@
+---
+Status: accepted, amends ADR-0016 and ADR-0022
+---
+
+# Spectral fields carry no Nyquist content
+
+Every spectral field already had zero Nyquist modes in practice, since the 2/3 rule zeroes them, the forward transform served only that product, random initial velocities masked them and the forcing refuses them, yet the code kept a second set of wavenumbers for them: derivative wavenumbers zero on the Nyquist modes, and an inverse built from them, `InverseWavenumbersSquared`, which was not $1/\kappa^2$ there. The invariant is now explicit: `ToSpectral` multiplies its result by the mesh's Nyquist mask, and `State.populate` masks the variables it is given, logging a warning that names each variable it changed, so a random field is accepted as an initial condition. `Gradient`, `Divergence`, `Curl2D`, `Curl3D` and `Project` use the wavenumbers $\kappa$ themselves, the inverse is `SafeReciprocal(WavenumbersSquared())`, zero at $\kappa = 0$, and the geometry atoms are `IntegerWavenumbers`, `Coordinates` and `ParsevalWeights`, which keeps its weight of 1 on the Nyquist plane since `ShellCounts` counts the modes of the full spectrum with it. The forcing still refuses a radius reaching the Nyquist modes, and the structural check of ADR-0016 becomes that a forward transform has no Nyquist content. Two designs were rejected: derivative wavenumbers with a matching inverse, two sets of wavenumbers and an inverse easy to mistake for $1/\kappa^2$; and an odd $N$, which has no Nyquist modes but breaks the even-$N$ meshes and benchmarks.

@@ -1,15 +1,4 @@
-r"""Write the 3D Taylor-Green vortex at $32^3$ and Re 100, our own benchmark, to a file.
-
-The run is resolved at $32^3$: IFRK4 with a CFL time step, $\nu = 1/100$, up to
-$t = 1$. The file holds, every 0.05, the step, time, kinetic energy, enstrophy and
-dissipation rate, under a header that records the settings and the commit of the code.
-``tests/test_taylor_green_3d.py`` reruns this script and compares its output with
-``data/taylor_green_3d_32.dat``. Regenerate that file only when a change is meant to
-alter the numbers.
-
-Usage: ``python scripts/taylor_green_3d_32.py [OUTPUT]``, ``OUTPUT`` being
-``data/taylor_green_3d_32.dat`` by default.
-"""
+"""Write the 3D Taylor-Green vortex at $32^3$ and Re 100, our benchmark, to a file."""
 
 import math
 import sys
@@ -19,19 +8,21 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.graph.expressions import Expression
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, TimeSeries, code_commit
-from specflow.processing import diagnostics
-from specflow.processing.evaluation import Request
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Project
+from specflow.outputs import Outputs, TimeSeries
+from specflow.physics import flows
+from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.snapshots import code_commit
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "data" / "taylor_green_3d_32.dat"
+VELOCITY = "velocity"
 POINTS = 32
 LENGTH = 2 * math.pi
 VISCOSITY = 1 / 100
@@ -45,25 +36,28 @@ COLUMNS = ("step", "time", "energy", "enstrophy", "dissipation_rate")
 
 def run(directory: Path) -> np.ndarray:
     """Run the vortex with its outputs in ``directory`` and return the rows."""
-    mesh = Mesh(POINTS, LENGTH, 3, SerialDecomposition(POINTS, 3))
+    mesh = Mesh(POINTS, LENGTH, 3)
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceFormVector(
+            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+        ),
     ]
-    equation = Equation("momentum", "velocity", terms, projection=mesh.project)
-    requests: dict[str, Request] = {
-        "energy": diagnostics.kinetic_energy,
-        "enstrophy": diagnostics.enstrophy,
-        "dissipation_rate": diagnostics.dissipation_rate,
+    equation = Equation(VELOCITY, terms, projection=Project)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator)
+    velocity = simulation.state[VELOCITY]
+    requests: dict[str, Expression] = {
+        "energy": KineticEnergy(velocity),
+        "enstrophy": Enstrophy(velocity),
+        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
     }
-    constants = {"mesh": mesh, "viscosity": VISCOSITY}
     time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
-    outputs = Outputs(directory, END, time_series, constants)
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [equation], IFRK4(controller), outputs)
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    outputs = Outputs(directory, END, time_series)
 
-    simulation.run({"velocity": mesh.decomposition.to_spectral(velocity_physical)}, END)
+    velocity_physical = flows.taylor_green_3d_physical(mesh)
+    initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
+    simulation.run(initial, END, outputs)
 
     with h5py.File(directory / f"{TIME_SERIES}.h5", "r") as series:
         columns = [np.asarray(series[name], dtype=np.float64) for name in COLUMNS]

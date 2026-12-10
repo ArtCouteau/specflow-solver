@@ -54,6 +54,7 @@ reportUnknownArgumentType = "warning"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = ["--strict-markers"]
 markers = ["gpu: a heavy benchmark run that needs a CUDA device; kept out of CI"]
 

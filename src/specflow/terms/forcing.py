@@ -1,31 +1,32 @@
 """Forcing of the velocity by an Ornstein-Uhlenbeck process."""
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import override
 
-import torch
-
+from specflow.graph.expressions import Expression
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.stochastic import OrnsteinUhlenbeckProcess, StochasticProcess
-from specflow.terms.base import NonlinearTerm, State
+from specflow.numerics.sparse import (
+    ComplexFromPairs,
+    RemoveAlong,
+    Scatter,
+    SparseDirections,
+    SparseIndices,
+    SparseLocalIndices,
+    SparseLocalModes,
+    SparsePaired,
+    SparsePartners,
+    SymmetrizeConjugates,
+)
+from specflow.physics.stochastic import OrnsteinUhlenbeckProcess
+from specflow.terms.base import NonlinearTerm
 
 
-class OrnsteinUhlenbeckForcing(NonlinearTerm):
+class ForcingOrnsteinUhlenbeck(NonlinearTerm):
     r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$.
 
-    The forcing builds its own Ornstein-Uhlenbeck process, named ``forcing``, with
-    the real and imaginary parts of each component of each forced mode as values,
-    and shapes them into a solenoidal force, Hermitian on the plane
-    $\kappa_z = 0$, at every call of ``contribution``. The term reads no state key.
-
-    Args:
-        mesh: A 2D or 3D mesh.
-        correlation_time: The correlation time $\tau$, positive and finite.
-        amplitude: The rms of the steady force, non-negative and finite.
-        largest_wavenumber: The dimensional $\kappa_f$, met within a relative
-            $10^{-10}$; it must force at least one mode and no Nyquist mode.
-        seed: The seed of the stochastic process's generator.
+    The mesh only sizes the process, and must be the run's.
     """
 
     def __init__(
@@ -35,6 +36,8 @@ class OrnsteinUhlenbeckForcing(NonlinearTerm):
         amplitude: float,
         largest_wavenumber: float,
         seed: int,
+        *,
+        name: str,
     ) -> None:
         if mesh.dimension == 1:
             raise ValueError("forcing needs a 2D or 3D mesh, got 1D")
@@ -42,106 +45,29 @@ class OrnsteinUhlenbeckForcing(NonlinearTerm):
             raise ValueError(
                 f"amplitude must be non-negative and finite, got {amplitude}"
             )
-        self._mesh = mesh
-        integers = _global_integers(mesh)
-        forced = _forced(mesh, integers, largest_wavenumber)
-        positions = torch.full(forced.shape, -1, dtype=torch.int64)
-        positions[forced] = torch.arange(int(forced.sum().item()))
-        indices = forced.nonzero()
-        vectors = integers[:, forced].to(mesh.dtype)
-        self._directions = vectors.div_(vectors.square().sum(dim=0).sqrt_())
-        on_plane = indices[:, -1] == 0
-        self._plane = on_plane.nonzero().squeeze(1)
-        partners = (mesh.points - indices[on_plane]).remainder_(mesh.points)
-        partners[:, -1] = 0
-        self._partners = positions[tuple(partners.unbind(dim=1))]
-        modes = 2 * len(indices) - len(self._plane)
+        self._radius = largest_wavenumber
+        indices = evaluate(SparseIndices(largest_wavenumber), mesh)
+        paired = evaluate(SparsePaired(largest_wavenumber), mesh)
+        self._shape = tuple(indices.shape)
+        modes = 2 * indices.shape[-1] - paired.numel()
         deviation = amplitude / math.sqrt(2 * modes * (mesh.dimension - 1))
-        self._local_modes, self._local_indices = _local(mesh, indices)
-        self._process = OrnsteinUhlenbeckProcess(
-            self.name,
-            2 * self._directions.numel(),
+        self.stochastic_process = OrnsteinUhlenbeckProcess(
+            name,
+            2 * indices.numel(),
             mesh.dtype,
             seed,
             correlation_time,
             deviation,
         )
 
-    @property
     @override
-    def name(self) -> str:
-        return "forcing"
-
-    @property
-    @override
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        return {}
-
-    @property
-    @override
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        return (self._process,)
-
-    @override
-    def contribution(self, state: State, time: float) -> torch.Tensor:
-        mesh = self._mesh
-        coefficients = self._shaped()[:, self._local_modes]
-        contribution_spectral = torch.zeros(
-            (mesh.dimension, *mesh.spectral_shape),
-            dtype=mesh.complex_dtype,
-            device=mesh.device,
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
+        radius = self._radius
+        coefficients = ComplexFromPairs(self.stochastic_process.capture, self._shape)
+        solenoidal = RemoveAlong(coefficients, SparseDirections(radius))
+        symmetric = SymmetrizeConjugates(
+            solenoidal, SparsePartners(radius), SparsePaired(radius)
         )
-        index = (slice(None), *self._local_indices)
-        contribution_spectral[index] = coefficients.to(mesh.device)
-        return contribution_spectral
-
-    def _shaped(self) -> torch.Tensor:
-        directions = self._directions
-        values = self._process.values.view(*directions.shape, 2)
-        coefficients = torch.view_as_complex(values).clone()
-        along = (directions * coefficients).sum(dim=0)
-        coefficients.sub_(directions * along)
-        symmetric = coefficients[:, self._partners].conj_physical_()
-        symmetric.add_(coefficients[:, self._plane]).mul_(math.sqrt(0.5))
-        coefficients[:, self._plane] = symmetric
-        return coefficients
-
-
-def _global_integers(mesh: Mesh) -> torch.Tensor:
-    points = mesh.points
-    full = (torch.arange(points) + points // 2).remainder_(points).sub_(points // 2)
-    last = torch.arange(points // 2 + 1)
-    axes = (mesh.dimension - 1) * [full] + [last]
-    return torch.stack(torch.meshgrid(*axes, indexing="ij"))
-
-
-def _forced(
-    mesh: Mesh, integers: torch.Tensor, largest_wavenumber: float
-) -> torch.Tensor:
-    magnitudes = integers.square().sum(dim=0).to(torch.float64).sqrt_()
-    limit = largest_wavenumber * (1 + 1e-10) * mesh.length / (2 * math.pi)
-    forced = (magnitudes > 0).logical_and_(magnitudes <= limit)
-    if not bool(forced.any().item()):
-        raise ValueError(f"largest wavenumber {largest_wavenumber} forces no mode")
-    nyquist = (integers.abs() == mesh.points // 2).any(dim=0)
-    if bool(forced.logical_and(nyquist).any().item()):
-        raise ValueError(
-            f"largest wavenumber {largest_wavenumber} reaches the Nyquist modes"
-        )
-    return forced
-
-
-def _local(
-    mesh: Mesh, indices: torch.Tensor
-) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
-    slices = mesh.decomposition.spectral_slices
-    inside = torch.ones(len(indices), dtype=torch.bool)
-    for axis, block in enumerate(slices):
-        column = indices[:, axis]
-        inside.logical_and_(column >= block.start).logical_and_(column < block.stop)
-    local_modes = inside.nonzero().squeeze(1)
-    local_indices = tuple(
-        indices[local_modes, axis].sub(block.start).to(mesh.device)
-        for axis, block in enumerate(slices)
-    )
-    return local_modes, local_indices
+        return Scatter(symmetric, SparseLocalModes(radius), SparseLocalIndices(radius))

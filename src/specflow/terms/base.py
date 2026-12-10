@@ -1,21 +1,9 @@
-"""The two kinds of terms of an equation.
-
-A linear term is diagonal in spectral space: its contribution is its multiplier
-times the equation's variable, and the multiplier enters the linear operator.
-A nonlinear term computes its contribution from the state, the time and the values
-of the stochastic processes it declares, which are frozen over the stages of a step.
-Both declare ``reads``, the state keys they read with the component shape expected
-for each, ``()`` for a scalar and ``(d,)`` for a vector.
-"""
+"""The two kinds of terms of an equation."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
-import torch
-
-from specflow.stochastic import StochasticProcess
-
-type State = Mapping[str, torch.Tensor]
+from specflow.graph.expressions import Expression
 
 
 class LinearTerm(ABC):
@@ -23,41 +11,26 @@ class LinearTerm(ABC):
 
     @property
     @abstractmethod
-    def name(self) -> str:
-        """The key of the term's contribution."""
-
-    @property
-    @abstractmethod
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        """The component shape of each state key the term reads."""
-
-    @property
-    @abstractmethod
-    def multiplier(self) -> torch.Tensor:
+    def multiplier(self) -> Expression:
         """The multiplier of each wavenumber, broadcast over the components."""
 
 
 class NonlinearTerm(ABC):
     """A term evaluated from the state and the time."""
 
-    @property
     @abstractmethod
-    def name(self) -> str:
-        """The key of the term's contribution."""
-
-    @property
-    @abstractmethod
-    def reads(self) -> Mapping[str, tuple[int, ...]]:
-        """The component shape of each state key the term reads."""
-
-    @property
-    @abstractmethod
-    def stochastic_processes(self) -> Sequence[StochasticProcess]:
-        """The stochastic processes whose values the term reads."""
-
-    @abstractmethod
-    def contribution(self, state: State, time: float) -> torch.Tensor:
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
         """Return the term's contribution in spectral space, before any projection."""
 
 
 type Term = LinearTerm | NonlinearTerm
+
+
+class DiffusiveTerm(ABC):
+    """A term whose explicit stability is bounded by a diffusivity."""
+
+    @abstractmethod
+    def diffusivity(self, state: Mapping[str, Expression]) -> Expression:
+        """Return the diffusivity, a field at the mesh points or a 0-D constant."""

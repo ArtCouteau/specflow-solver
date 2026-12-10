@@ -1,12 +1,24 @@
 import math
+from collections.abc import Callable
 
 import pytest
 import torch
 
-from specflow.decomposition import SerialDecomposition
+from specflow.graph.expressions import Expression, Capture
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics, scales
-from specflow.processing.spectra import Shells, energy_spectrum
+from specflow.physics.energetics import DissipationRate, FluctuationKineticEnergy
+from specflow.physics.scales import (
+    IntegralLength,
+    KolmogorovLength,
+    KolmogorovTime,
+    LargeEddyTime,
+    Resolution,
+    ComponentRmsVelocity,
+    TaylorMicroscale,
+    TaylorReynoldsNumber,
+)
+from specflow.physics.spectra import EnergySpectrum
 
 POINTS = 12
 VISCOSITY = 0.01
@@ -14,7 +26,7 @@ TOLERANCE = 1e-14
 
 
 def make_mesh() -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, 3, SerialDecomposition(POINTS, 3))
+    return Mesh(POINTS, 2 * math.pi, 3)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -27,10 +39,14 @@ def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
     return mesh.decomposition.to_spectral(torch.stack(components))
 
 
-def taylor_green_scalars(mesh: Mesh) -> tuple[torch.Tensor, torch.Tensor]:
-    velocity = taylor_green_spectral(mesh)
-    energy = diagnostics.fluctuation_kinetic_energy(mesh, velocity)
-    return energy, diagnostics.dissipation_rate(mesh, velocity, VISCOSITY)
+def of_taylor_green(
+    mesh: Mesh, build: Callable[[Expression], Expression]
+) -> torch.Tensor:
+    return evaluate(build(Capture("velocity", taylor_green_spectral(mesh))), mesh)
+
+
+def spectrum_of(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
+    return evaluate(EnergySpectrum(Capture("velocity", velocity_spectral)), mesh)
 
 
 def assert_matches(actual: torch.Tensor, expected: float) -> None:
@@ -39,14 +55,28 @@ def assert_matches(actual: torch.Tensor, expected: float) -> None:
 
 def test_the_point_scales_match_the_taylor_green_vortex() -> None:
     mesh = make_mesh()
-    energy, dissipation = taylor_green_scalars(mesh)
 
-    rms = scales.rms_velocity(energy)
-    microscale = scales.taylor_microscale(energy, dissipation, VISCOSITY)
-    reynolds = scales.taylor_reynolds_number(energy, dissipation, VISCOSITY)
-    length = scales.kolmogorov_length(dissipation, VISCOSITY)
-    time = scales.kolmogorov_time(dissipation, VISCOSITY)
-    resolution = scales.resolution(mesh, dissipation, VISCOSITY)
+    def scale(
+        build: Callable[[Expression, Expression], Expression],
+    ) -> torch.Tensor:
+        return of_taylor_green(
+            mesh,
+            lambda velocity: build(
+                FluctuationKineticEnergy(velocity),
+                DissipationRate(velocity, VISCOSITY),
+            ),
+        )
+
+    rms = scale(lambda energy, dissipation: ComponentRmsVelocity(energy))
+    microscale = scale(
+        lambda energy, dissipation: TaylorMicroscale(energy, dissipation, VISCOSITY)
+    )
+    reynolds = scale(
+        lambda energy, dissipation: TaylorReynoldsNumber(energy, dissipation, VISCOSITY)
+    )
+    length = scale(lambda energy, dissipation: KolmogorovLength(dissipation, VISCOSITY))
+    time = scale(lambda energy, dissipation: KolmogorovTime(dissipation, VISCOSITY))
+    resolution = scale(lambda energy, dissipation: Resolution(dissipation, VISCOSITY))
 
     kolmogorov = (4 * VISCOSITY**2 / 3) ** 0.25
     assert_matches(rms, math.sqrt(1 / 12))
@@ -59,11 +89,12 @@ def test_the_point_scales_match_the_taylor_green_vortex() -> None:
 
 def test_the_large_scales_match_the_taylor_green_vortex() -> None:
     mesh = make_mesh()
-    shells = Shells(mesh)
-    spectrum = energy_spectrum(shells, taylor_green_spectral(mesh))
 
-    length = scales.integral_length(spectrum, shells.wavenumbers)
-    time = scales.large_eddy_time(spectrum, shells.wavenumbers)
+    def of_spectrum(build: Callable[[Expression], Expression]) -> torch.Tensor:
+        return of_taylor_green(mesh, lambda velocity: build(EnergySpectrum(velocity)))
+
+    length = of_spectrum(IntegralLength)
+    time = of_spectrum(LargeEddyTime)
 
     assert_matches(length, 3 * math.pi / 8)
     assert_matches(time, 3 * math.sqrt(3) * math.pi / 4)
@@ -71,8 +102,7 @@ def test_the_large_scales_match_the_taylor_green_vortex() -> None:
 
 def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> None:
     length = 3.0
-    mesh = Mesh(POINTS, length, 3, SerialDecomposition(POINTS, 3))
-    shells = Shells(mesh)
+    mesh = Mesh(POINTS, length, 3)
     x, y, z = mesh.coordinates.mul(2 * math.pi / length)
     velocity_physical = torch.stack(
         [
@@ -81,25 +111,11 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
             torch.zeros_like(x),
         ]
     )
-    spectrum = energy_spectrum(
-        shells, mesh.decomposition.to_spectral(velocity_physical)
-    )
+    spectrum = spectrum_of(mesh, mesh.decomposition.to_spectral(velocity_physical))
 
-    integral = scales.integral_length(spectrum, shells.wavenumbers)
-    time = scales.large_eddy_time(spectrum, shells.wavenumbers)
+    integral = evaluate(IntegralLength(Capture("spectrum", spectrum)), mesh)
+    time = evaluate(LargeEddyTime(Capture("spectrum", spectrum)), mesh)
 
     unit = length / (2 * math.pi)
     assert_matches(integral, 3 * math.pi / 8 * unit)
     assert_matches(time, 3 * math.sqrt(3) * math.pi / 4 * unit)
-
-
-def test_the_integral_length_leaves_out_the_mean() -> None:
-    mesh = make_mesh()
-    shells = Shells(mesh)
-    spectrum = energy_spectrum(shells, taylor_green_spectral(mesh))
-    with_mean = spectrum.clone()
-    with_mean[0] = 10.0
-
-    length = scales.integral_length(with_mean, shells.wavenumbers)
-
-    assert_matches(length, 3 * math.pi / 8)

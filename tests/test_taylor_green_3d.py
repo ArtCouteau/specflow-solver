@@ -8,25 +8,29 @@ import h5py
 import pytest
 import torch
 
-from specflow import flows
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, CFLTimeStep
+from specflow.graph.expressions import Expression
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Project
 from specflow.outputs import (
     Outputs,
     TimeSeries,
 )
-from specflow.processing import diagnostics
-from specflow.processing.evaluation import Request
+from specflow.physics import flows
+from specflow.physics.energetics import DissipationRate, Enstrophy, KineticEnergy
 from specflow.simulation import Simulation
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "data" / "TGV_Re1600.dat"
 OWN_BENCHMARK = ROOT / "data" / "taylor_green_3d_32.dat"
 REGENERATE = ROOT / "scripts" / "taylor_green_3d_32.py"
+SMAGORINSKY_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_smagorinsky.dat"
+REGENERATE_SMAGORINSKY = ROOT / "scripts" / "taylor_green_3d_32_smagorinsky.py"
+CARREAU_BENCHMARK = ROOT / "data" / "taylor_green_3d_32_carreau.dat"
+REGENERATE_CARREAU = ROOT / "scripts" / "taylor_green_3d_32_carreau.py"
 OWN_BENCHMARK_VISCOSITY = 1 / 100
 VISCOSITY = 1 / 1600
 LENGTH = 2 * math.pi
@@ -71,35 +75,37 @@ def read_reference() -> dict[str, torch.Tensor]:
 
 
 def make_mesh(points: int, device: torch.device) -> Mesh:
-    return Mesh(points, LENGTH, 3, SerialDecomposition(points, 3), device=device)
+    return Mesh(points, LENGTH, 3, device=device)
 
 
 def make_equation(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(3,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceFormVector(
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
+        ),
     ]
-    return Equation("momentum", "velocity", terms, projection=mesh.project)
+    return Equation("velocity", terms, projection=Project)
 
 
 def run_taylor_green_3d(
     points: int, end: float, path: Path, device: torch.device
 ) -> dict[str, torch.Tensor]:
     mesh = make_mesh(points, device)
-    requests: dict[str, Request] = {
-        "energy": diagnostics.kinetic_energy,
-        "dissipation_rate": diagnostics.dissipation_rate,
-        "enstrophy": diagnostics.enstrophy,
-    }
-    constants = {"mesh": mesh, "viscosity": VISCOSITY}
-    time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
-    outputs = Outputs(path, END, time_series, constants)
-    controller = CFLTimeStep(mesh, "velocity", CFL_TARGET, INITIAL_TIME_STEP)
-    simulation = Simulation(mesh, [make_equation(mesh)], IFRK4(controller), outputs)
     velocity_physical = flows.taylor_green_3d_physical(mesh)
-    state = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter("velocity", CFL_TARGET)])
+    simulation = Simulation(mesh, [make_equation(mesh)], integrator)
+    velocity = simulation.state["velocity"]
+    requests: dict[str, Expression] = {
+        "energy": KineticEnergy(velocity),
+        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
+        "enstrophy": Enstrophy(velocity),
+    }
+    time_series = {TIME_SERIES: TimeSeries(requests, REQUESTS_INTERVAL)}
+    outputs = Outputs(path, END, time_series)
 
-    simulation.run(state, end)
+    initial = {"velocity": mesh.decomposition.to_spectral(velocity_physical)}
+    simulation.run(initial, end, outputs)
 
     with h5py.File(path / f"{TIME_SERIES}.h5", "r") as series:
         names = ("time", "step", *DIAGNOSTICS)
@@ -165,6 +171,33 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
     initial = rows[0, 2:].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * OWN_BENCHMARK_VISCOSITY]
     assert initial == pytest.approx(closed_forms, rel=1e-12)
+    assert torch.equal(rows[:, 0], expected[:, 0])
+    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+
+
+def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) -> None:
+    output = tmp_path / SMAGORINSKY_BENCHMARK.name
+
+    subprocess.run(
+        [sys.executable, str(REGENERATE_SMAGORINSKY), str(output)], check=True
+    )
+
+    rows = read_rows(output)
+    expected = read_rows(SMAGORINSKY_BENCHMARK)
+    initial = rows[0, 2:5].tolist()
+    closed_forms = [1 / 8, 3 / 8, 0.75 * VISCOSITY]
+    assert initial == pytest.approx(closed_forms, rel=1e-12)
+    assert torch.equal(rows[:, 0], expected[:, 0])
+    torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
+
+
+def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> None:
+    output = tmp_path / CARREAU_BENCHMARK.name
+
+    subprocess.run([sys.executable, str(REGENERATE_CARREAU), str(output)], check=True)
+
+    rows = read_rows(output)
+    expected = read_rows(CARREAU_BENCHMARK)
     assert torch.equal(rows[:, 0], expected[:, 0])
     torch.testing.assert_close(rows[:, 1:], expected[:, 1:], rtol=1e-10, atol=0)
 

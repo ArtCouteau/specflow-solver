@@ -1,0 +1,94 @@
+"""Energies, dissipation and enstrophy of a spectral velocity, global and local."""
+
+from dataclasses import dataclass
+from typing import override
+
+from specflow.graph.expressions import Composite, Expression
+from specflow.mesh import Mesh
+from specflow.numerics.reductions import ParsevalSum
+from specflow.numerics.components import Contraction, SquaredNormVector
+from specflow.numerics.elementwise import SquaredNormScalar
+from specflow.numerics.geometry import WavenumbersSquared
+from specflow.numerics.spectral import RemoveMean
+from specflow.physics.kinematics import (
+    StrainRateTensorPhysical,
+    VorticitySpectral,
+)
+
+
+@dataclass(frozen=True)
+class KineticEnergy(Composite):
+    r"""The kinetic energy $\tfrac12 \langle u_i u_i \rangle$."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return 0.5 * ParsevalSum(SquaredNormVector(self.velocity_spectral))
+
+
+@dataclass(frozen=True)
+class FluctuationKineticEnergy(Composite):
+    r"""The kinetic energy $\tfrac12 \langle u'_i u'_i \rangle$ of the fluctuation."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return 0.5 * ParsevalSum(RemoveMean(SquaredNormVector(self.velocity_spectral)))
+
+
+@dataclass(frozen=True)
+class DissipationRate(Composite):
+    r"""The dissipation rate $\nu \langle \partial_j u_i \partial_j u_i \rangle$."""
+
+    velocity_spectral: Expression
+    viscosity: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        squared_norm_spectral = SquaredNormVector(self.velocity_spectral)
+        squares_spectral = squared_norm_spectral * WavenumbersSquared()
+        return self.viscosity * ParsevalSum(squares_spectral)
+
+
+@dataclass(frozen=True)
+class Enstrophy(Composite):
+    r"""The enstrophy $\tfrac12 \langle \omega^2 \rangle$, in 2D or 3D."""
+
+    velocity_spectral: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        vorticity_spectral = VorticitySpectral(self.velocity_spectral)
+        return 0.5 * ParsevalSum(_squared(mesh, vorticity_spectral))
+
+
+@dataclass(frozen=True)
+class DissipationPhysical(Composite):
+    r"""The local dissipation $2 \nu S_{ij} S_{ij}$ at the mesh points."""
+
+    velocity_gradient_physical: Expression
+    viscosity: float
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        strain_physical = StrainRateTensorPhysical(self.velocity_gradient_physical)
+        return 2 * self.viscosity * Contraction(strain_physical, strain_physical)
+
+
+@dataclass(frozen=True)
+class EnstrophyPhysical(Composite):
+    r"""The local enstrophy $\tfrac12 \omega^2$ at the mesh points."""
+
+    vorticity_physical: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return 0.5 * _squared(mesh, self.vorticity_physical)
+
+
+def _squared(mesh: Mesh, vorticity: Expression) -> Expression:
+    if mesh.dimension == 3:
+        return SquaredNormVector(vorticity)
+    return SquaredNormScalar(vorticity)

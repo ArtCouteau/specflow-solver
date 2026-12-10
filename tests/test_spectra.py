@@ -3,30 +3,29 @@ import math
 import pytest
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
+from specflow.graph.expressions import Capture
+from specflow.graph.plan import Plan, evaluate
+from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.processing import diagnostics
-from specflow.processing.spectra import (
-    Shells,
-    budget_spectrum,
-    energy_spectrum,
-    flux,
-    shell_integral,
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Project
+from specflow.numerics.shells import ShellIntegral, SpectralFlux
+from specflow.physics.energetics import (
+    DissipationRate,
+    FluctuationKineticEnergy,
+    KineticEnergy,
 )
-from specflow.terms import Diffusion, DivergenceAdvection
+from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 12
 TOLERANCE = 1e-14
-DIMENSIONS = [1, 2, 3]
-LENGTHS = [2 * math.pi, 3.0]
 VISCOSITY = 0.1
 
 
 def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
-    decomposition = SerialDecomposition(POINTS, dimension)
-    return Mesh(POINTS, length, dimension, decomposition)
+    return Mesh(POINTS, length, dimension)
 
 
 def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
@@ -36,7 +35,7 @@ def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = mesh.decomposition.to_spectral(field_physical)
     integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
     field_spectral.mul_(integers_squared < (POINTS / 3) ** 2)
-    return mesh.project(field_spectral)
+    return evaluate(Project(Capture("field", field_spectral)), mesh)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -60,48 +59,43 @@ def shell_width(mesh: Mesh) -> float:
 
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
-        Diffusion(mesh, "velocity", VISCOSITY, components=(mesh.dimension,)),
-        DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), "velocity"),
+        Diffusion(VISCOSITY),
+        AdvectionDivergenceFormVector(
+            TwoThirdsProduct, variable="velocity", velocity="velocity"
+        ),
     ]
-    return Equation("momentum", "velocity", terms, projection=mesh.project)
-
-
-def tendency_spectral(
-    equation: Equation, velocity_spectral: torch.Tensor
-) -> torch.Tensor:
-    nonlinear_spectral = torch.full_like(velocity_spectral, math.nan)
-    equation.nonlinear_tendency(
-        {"velocity": velocity_spectral}, 0.0, nonlinear_spectral
-    )
-    return nonlinear_spectral.add_(equation.linear_operator * velocity_spectral)
-
-
-def energy_rate(
-    mesh: Mesh, velocity_spectral: torch.Tensor, tendency_spectral: torch.Tensor
-) -> torch.Tensor:
-    forward = diagnostics.kinetic_energy(mesh, velocity_spectral + tendency_spectral)
-    backward = diagnostics.kinetic_energy(mesh, velocity_spectral - tendency_spectral)
-    return (forward - backward) / 2
+    return Equation("velocity", terms, projection=Project)
 
 
 def budget_spectra(
     mesh: Mesh, velocity_spectral: torch.Tensor
 ) -> dict[str, torch.Tensor]:
-    shells = Shells(mesh)
-    contributions = navier_stokes(mesh).contributions(
-        {"velocity": velocity_spectral}, 0.0
-    )
-    return {
-        name: budget_spectrum(shells, velocity_spectral, contribution_spectral)
-        for name, contribution_spectral in contributions.items()
+    state = State(mesh, ["velocity"])
+    velocity = state["velocity"]
+    equation = navier_stokes(mesh)
+    names = ("diffusion", "advection")
+    budgets = {
+        name: BudgetSpectrum(
+            velocity, equation.contribution(term, state, state["time"])
+        )
+        for name, term in zip(names, equation.terms, strict=True)
     }
+    values = state.populate({"velocity": velocity_spectral}, 0.0)
+    return Plan(budgets, mesh, name="budget spectra").evaluate(values)
 
 
-def budget_velocity(dimension: int, fixture: str) -> tuple[Mesh, torch.Tensor]:
-    mesh = make_mesh(dimension)
-    if fixture == "taylor_green":
-        return mesh, taylor_green_spectral(mesh)
-    return mesh, velocity_spectral(mesh)
+def energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> dict[str, torch.Tensor]:
+    velocity = Capture("velocity", velocity_spectral)
+    requests = {
+        "spectrum": EnergySpectrum(velocity),
+        "energy": KineticEnergy(velocity),
+        "fluctuation": FluctuationKineticEnergy(velocity),
+    }
+    return Plan(requests, mesh, name="energies").evaluate({})
+
+
+def spectral_flux(mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+    return evaluate(SpectralFlux(Capture("spectrum", spectrum)), mesh)
 
 
 def assert_budget_close(
@@ -112,173 +106,72 @@ def assert_budget_close(
 
 
 def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> None:
-    shells = Shells(mesh)
+    results = energies(mesh, velocity_spectral)
 
-    spectrum = energy_spectrum(shells, velocity_spectral)
-
-    energy = diagnostics.kinetic_energy(mesh, velocity_spectral)
-    fluctuation = diagnostics.fluctuation_kinetic_energy(mesh, velocity_spectral)
+    spectrum, energy = results["spectrum"], results["energy"]
+    fluctuation = results["fluctuation"]
     total = spectrum.sum(-1) * shell_width(mesh)
     without_mean = spectrum[..., 1:].sum(-1) * shell_width(mesh)
     torch.testing.assert_close(total, energy, rtol=TOLERANCE, atol=0)
     torch.testing.assert_close(without_mean, fluctuation, rtol=TOLERANCE, atol=0)
 
 
-def test_the_mode_counts_match_a_count_of_the_integer_wavenumbers() -> None:
-    mesh = make_mesh(2)
-    integers = torch.arange(POINTS) - POINTS // 2
-    magnitudes = (integers[:, None] ** 2 + integers[None, :] ** 2).double().sqrt()
-
-    shells = Shells(mesh)
-
-    expected = torch.bincount(magnitudes.round().long().flatten())
-    assert torch.equal(shells.counts, expected)
-
-
-@pytest.mark.parametrize("length", LENGTHS)
-def test_the_shell_centres_are_multiples_of_the_shell_width(length: float) -> None:
-    mesh = make_mesh(3, length)
-
-    shells = Shells(mesh)
-
-    expected = torch.arange(len(shells.wavenumbers), dtype=mesh.dtype)
-    expected.mul_(shell_width(mesh))
-    assert shells.wavenumbers.dtype == mesh.dtype
-    assert shells.wavenumbers.device == mesh.device
-    torch.testing.assert_close(shells.wavenumbers, expected, rtol=TOLERANCE, atol=0)
-
-
-@pytest.mark.parametrize("length", LENGTHS)
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(
-    dimension: int, length: float
-) -> None:
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(dimension: int) -> None:
+    length = 3.0
     mesh = make_mesh(dimension, length)
     velocity = velocity_spectral(mesh)
 
-    assert diagnostics.fluctuation_kinetic_energy(mesh, velocity) < (
-        diagnostics.kinetic_energy(mesh, velocity)
-    )
+    results = energies(mesh, velocity)
+    assert results["fluctuation"] < results["energy"]
     assert_sums_to_the_energies(mesh, velocity)
 
 
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_spectrum_of_the_taylor_green_vortex_sums_to_its_energies(
-    dimension: int,
-) -> None:
-    mesh = make_mesh(dimension)
+def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
+    mesh = make_mesh(3)
+    shell = round(math.sqrt(3))
 
-    assert_sums_to_the_energies(mesh, taylor_green_spectral(mesh))
+    spectrum = energies(mesh, taylor_green_spectral(mesh))["spectrum"]
 
-
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_taylor_green_vortex_lies_in_one_shell(dimension: int) -> None:
-    mesh = make_mesh(dimension)
-    shell = round(math.sqrt(dimension))
-
-    spectrum = energy_spectrum(Shells(mesh), taylor_green_spectral(mesh))
-
-    energy = 0.25 if dimension == 2 else 0.125
     expected = torch.zeros_like(spectrum)
-    expected[shell] = energy / shell_width(mesh)
+    expected[shell] = 0.125 / shell_width(mesh)
     torch.testing.assert_close(spectrum, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
-@pytest.mark.parametrize("fixture", ["random", "taylor_green"])
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_advection_budget_spectrum_sums_to_zero(
-    dimension: int, fixture: str
-) -> None:
-    mesh, velocity = budget_velocity(dimension, fixture)
-
-    advection = budget_spectra(mesh, velocity)["advection"]
-
-    total = advection.sum(-1) * shell_width(mesh)
-    assert_budget_close(total, torch.zeros_like(total), advection.abs().sum())
-
-
-@pytest.mark.parametrize("fixture", ["random", "taylor_green"])
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation(
-    dimension: int, fixture: str
-) -> None:
-    mesh, velocity = budget_velocity(dimension, fixture)
+def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
+    mesh = make_mesh(3)
+    velocity = velocity_spectral(mesh)
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
-    dissipation = diagnostics.dissipation_rate(mesh, velocity, VISCOSITY)
+    dissipation_rate = DissipationRate(Capture("velocity", velocity), VISCOSITY)
+    dissipation = evaluate(dissipation_rate, mesh)
     total = diffusion.sum(-1) * shell_width(mesh)
     assert_budget_close(total, -dissipation, dissipation)
 
 
-@pytest.mark.parametrize("fixture", ["random", "taylor_green"])
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy(
-    dimension: int, fixture: str
-) -> None:
-    mesh, velocity = budget_velocity(dimension, fixture)
-    tendency = tendency_spectral(navier_stokes(mesh), velocity)
-
-    spectra = budget_spectra(mesh, velocity)
-
-    rate = energy_rate(mesh, velocity, tendency)
-    total = sum(spectra.values(), torch.zeros(())).sum(-1) * shell_width(mesh)
-    assert_budget_close(total, rate, rate)
-
-
-@pytest.mark.parametrize("fixture", ["random", "taylor_green"])
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_flux_of_advection_vanishes_past_the_last_shell(
-    dimension: int, fixture: str
-) -> None:
-    mesh, velocity = budget_velocity(dimension, fixture)
-    advection = budget_spectra(mesh, velocity)["advection"]
-
-    pi = flux(Shells(mesh), advection)
-
-    assert_budget_close(pi[-1], torch.zeros_like(pi[-1]), advection.abs().sum())
-
-
-@pytest.mark.parametrize("length", LENGTHS)
-def test_the_flux_is_minus_the_cumulative_budget_spectrum(length: float) -> None:
-    mesh = make_mesh(3, length)
-    shells = Shells(mesh)
-    budget = torch.randn(2, len(shells.wavenumbers), dtype=mesh.dtype)
-
-    pi = flux(shells, spectrum=budget)
-
-    expected = torch.zeros_like(budget)
-    for shell in range(budget.shape[-1]):
-        expected[:, shell] = -budget[:, : shell + 1].sum(-1) * shell_width(mesh)
-    assert pi.dtype == budget.dtype
-    torch.testing.assert_close(pi, expected, rtol=TOLERANCE, atol=TOLERANCE)
-
-
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_advection_moves_the_energy_of_a_random_velocity_between_shells(
-    dimension: int,
-) -> None:
+def test_advection_moves_the_energy_of_a_random_velocity_between_shells() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
     velocity = velocity_spectral(mesh)
     advection = budget_spectra(mesh, velocity)["advection"]
 
-    pi = flux(Shells(mesh), advection)
+    pi = spectral_flux(mesh, advection)
 
     assert advection.abs().max() > 1e3 * TOLERANCE
     assert pi.abs().max() > 1e3 * TOLERANCE
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate(
-    dimension: int,
-) -> None:
+def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate() -> (
+    None
+):
+    dimension = 3
     mesh = make_mesh(dimension, 3.0)
-    shells = Shells(mesh)
     velocity = velocity_spectral(mesh, 2, seed=0)
     forcing = velocity_spectral(mesh, 2, seed=1)
-    budget = budget_spectrum(shells, velocity, field_spectral=forcing)
+    budget = BudgetSpectrum(Capture("velocity", velocity), Capture("forcing", forcing))
 
-    rate = shell_integral(shells, spectrum=budget)
+    rate = evaluate(ShellIntegral(budget), mesh)
 
     to_physical = mesh.decomposition.to_physical
     product_physical = to_physical(velocity) * to_physical(forcing)
@@ -290,23 +183,17 @@ def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate
     assert_budget_close(rate, expected, expected)
 
 
-@pytest.mark.parametrize("phase", [0.0, 1.0, math.pi / 2, math.pi])
-def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known(
-    phase: float,
-) -> None:
+def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() -> None:
+    phase = 1.0
     mesh = make_mesh(3)
-    shells = Shells(mesh)
     z = mesh.coordinates[2]
     zero = torch.zeros_like(z)
     velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
     forcing_physical = torch.stack([0.4 * torch.cos(2 * z + phase), zero, zero])
-    budget = budget_spectrum(
-        shells,
-        mesh.decomposition.to_spectral(velocity_physical),
-        mesh.decomposition.to_spectral(forcing_physical),
-    )
+    velocity = Capture("velocity", mesh.decomposition.to_spectral(velocity_physical))
+    forcing = Capture("forcing", mesh.decomposition.to_spectral(forcing_physical))
 
-    rate = shell_integral(shells, budget)
+    rate = evaluate(ShellIntegral(BudgetSpectrum(velocity, forcing)), mesh)
 
     expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
     assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)

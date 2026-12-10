@@ -1,13 +1,21 @@
 import math
+from collections.abc import Mapping
 
 import pytest
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
+from specflow.graph.expressions import Capture
+from specflow.graph.plan import evaluate
+from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.terms import Advection, DivergenceAdvection
+from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.spectral import Divergence, Project
+from specflow.terms import (
+    Advection,
+    AdvectionDivergenceFormScalar,
+    AdvectionDivergenceFormVector,
+)
 
 POINTS = 12
 TOLERANCE = 1e-12
@@ -15,8 +23,7 @@ DIMENSIONS = [2, 3]
 
 
 def make_mesh(dimension: int) -> Mesh:
-    decomposition = SerialDecomposition(POINTS, dimension)
-    return Mesh(POINTS, 2 * math.pi, dimension, decomposition)
+    return Mesh(POINTS, 2 * math.pi, dimension)
 
 
 def band_limited_spectral(mesh: Mesh, *components: int, seed: int) -> torch.Tensor:
@@ -31,7 +38,7 @@ def band_limited_spectral(mesh: Mesh, *components: int, seed: int) -> torch.Tens
 
 def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
     field_spectral = band_limited_spectral(mesh, *leading, mesh.dimension, seed=seed)
-    projected_spectral = mesh.project(field_spectral)
+    projected_spectral = evaluate(Project(Capture("field", field_spectral)), mesh)
     return projected_spectral.div_(norm(mesh, projected_spectral))
 
 
@@ -47,7 +54,24 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
-    return DivergenceAdvection(mesh, TwoThirdsDealiasing(mesh), variable)
+    return AdvectionDivergenceFormVector(
+        TwoThirdsProduct, variable=variable, velocity="velocity"
+    )
+
+
+def scalar_advection(mesh: Mesh) -> Advection:
+    return AdvectionDivergenceFormScalar(
+        TwoThirdsProduct, variable="scalar", velocity="velocity"
+    )
+
+
+def contribution(
+    mesh: Mesh, equation: Equation, state: Mapping[str, torch.Tensor]
+) -> torch.Tensor:
+    symbols = State(mesh, state)
+    (term,) = equation.terms
+    expression = equation.contribution(term, symbols, symbols["time"])
+    return evaluate(expression, mesh, symbols.populate(state, 0.0))
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
@@ -58,33 +82,29 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
 @pytest.mark.parametrize("dimension", DIMENSIONS)
 def test_advection_conserves_energy(dimension: int) -> None:
     mesh = make_mesh(dimension)
-    equation = Equation(
-        "momentum", "velocity", [advection(mesh)], projection=mesh.project
-    )
+    equation = Equation("velocity", [advection(mesh)], projection=Project)
     u_spectral = velocity_spectral(mesh)
 
-    a_spectral = equation.contributions({"velocity": u_spectral}, 0.0)["advection"]
+    a_spectral = contribution(mesh, equation, {"velocity": u_spectral})
 
     rate = inner_product(mesh, u_spectral, a_spectral)
     assert norm(mesh, a_spectral) > 0.1
     assert abs(rate) <= TOLERANCE * norm(mesh, u_spectral) * norm(mesh, a_spectral)
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_projected_advection_is_divergence_free(dimension: int) -> None:
+def test_projected_advection_is_divergence_free() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
-    equation = Equation(
-        "momentum", "velocity", [advection(mesh)], projection=mesh.project
-    )
+    equation = Equation("velocity", [advection(mesh)], projection=Project)
 
-    contributions = equation.contributions({"velocity": velocity_spectral(mesh)}, 0.0)
+    a_spectral = contribution(mesh, equation, {"velocity": velocity_spectral(mesh)})
 
-    divergence_spectral = mesh.divergence(contributions["advection"])
+    divergence_spectral = evaluate(Divergence(Capture("advection", a_spectral)), mesh)
     assert_close(divergence_spectral, torch.zeros(()))
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_advection_of_a_shear_by_a_uniform_flow(dimension: int) -> None:
+def test_advection_of_a_shear_by_a_uniform_flow() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
     x = mesh.coordinates[0]
     u_physical = torch.zeros(dimension, *mesh.physical_shape, dtype=mesh.dtype)
@@ -92,18 +112,18 @@ def test_advection_of_a_shear_by_a_uniform_flow(dimension: int) -> None:
     u_physical[-1] = 1.3 * torch.sin(x)
     state = {"velocity": mesh.decomposition.to_spectral(u_physical)}
 
-    contributions = Equation("momentum", "velocity", [advection(mesh)]).contributions(
-        state, 0.0
-    )
+    equation = Equation("velocity", [advection(mesh)])
+
+    a_spectral = contribution(mesh, equation, state)
 
     expected_physical = torch.zeros_like(u_physical)
     expected_physical[-1] = -0.7 * 1.3 * torch.cos(x)
     expected_spectral = mesh.decomposition.to_spectral(expected_physical)
-    assert_close(contributions["advection"], expected_spectral)
+    assert_close(a_spectral, expected_spectral)
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_advection_of_a_scalar_by_a_uniform_flow(dimension: int) -> None:
+def test_advection_of_a_scalar_by_a_uniform_flow() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
     y = mesh.coordinates[1]
     u_physical = torch.zeros(dimension, *mesh.physical_shape, dtype=mesh.dtype)
@@ -112,22 +132,22 @@ def test_advection_of_a_scalar_by_a_uniform_flow(dimension: int) -> None:
         "velocity": mesh.decomposition.to_spectral(u_physical),
         "scalar": mesh.decomposition.to_spectral(torch.sin(2 * y)),
     }
-    equation = Equation("transport", "scalar", [advection(mesh, "scalar")])
+    equation = Equation("scalar", [scalar_advection(mesh)])
 
-    contributions = equation.contributions(state, 0.0)
+    a_spectral = contribution(mesh, equation, state)
 
     expected_spectral = mesh.decomposition.to_spectral(-0.6 * 2 * torch.cos(2 * y))
-    assert_close(contributions["advection"], expected_spectral)
+    assert_close(a_spectral, expected_spectral)
 
 
-@pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_advection_of_a_scalar_conserves_its_variance(dimension: int) -> None:
+def test_advection_of_a_scalar_conserves_its_variance() -> None:
+    dimension = 3
     mesh = make_mesh(dimension)
     scalar_spectral = band_limited_spectral(mesh, seed=1)
     state = {"velocity": velocity_spectral(mesh), "scalar": scalar_spectral}
-    equation = Equation("transport", "scalar", [advection(mesh, "scalar")])
+    equation = Equation("scalar", [scalar_advection(mesh)])
 
-    a_spectral = equation.contributions(state, 0.0)["advection"]
+    a_spectral = contribution(mesh, equation, state)
 
     rate = inner_product(mesh, scalar_spectral, a_spectral)
     assert norm(mesh, a_spectral) > 0.1

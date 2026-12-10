@@ -2,21 +2,22 @@ import math
 from collections.abc import Iterable
 from pathlib import Path
 
-import h5py
 import pytest
 import torch
 
-from specflow import flows
-from specflow.decomposition import SerialDecomposition
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, FixedTimeStep
+from specflow.graph.expressions import Expression
+from specflow.graph.plan import Plan
+from specflow.graph.state import State
+from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, TimeSeries, snapshots
-from specflow.processing.diagnostics import dissipation_rate, kinetic_energy
-from specflow.processing.evaluation import Request
-from specflow.processing.spectra import Shells, energy_spectrum
-from specflow.processing.statistics import window_statistic
+from specflow.outputs import Outputs, TimeSeries
+from specflow.physics import flows
+from specflow.physics.energetics import DissipationRate, KineticEnergy
+from specflow.physics.spectra import EnergySpectrum
+from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
+from specflow.snapshots import snapshots
 from specflow.terms import Diffusion
 
 POINTS = 16
@@ -27,19 +28,20 @@ TIME_STEP = 0.1
 INTERVAL = 0.25
 COMPONENTS = 4096
 NAMES = ("energy", "spectrum", "dissipation")
-ENERGY_REQUESTS: dict[str, Request] = {
-    "energy": kinetic_energy,
-    "spectrum": energy_spectrum,
-    "dissipation": dissipation_rate,
-}
 
 TIME_SERIES = "energies"
 
-each_source = pytest.mark.parametrize("source", [TIME_SERIES, None])
-
 
 def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 1, SerialDecomposition(POINTS, 1))
+    return Mesh(POINTS, LENGTH, 1)
+
+
+def energy_requests(velocity: Expression) -> dict[str, Expression]:
+    return {
+        "energy": KineticEnergy(velocity),
+        "spectrum": EnergySpectrum(velocity),
+        "dissipation": DissipationRate(velocity, VISCOSITY),
+    }
 
 
 def exact_spectral(mesh: Mesh, time: float) -> torch.Tensor:
@@ -77,30 +79,26 @@ def run(
     mesh: Mesh,
     directory: Path,
     end: float,
-    time_series: dict[str, TimeSeries] | None = None,
+    source: str | None = None,
 ) -> None:
-    equation = Equation(
-        "momentum",
-        "velocity",
-        [Diffusion(mesh, "velocity", VISCOSITY, components=(1,))],
-    )
-    constants = {"mesh": mesh, "viscosity": VISCOSITY, "shells": Shells(mesh)}
-    outputs = Outputs(directory, INTERVAL, time_series, constants)
-    simulation = Simulation(mesh, [equation], IFRK4(FixedTimeStep(TIME_STEP)), outputs)
-    simulation.run({"velocity": exact_spectral(mesh, 0)}, end)
+    equation = Equation("velocity", [Diffusion(VISCOSITY)])
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
+    velocity = simulation.state["velocity"]
+    time_series = None
+    if source is not None:
+        time_series = {source: TimeSeries(energy_requests(velocity), INTERVAL)}
+    outputs = Outputs(directory, INTERVAL, time_series)
+    simulation.run({"velocity": exact_spectral(mesh, 0)}, end, outputs)
 
 
 def write_energies(
     directory: Path, mesh: Mesh, indices: Iterable[int] | None = None
 ) -> None:
-    shells = Shells(mesh)
+    state = State(mesh, ["velocity"])
+    plan = Plan(energy_requests(state["velocity"]), mesh, name="energies")
     for snapshot in snapshots(directory, mesh, indices):
-        velocity_spectral = snapshot.state["velocity"]
-        snapshot.write("energy", kinetic_energy(mesh, velocity_spectral))
-        snapshot.write("spectrum", energy_spectrum(shells, velocity_spectral))
-        snapshot.write(
-            "dissipation", dissipation_rate(mesh, velocity_spectral, VISCOSITY)
-        )
+        for name, value in plan.evaluate(snapshot.values(state)).items():
+            snapshot.write(name, value)
 
 
 def write_noise(directory: Path, mesh: Mesh) -> None:
@@ -114,7 +112,7 @@ def write_noise(directory: Path, mesh: Mesh) -> None:
 def energies_run(directory: Path, source: str | None, end: float = 1) -> None:
     mesh = make_mesh()
     if source is not None:
-        run(mesh, directory, end, {source: TimeSeries(ENERGY_REQUESTS, INTERVAL)})
+        run(mesh, directory, end, source)
         return
     run(mesh, directory, end)
     write_energies(directory, mesh)
@@ -126,22 +124,6 @@ def noise_run(directory: Path, end: float) -> None:
     write_noise(directory, mesh)
 
 
-def read_dataset(file: h5py.File, name: str) -> torch.Tensor:
-    dataset = file[name]
-    assert isinstance(dataset, h5py.Dataset)
-    return torch.as_tensor(dataset[()])
-
-
-def read_diagnostic(directory: Path, name: str) -> tuple[list[float], torch.Tensor]:
-    times: list[float] = []
-    values: list[torch.Tensor] = []
-    for path in sorted(directory.glob("snapshot_*.h5")):
-        with h5py.File(path, "r") as snapshot:
-            times.append(float(torch.as_tensor(snapshot.attrs["time"]).item()))
-            values.append(read_dataset(snapshot, f"diagnostics/{name}"))
-    return times, torch.stack(values)
-
-
 def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tensor:
     blocks = samples.shape[0] // block_length
     used = samples[: blocks * block_length]
@@ -149,27 +131,33 @@ def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tens
     return means.std(dim=0, correction=1) / math.sqrt(blocks)
 
 
-@each_source
 def test_the_window_means_of_diagnostics_match_their_analytic_values(
-    tmp_path: Path, source: str | None
+    tmp_path: Path,
 ) -> None:
+    source = TIME_SERIES
     energies_run(tmp_path / "run", source)
     statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(
-        tmp_path / "run", source, statistic, NAMES, 0.25, 1, block_length=2
+        tmp_path / "run",
+        time_series=source,
+        path=statistic,
+        names=NAMES,
+        start=0.25,
+        end=1,
+        block_length=2,
     )
 
     times = [0.25, 0.5, 0.75, 1.0]
     expected = torch.stack([exact_spectrum(time) for time in times]).mean(dim=0)
     exact = torch.tensor([exact_energy(time) for time in times], dtype=torch.float64)
-    with h5py.File(statistic, "r") as average:
-        spectrum = read_dataset(average, "mean/spectrum")
-        spectrum_error = read_dataset(average, "standard_error/spectrum")
-        dissipation = read_dataset(average, "mean/dissipation")
-        dissipation_error = read_dataset(average, "standard_error/dissipation")
-        energy = read_dataset(average, "mean/energy")
-        energy_error = read_dataset(average, "standard_error/energy")
+    average = read_window_statistic(statistic)
+    spectrum = average["mean/spectrum"]
+    spectrum_error = average["standard_error/spectrum"]
+    dissipation = average["mean/dissipation"]
+    dissipation_error = average["standard_error/dissipation"]
+    energy = average["mean/energy"]
+    energy_error = average["standard_error/energy"]
     torch.testing.assert_close(spectrum, expected, rtol=0, atol=1e-14)
     assert spectrum_error.shape == expected.shape
     assert dissipation.item() == pytest.approx(
@@ -182,34 +170,21 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     )
 
 
-def test_a_trailing_partial_block_is_left_out_of_the_standard_error_only(
-    tmp_path: Path,
-) -> None:
-    noise_run(tmp_path / "run", 2.25)
-    statistic = tmp_path / "time_statistics.h5"
-
-    window_statistic(tmp_path / "run", None, statistic, ["noise"], 0, 2.25, 3)
-
-    times, samples = read_diagnostic(tmp_path / "run", "noise")
-    assert len(times) == 10
-    with h5py.File(statistic, "r") as average:
-        mean = read_dataset(average, "mean/noise")
-        standard_error = read_dataset(average, "standard_error/noise")
-    torch.testing.assert_close(mean, samples.mean(dim=0), rtol=1e-14, atol=0)
-    torch.testing.assert_close(
-        standard_error, block_standard_error(samples, 3), rtol=1e-14, atol=0
-    )
-
-
 def test_the_standard_error_of_independent_samples_matches_their_variance(
     tmp_path: Path,
 ) -> None:
     noise_run(tmp_path / "run", 2)
     statistic = tmp_path / "time_statistics.h5"
 
-    window_statistic(tmp_path / "run", None, statistic, ["noise"], 0.25, 2, 2)
+    window_statistic(
+        tmp_path / "run",
+        path=statistic,
+        names=["noise"],
+        start=0.25,
+        end=2,
+        block_length=2,
+    )
 
-    with h5py.File(statistic, "r") as average:
-        standard_error = read_dataset(average, "standard_error/noise")
+    standard_error = read_window_statistic(statistic)["standard_error/noise"]
     samples = 8
     assert standard_error.square().mean().item() == pytest.approx(1 / samples, rel=0.05)

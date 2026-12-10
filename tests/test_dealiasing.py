@@ -2,16 +2,17 @@ import math
 
 import torch
 
-from specflow.dealiasing import TwoThirdsDealiasing
-from specflow.decomposition import SerialDecomposition
+from specflow.graph.expressions import Capture, Multiply
+from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import PhaseShiftProduct, TwoThirdsProduct
+from specflow.numerics.spectral import SmoothingFilter, SphericalMask
 
 TOLERANCE = 1e-14
 
 
 def make_mesh(points: int, dimension: int) -> Mesh:
-    decomposition = SerialDecomposition(points, dimension)
-    return Mesh(points, 2 * math.pi, dimension, decomposition)
+    return Mesh(points, 2 * math.pi, dimension)
 
 
 def cosine(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
@@ -24,8 +25,10 @@ def cosine(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
 def product(
     mesh: Mesh, a_spectral: torch.Tensor, b_spectral: torch.Tensor
 ) -> torch.Tensor:
-    dealiasing = TwoThirdsDealiasing(mesh)
-    return dealiasing.product(torch.mul, a_spectral, b_spectral)
+    expression = TwoThirdsProduct(
+        Capture("a", a_spectral), Capture("b", b_spectral), Multiply
+    )
+    return evaluate(expression, mesh)
 
 
 def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
@@ -58,3 +61,61 @@ def test_the_truncation_is_spherical() -> None:
     assert_close(result_spectral, torch.zeros(()))
     expected_spectral = (cosine(mesh, (3, 1)) + cosine(mesh, (3, -1))) / 2
     assert_close(kept_spectral, expected_spectral)
+
+
+def band_limited(mesh: Mesh, radius: float, seed: int) -> torch.Tensor:
+    generator = torch.Generator().manual_seed(seed)
+    field_physical = torch.randn(
+        mesh.physical_shape, generator=generator, dtype=mesh.dtype
+    )
+    field_spectral = mesh.decomposition.to_spectral(field_physical)
+    field_spectral *= evaluate(SphericalMask(radius), mesh)
+    return field_spectral / field_spectral.abs().max()
+
+
+def zero_padded(coarse: Mesh, fine: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+    padded_spectral = torch.zeros(fine.spectral_shape, dtype=fine.complex_dtype)
+    integers = coarse.integer_wavenumbers
+    indices = (*(integers[:-1] % fine.points), integers[-1])
+    padded_spectral[indices] = field_spectral
+    return padded_spectral
+
+
+def truncated(coarse: Mesh, fine: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+    integers = coarse.integer_wavenumbers
+    indices = (*(integers[:-1] % fine.points), integers[-1])
+    return field_spectral[indices]
+
+
+def test_phase_shifting_equals_the_zero_padded_product() -> None:
+    coarse = Mesh(12, 3.0, 3)
+    fine = Mesh(24, 3.0, 3)
+    radius = PhaseShiftProduct.radius
+    a_spectral = band_limited(coarse, radius, seed=1)
+    b_spectral = band_limited(coarse, radius, seed=2)
+
+    expression = PhaseShiftProduct(
+        Capture("a", a_spectral), Capture("b", b_spectral), Multiply
+    )
+    result_spectral = evaluate(expression, coarse)
+
+    product_physical = fine.decomposition.to_physical(
+        zero_padded(coarse, fine, a_spectral)
+    ) * fine.decomposition.to_physical(zero_padded(coarse, fine, b_spectral))
+    product_spectral = fine.decomposition.to_spectral(product_physical)
+    expected_spectral = truncated(coarse, fine, product_spectral)
+    expected_spectral *= evaluate(SphericalMask(radius), coarse)
+    assert expected_spectral.abs().max().item() > 1.0
+    assert_close(result_spectral, expected_spectral)
+
+
+def test_the_smoothing_filter_matches_its_closed_form() -> None:
+    mesh = make_mesh(12, 3)
+    strength, order = 36.0, 8.0
+
+    smoothing = evaluate(SmoothingFilter(strength, order), mesh)
+
+    integers = mesh.integer_wavenumbers.to(mesh.dtype)
+    magnitudes = integers.square().sum(dim=0).sqrt()
+    expected = torch.exp(-strength * (magnitudes / (mesh.points / 2)) ** order)
+    assert_close(smoothing, expected)
