@@ -164,6 +164,7 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     assert float(spectra[2].abs().max().item()) > 0
 
 
+@pytest.mark.quick
 def test_the_budget_spectra_sum_to_the_kinetic_energy_rate_of_the_tendency() -> None:
     mesh = make_mesh(3)
     velocity_spectral = random_velocity_spectral(mesh)

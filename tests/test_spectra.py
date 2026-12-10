@@ -237,6 +237,7 @@ def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> No
     assert results["helicity_spectrum"][integer] > 0
 
 
+@pytest.mark.quick
 def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
     mesh = make_mesh(3)
     velocity = velocity_spectral(mesh)
