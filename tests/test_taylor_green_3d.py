@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import h5py
 import pytest
 import torch
 
@@ -14,6 +15,11 @@ REYNOLDS = 1250
 VISCOSITY = 1 / REYNOLDS
 CPU = torch.device("cpu")
 HELICITY_ROUND_OFF = 1e-12
+GPU_RTOL = 1e-8
+GPU_POINTS = 64
+GPU_END = 5.0
+DIFFUSION_TARGET = 0.5
+OUTPUT_FILES = ("time_series.h5", "planes.h5")
 
 
 def read_rows(path: Path) -> torch.Tensor:
@@ -31,12 +37,12 @@ def read_columns(path: Path) -> dict[str, torch.Tensor]:
     return {name: rows[:, index] for index, name in enumerate(names)}
 
 
-def assert_reproduces(output: Path, benchmark: Path) -> None:
+def assert_reproduces(output: Path, benchmark: Path, rtol: float = 1e-10) -> None:
     columns, expected = read_columns(output), read_columns(benchmark)
     assert columns.keys() == expected.keys()
     assert torch.equal(columns["step"], expected["step"])
     for name in columns.keys() - {"step", "helicity"}:
-        torch.testing.assert_close(columns[name], expected[name], rtol=1e-10, atol=0)
+        torch.testing.assert_close(columns[name], expected[name], rtol=rtol, atol=0)
     bound = 2 * torch.sqrt(columns["energy"] * columns["enstrophy"])
     assert torch.all(columns["helicity"].abs() <= HELICITY_ROUND_OFF * bound)
 
@@ -51,6 +57,39 @@ def assert_rate_is_minus_the_total_dissipation(
     torch.testing.assert_close(
         columns["kinetic_energy_rate"], -total, rtol=1e-10, atol=0
     )
+
+
+@pytest.fixture
+def cuda() -> torch.device:
+    if not torch.cuda.is_available():
+        pytest.skip("needs a CUDA device")
+    return torch.device("cuda")
+
+
+def read_datasets(path: Path) -> dict[str, bytes]:
+    entries: dict[str, bytes] = {}
+
+    def collect(name: str, item: object) -> None:
+        if isinstance(item, h5py.Dataset) and name != "commit":
+            entries[name] = item[()].tobytes()
+
+    with h5py.File(path, "r") as file:
+        file.visititems(collect)
+    return entries
+
+
+def run_limited(
+    output: Path, closure: taylor_green_3d.Closure | None, device: torch.device
+) -> None:
+    case = taylor_green_3d.build(
+        GPU_POINTS,
+        REYNOLDS,
+        output,
+        closure,
+        device,
+        diffusion_target=DIFFUSION_TARGET,
+    )
+    case.run(GPU_END)
 
 
 def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
@@ -98,3 +137,44 @@ def test_the_32_run_with_carreau_reproduces_its_benchmark(tmp_path: Path) -> Non
     assert_rate_is_minus_the_total_dissipation(
         CARREAU_BENCHMARK, "resolved_dissipation_rate"
     )
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(
+    ("benchmark", "reynolds", "closure"),
+    [
+        (OWN_BENCHMARK, OWN_BENCHMARK_REYNOLDS, None),
+        (SMAGORINSKY_BENCHMARK, REYNOLDS, taylor_green_3d.Smagorinsky()),
+        (CARREAU_BENCHMARK, REYNOLDS, taylor_green_3d.Carreau()),
+    ],
+    ids=["newtonian", "smagorinsky", "carreau"],
+)
+def test_the_32_runs_on_cuda_reproduce_the_cpu_benchmarks(
+    tmp_path: Path,
+    cuda: torch.device,
+    benchmark: Path,
+    reynolds: float,
+    closure: taylor_green_3d.Closure | None,
+) -> None:
+    output = tmp_path / benchmark.name
+
+    taylor_green_3d.write_benchmark(output, BENCHMARK_POINTS, reynolds, closure, cuda)
+
+    assert_reproduces(output, benchmark, GPU_RTOL)
+
+
+@pytest.mark.gpu
+def test_smagorinsky_without_a_coefficient_is_the_newtonian_run_byte_for_byte(
+    tmp_path: Path, cuda: torch.device
+) -> None:
+    newtonian, closed = tmp_path / "newtonian", tmp_path / "closed"
+
+    run_limited(newtonian, None, cuda)
+    run_limited(closed, taylor_green_3d.Smagorinsky(coefficient=0.0), cuda)
+
+    for name in OUTPUT_FILES:
+        expected = read_datasets(newtonian / name)
+        written = read_datasets(closed / name)
+        assert expected.keys() <= written.keys()
+        for key, content in expected.items():
+            assert written[key] == content, (name, key)
