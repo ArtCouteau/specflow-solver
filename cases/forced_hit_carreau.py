@@ -6,8 +6,13 @@ $(\nu_0 - \nu_\infty)(1 + (\lambda \dot\gamma)^2)^{(n-1)/2}$, so that the
 viscosity of the fluid is their sum.
 """
 
+from pathlib import Path
+
+import torch
+
 import forced_hit
 import forced_hit_closure
+from case import Case
 from specflow.equation import Equation
 from specflow.graph import TIME
 from specflow.graph.expressions import Expression
@@ -93,18 +98,28 @@ def viscous_requests(
     }
 
 
+SETUP = forced_hit_closure.ClosureSetup(
+    name="carreau",
+    description=__doc__ or "",
+    viscosity=infinite_shear_viscosity,
+    closure=closure,
+    dissipation_name="resolved_dissipation_rate",
+    dissipation=resolved_dissipation_rate,
+    viscosity_bound=VISCOSITY_BOUND,
+    viscous_requests=viscous_requests,
+)
+
+
+def build(
+    points: int, output: Path, device: torch.device = torch.device("cpu")
+) -> Case:
+    """Return the case on ``points`` points per side, writing to ``output``."""
+    return forced_hit_closure.build(SETUP, points, output, device)
+
+
 def main() -> None:
     """Run the case, or resume it, then write and log its window statistic."""
-    forced_hit_closure.run(
-        __doc__ or "",
-        "carreau",
-        infinite_shear_viscosity,
-        closure,
-        "resolved_dissipation_rate",
-        resolved_dissipation_rate,
-        VISCOSITY_BOUND,
-        viscous_requests,
-    )
+    forced_hit_closure.main(SETUP)
 
 
 if __name__ == "__main__":

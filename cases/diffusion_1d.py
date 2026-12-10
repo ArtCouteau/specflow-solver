@@ -7,6 +7,7 @@ from pathlib import Path
 
 import torch
 
+from case import Case
 from specflow.equation import Equation
 from specflow.graph.expressions import Argument
 from specflow.graph.plan import Plan
@@ -33,6 +34,34 @@ END = 2.0
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
+def exact_spectral(mesh: Mesh, time: float) -> torch.Tensor:
+    """Return the exact solution at ``time``, spectral."""
+    solution_physical = flows.diffusion_1d_physical(mesh, AMPLITUDES, DIFFUSIVITY, time)
+    return mesh.decomposition.to_spectral(solution_physical)
+
+
+def build(output: Path) -> Case:
+    """Return the case, writing to ``output``."""
+    mesh = Mesh(POINTS, LENGTH, 1)
+    equation = Equation(SCALAR, [Diffusion(DIFFUSIVITY)])
+    outputs = Outputs(output, SNAPSHOT_INTERVAL)
+    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
+    initial = {SCALAR: exact_spectral(mesh, 0.0)}
+
+    def analysis() -> None:
+        state = simulation.state
+        error = RelativeErrorScalar(state[SCALAR], Argument(EXACT))
+        plan = Plan({"error": error}, mesh, name="error")
+        for snapshot in snapshots(output, mesh):
+            values = snapshot.values(state)
+            exact = exact_spectral(mesh, snapshot.time)
+            error = plan.evaluate({**values, EXACT: exact})["error"]
+            snapshot.write("error", error)
+            logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
+
+    return Case(simulation, outputs, initial, END, analysis=analysis)
+
+
 def main() -> None:
     """Run the case, then log the relative L2 error at each output time."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -40,28 +69,9 @@ def main() -> None:
     arguments = parser.parse_args()
     configure_logging()
 
-    mesh = Mesh(POINTS, LENGTH, 1)
-    equation = Equation(SCALAR, [Diffusion(DIFFUSIVITY)])
-
-    def exact_spectral(time: float) -> torch.Tensor:
-        solution_physical = flows.diffusion_1d_physical(
-            mesh, AMPLITUDES, DIFFUSIVITY, time
-        )
-        return mesh.decomposition.to_spectral(solution_physical)
-
-    outputs = Outputs(arguments.output, SNAPSHOT_INTERVAL)
-    simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
-    simulation.run({SCALAR: exact_spectral(0.0)}, END, outputs)
-
-    state = simulation.state
-    error = RelativeErrorScalar(state[SCALAR], Argument(EXACT))
-    plan = Plan({"error": error}, mesh, name="error")
-    for snapshot in snapshots(arguments.output, mesh):
-        values = snapshot.values(state)
-        exact = exact_spectral(snapshot.time)
-        error = plan.evaluate({**values, EXACT: exact})["error"]
-        snapshot.write("error", error)
-        logger.info(f"relative error at t = {snapshot.time:g}: {error.item():.3e}")
+    case = build(arguments.output)
+    case.run()
+    case.analyze()
 
 
 if __name__ == "__main__":

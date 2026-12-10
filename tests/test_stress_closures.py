@@ -101,6 +101,7 @@ def test_smagorinsky_at_a_zero_coefficient_contributes_exactly_zero(
     assert torch.count_nonzero(c_spectral).item() == 0
 
 
+@pytest.mark.quick
 def test_the_smagorinsky_budget_closes_on_minus_its_residual_dissipation() -> None:
     mesh = make_mesh()
     velocity_spectral = band_limited_velocity_spectral(mesh)
@@ -181,6 +182,7 @@ def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
     )
 
 
+@pytest.mark.quick
 def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
     mesh = make_mesh()
     velocity_spectral = band_limited_velocity_spectral(mesh)
