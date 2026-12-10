@@ -30,7 +30,7 @@ def make_mesh(dimension: int) -> Mesh:
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
-    coordinates = mesh.coordinates
+    coordinates = mesh.coordinates()
     x, y = coordinates[0], coordinates[1]
     shape = torch.ones_like(x)
     if mesh.dimension == 3:
@@ -105,7 +105,7 @@ def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion() -> None:
 
 def test_the_vorticity_of_a_2d_taylor_green_vortex_is_a_scalar() -> None:
     mesh = make_mesh(2)
-    x, y = mesh.coordinates[0], mesh.coordinates[1]
+    x, y = mesh.coordinates()[0], mesh.coordinates()[1]
 
     vorticity_spectral = of_velocity(
         VorticitySpectral, mesh, taylor_green_spectral(mesh)
@@ -119,7 +119,7 @@ def test_the_vorticity_of_a_2d_taylor_green_vortex_is_a_scalar() -> None:
 
 def test_the_vorticity_of_a_3d_taylor_green_vortex_is_a_vector() -> None:
     mesh = make_mesh(3)
-    x, y, z = mesh.coordinates[0], mesh.coordinates[1], mesh.coordinates[2]
+    x, y, z = mesh.coordinates()[0], mesh.coordinates()[1], mesh.coordinates()[2]
 
     vorticity_spectral = of_velocity(
         VorticitySpectral, mesh, taylor_green_spectral(mesh)
@@ -140,8 +140,8 @@ def test_the_parts_of_the_taylor_green_velocity_gradient_match_their_closed_form
     None
 ):
     mesh = make_mesh(3)
-    sin_x, sin_y, sin_z = torch.sin(mesh.coordinates)
-    cos_x, cos_y, cos_z = torch.cos(mesh.coordinates)
+    sin_x, sin_y, sin_z = torch.sin(mesh.coordinates())
+    cos_x, cos_y, cos_z = torch.cos(mesh.coordinates())
     velocity_spectral = taylor_green_spectral(mesh)
 
     symmetric = of_velocity(

@@ -135,7 +135,7 @@ def test_the_strain_rate_and_eddy_viscosity_match_the_taylor_green_vortex() -> N
         SmagorinskyViscosityPhysical(gradient_physical, COEFFICIENT, WIDTH), mesh
     )
 
-    x, y, z = mesh.coordinates.mul(2 * math.pi / mesh.length)
+    x, y, z = mesh.coordinates().mul(2 * math.pi / mesh.length)
     diagonal = torch.cos(x) * torch.cos(y) * torch.cos(z)
     shear_x = 0.5 * torch.sin(x) * torch.cos(y) * torch.sin(z)
     shear_y = 0.5 * torch.cos(x) * torch.sin(y) * torch.sin(z)
