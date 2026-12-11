@@ -21,7 +21,7 @@ from specflow.outputs import Outputs, TimeSeries
 from specflow.physics.kinematics import CFLNumber, DiffusionNumber
 from specflow.simulation import Simulation
 from specflow.terms import (
-    AdvectionDivergenceFormVector,
+    AdvectionRotationalFormVector,
     Diffusion,
     ForcingOrnsteinUhlenbeck,
     StressClosure,
@@ -68,7 +68,7 @@ def build(
     molecular_viscosity = setup.viscosity(mesh)
     diffusion = Diffusion(molecular_viscosity)
     stress_closure = setup.closure(mesh)
-    advection = AdvectionDivergenceFormVector(
+    advection = AdvectionRotationalFormVector(
         forced_hit.DEALIASING,
         variable=forced_hit.VELOCITY,
         velocity=forced_hit.VELOCITY,

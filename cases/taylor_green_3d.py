@@ -57,7 +57,7 @@ from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.simulation import Simulation
 from specflow.snapshots import code_commit
 from specflow.terms import (
-    AdvectionDivergenceFormVector,
+    AdvectionRotationalFormVector,
     Diffusion,
     DiffusiveTerm,
     StressClosure,
@@ -204,7 +204,7 @@ def build(
     mesh = Mesh(points, LENGTH, 3, device=device)
     terms: dict[str, Term] = {
         "diffusion": Diffusion(viscosity),
-        "advection": AdvectionDivergenceFormVector(
+        "advection": AdvectionRotationalFormVector(
             TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     }

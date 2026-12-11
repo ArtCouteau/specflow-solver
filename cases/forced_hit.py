@@ -56,7 +56,7 @@ from specflow.physics.spectra import (
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
-    AdvectionDivergenceFormVector,
+    AdvectionRotationalFormVector,
     Diffusion,
     ForcingOrnsteinUhlenbeck,
     Term,
@@ -243,7 +243,7 @@ def build(
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh.points, mesh.length)
     diffusion = Diffusion(viscosity)
-    advection = AdvectionDivergenceFormVector(
+    advection = AdvectionRotationalFormVector(
         DEALIASING, variable=VELOCITY, velocity=VELOCITY
     )
     forcing = ForcingOrnsteinUhlenbeck(
