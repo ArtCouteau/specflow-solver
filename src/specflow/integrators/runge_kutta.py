@@ -62,8 +62,10 @@ class IFRK4(Integrator):
         k3 = {e.variable: e.nonlinear_tendency(u3, time + half_step) for e in equations}
         u4 = {v: full[v] * u + time_step * half[v] * k3[v] for v, u in state.items()}
         k4 = {e.variable: e.nonlinear_tendency(u4, time + time_step) for e in equations}
-        slopes = {
-            v: full[v] * k1[v] + 2 * half[v] * k2[v] + 2 * half[v] * k3[v] + k4[v]
-            for v in state
+        combination = {v: full[v] * k1[v] for v in state}
+        combination = {v: c + 2 * half[v] * k2[v] for v, c in combination.items()}
+        combination = {v: c + 2 * half[v] * k3[v] for v, c in combination.items()}
+        combination = {v: c + k4[v] for v, c in combination.items()}
+        return {
+            v: time_step / 6 * c + full[v] * state[v] for v, c in combination.items()
         }
-        return {v: full[v] * u + time_step / 6 * slopes[v] for v, u in state.items()}
