@@ -159,7 +159,7 @@ class SphericalMask(Operation):
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
         limit_squared = (self.radius * mesh.points / 2) ** 2 * (1 - 1e-12)
-        squared = mesh.integer_wavenumbers_squared()
+        squared = mesh.integer_wavenumbers_squared
         return (squared < math.ceil(limit_squared)).to(mesh.dtype)
 
 

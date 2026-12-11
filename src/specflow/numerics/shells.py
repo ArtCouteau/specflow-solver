@@ -22,7 +22,7 @@ def _indices(mesh: Mesh) -> torch.Tensor:
     that is $N \le 4728$ in 3D in float32; $|n|$ is never a half-integer, so the
     round-off of the square root cannot move a mode to another shell.
     """
-    squared = mesh.integer_wavenumbers_squared().to(mesh.dtype)
+    squared = mesh.integer_wavenumbers_squared.to(mesh.dtype)
     return squared.sqrt_().round_().to(torch.int64)
 
 

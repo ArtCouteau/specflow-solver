@@ -19,6 +19,15 @@ class IntegerWavenumbers(Geometry):
 
 
 @dataclass(frozen=True)
+class IntegerWavenumbersSquared(Geometry):
+    """The exact integers $|n|^2$ of the local modes, as int64."""
+
+    @override
+    def read(self, mesh: Mesh) -> torch.Tensor:
+        return mesh.integer_wavenumbers_squared
+
+
+@dataclass(frozen=True)
 class ParsevalWeights(Geometry):
     r"""The weight of each local mode in a sum over the full spectrum, 1 or 2."""
 

@@ -37,6 +37,7 @@ class Mesh:
     dtype: torch.dtype
     device: torch.device
     integer_wavenumbers: torch.Tensor = field(repr=False)
+    integer_wavenumbers_squared: torch.Tensor = field(repr=False)
     wavenumbers: torch.Tensor = field(repr=False)
     wavenumbers_squared: torch.Tensor = field(repr=False)
     nyquist_mask: torch.Tensor = field(repr=False)
@@ -70,6 +71,7 @@ class Mesh:
             "dtype": dtype,
             "device": integers.device,
             "integer_wavenumbers": integers,
+            "integer_wavenumbers_squared": Mesh._squared_norm(integers),
             "wavenumbers": wavenumbers,
             "wavenumbers_squared": wavenumbers.square().sum(dim=0),
             "nyquist_mask": nyquist.any(dim=0).logical_not_().to(dtype),
@@ -118,13 +120,10 @@ class Mesh:
         on_plane = (integers[-1] == 0) | nyquist[-1]
         return 2 - on_plane.to(dtype)
 
-    def integer_wavenumbers_squared(self) -> torch.Tensor:
-        """Return the exact integers $|n|^2$ of the local modes, built at each call.
-
-        The squares of the components are summed in place, without a copy of the
-        integer wavenumbers.
-        """
-        components = self.integer_wavenumbers.unbind(dim=0)
+    @staticmethod
+    def _squared_norm(integers: torch.Tensor) -> torch.Tensor:
+        """Return the exact integers $|n|^2$, summed in place without a copy of $n$."""
+        components = integers.unbind(dim=0)
         squared = components[0].square()
         for component in components[1:]:
             squared.addcmul_(component, component)
