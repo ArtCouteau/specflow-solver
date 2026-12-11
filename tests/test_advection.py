@@ -15,6 +15,7 @@ from specflow.terms import (
     Advection,
     AdvectionDivergenceFormScalar,
     AdvectionDivergenceFormVector,
+    AdvectionRotationalFormVector,
 )
 
 POINTS = 12
@@ -153,3 +154,26 @@ def test_advection_of_a_scalar_conserves_its_variance() -> None:
     rate = inner_product(mesh, scalar_spectral, a_spectral)
     assert norm(mesh, a_spectral) > 0.1
     assert abs(rate) <= TOLERANCE * norm(mesh, scalar_spectral) * norm(mesh, a_spectral)
+
+
+@pytest.mark.quick
+def test_rotational_form_matches_divergence_form_once_projected() -> None:
+    dimension = 3
+    mesh = make_mesh(dimension)
+    state = {"velocity": velocity_spectral(mesh)}
+    divergence_form = Equation("velocity", [advection(mesh)], projection=Project)
+    rotational_form = Equation(
+        "velocity",
+        [
+            AdvectionRotationalFormVector(
+                TwoThirdsRule, variable="velocity", velocity="velocity"
+            )
+        ],
+        projection=Project,
+    )
+
+    expected_spectral = contribution(mesh, divergence_form, state)
+    a_spectral = contribution(mesh, rotational_form, state)
+
+    assert norm(mesh, expected_spectral) > 0.1
+    assert_close(a_spectral, expected_spectral)

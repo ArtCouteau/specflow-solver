@@ -4,6 +4,7 @@ from specflow.terms.advection import (
     Advection,
     AdvectionDivergenceFormScalar,
     AdvectionDivergenceFormVector,
+    AdvectionRotationalFormVector,
 )
 from specflow.terms.base import DiffusiveTerm, LinearTerm, NonlinearTerm, Term
 from specflow.terms.diffusion import Diffusion
@@ -18,6 +19,7 @@ __all__ = [
     "Advection",
     "AdvectionDivergenceFormScalar",
     "AdvectionDivergenceFormVector",
+    "AdvectionRotationalFormVector",
     "Diffusion",
     "DiffusiveTerm",
     "ForcingOrnsteinUhlenbeck",
