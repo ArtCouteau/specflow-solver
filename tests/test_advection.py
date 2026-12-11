@@ -156,9 +156,9 @@ def test_advection_of_a_scalar_conserves_its_variance() -> None:
     assert abs(rate) <= TOLERANCE * norm(mesh, scalar_spectral) * norm(mesh, a_spectral)
 
 
+@pytest.mark.parametrize("dimension", DIMENSIONS)
 @pytest.mark.quick
-def test_rotational_form_matches_divergence_form_once_projected() -> None:
-    dimension = 3
+def test_rotational_form_matches_divergence_form_once_projected(dimension: int) -> None:
     mesh = make_mesh(dimension)
     state = {"velocity": velocity_spectral(mesh)}
     divergence_form = Equation("velocity", [advection(mesh)], projection=Project)

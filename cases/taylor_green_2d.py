@@ -28,7 +28,7 @@ from specflow.physics.energetics import (
 from specflow.physics.kinematics import DivergenceRms
 from specflow.simulation import Simulation
 from specflow.snapshots import snapshots
-from specflow.terms import AdvectionDivergenceFormVector, Diffusion
+from specflow.terms import AdvectionRotationalFormVector, Diffusion
 
 VELOCITY = "velocity"
 EXACT = "exact"
@@ -55,9 +55,7 @@ def build(output: Path) -> Case:
     mesh = Mesh(POINTS, LENGTH, 2)
     terms = [
         Diffusion(VISCOSITY),
-        AdvectionDivergenceFormVector(
-            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
-        ),
+        AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
     integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])

@@ -4,9 +4,10 @@ from collections.abc import Mapping
 from typing import override
 
 from specflow.graph.expressions import Expression, Multiply
-from specflow.numerics.components import Cross3D, Outer
+from specflow.numerics.components import CrossProduct, Outer
 from specflow.numerics.dealiasing import QuadraticDealiasing
-from specflow.numerics.spectral import Curl3D, Divergence
+from specflow.numerics.spectral import Divergence
+from specflow.physics.kinematics import VorticitySpectral
 from specflow.terms.base import NonlinearTerm
 
 
@@ -39,10 +40,12 @@ class AdvectionDivergenceFormVector(Advection):
 
 
 class AdvectionRotationalFormVector(Advection):
-    r"""Advection of the velocity in rotational form, $u \times \omega$, in 3D.
+    r"""Advection of the velocity in rotational form, $u \times \omega$.
 
-    It differs from the divergence form by the gradient $\nabla (u^2 / 2)$,
-    which only the incompressible projection of the equation removes.
+    In 2D the vorticity is its scalar component normal to the plane, so the
+    term is $(u_y \omega, -u_x \omega)$. It differs from the divergence form
+    by the gradient $\nabla (u^2 / 2)$, which only the incompressible
+    projection of the equation removes.
     """
 
     def __init__(self, dealiasing: type[QuadraticDealiasing], *, velocity: str) -> None:
@@ -53,7 +56,9 @@ class AdvectionRotationalFormVector(Advection):
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
         velocity_spectral = state[self._velocity]
-        return self._dealiasing(velocity_spectral, Curl3D(velocity_spectral), Cross3D)
+        return self._dealiasing(
+            velocity_spectral, VorticitySpectral(velocity_spectral), CrossProduct
+        )
 
 
 class AdvectionDivergenceFormScalar(Advection):

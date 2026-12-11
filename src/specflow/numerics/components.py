@@ -150,6 +150,40 @@ class Cross3D(Operation):
 
 
 @dataclass(frozen=True)
+class CrossNormal2D(Operation):
+    r"""The 2D vector $a \times (b \, e_z) = (a_y b, -a_x b)$ of a vector and a scalar.
+
+    The scalar field is the component normal to the plane, as the 2D vorticity is.
+    """
+
+    a: Expression
+    b: Expression
+
+    @override
+    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+        return torch.stack([a[..., 1, :, :] * b, -a[..., 0, :, :] * b], dim=-3)
+
+
+@dataclass(frozen=True)
+class CrossProduct(Composite):
+    r"""The cross product $a \times b$ of a vector field and a curl, in 2D or 3D.
+
+    In 2D the curl $b$ is its scalar component normal to the plane.
+    """
+
+    a: Expression
+    b: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        if mesh.dimension == 2:
+            return CrossNormal2D(self.a, self.b)
+        if mesh.dimension == 3:
+            return Cross3D(self.a, self.b)
+        raise ValueError(f"cross product needs a 2D or 3D mesh, got {mesh.dimension}D")
+
+
+@dataclass(frozen=True)
 class SymmetricPart(Composite):
     r"""The symmetric part $\tfrac12 (t_{ij} + t_{ji})$ of a tensor field."""
 
