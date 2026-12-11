@@ -2,10 +2,13 @@
 
 import logging
 import time
-from collections.abc import Mapping
-from dataclasses import fields
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass, fields
+from typing import cast
 
 import torch
+import torch._functorch.config
 
 from specflow.graph.expressions import (
     Argument,
@@ -25,6 +28,25 @@ logger = logging.getLogger(__name__)
 
 type _Node = Leaf | Operation
 type _Visited = dict[int, tuple[Expression, int]]
+type _Runner = Callable[[list[torch.Tensor]], list[torch.Tensor]]
+
+
+@dataclass(frozen=True)
+class PlanOptions:
+    """How a plan is evaluated: timed or not, compiled or not.
+
+    ``compile`` has Inductor compile the plan's evaluation, and ``compile_complex``
+    also has it split complex tensors into real pairs, so that it fuses spectral
+    pointwise operations too; it needs ``compile``.
+    """
+
+    timed: bool = False
+    compile: bool = False
+    compile_complex: bool = False
+
+    def __post_init__(self) -> None:
+        if self.compile_complex and not self.compile:
+            raise ValueError("compile_complex needs compile")
 
 
 class Plan:
@@ -37,6 +59,11 @@ class Plan:
 
     A timed plan synchronizes the mesh's device (CUDA or MPS) before and after each
     evaluation, and keeps its number of evaluations and their total wall time.
+
+    A compiled plan has ``torch.compile`` compile its whole evaluation at the
+    first, which logs its wall time, compilation included. Every leaf, geometry and
+    constants too, is an input of the compiled function, so the compiler copies no
+    mesh array and computes no node in advance.
     """
 
     def __init__(
@@ -46,12 +73,12 @@ class Plan:
         *,
         name: str,
         log_level: int = logging.INFO,
-        timed: bool = False,
+        options: PlanOptions = PlanOptions(),
     ) -> None:
         self.name = name
         self.evaluations = 0
         self.total_time = 0.0
-        self._timed = timed
+        self._options = options
         self._mesh = mesh
         self._nodes: list[_Node] = []
         self._operands: list[tuple[tuple[str, int], ...]] = []
@@ -70,6 +97,14 @@ class Plan:
         self.captures = frozenset(
             node for node in self._nodes if isinstance(node, Capture)
         )
+        self._inputs = [
+            index for index, node in enumerate(self._nodes) if isinstance(node, Leaf)
+        ]
+        self._requested = list(dict.fromkeys(self._outputs.values()))
+        self._runner = self._generate()
+        self._compiled_once = False
+        if options.compile:
+            self._runner = torch.compile(self._runner, dynamic=False)
         logger.log(log_level, self.description())
 
     def evaluate(self, values: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -78,7 +113,7 @@ class Plan:
         A missing argument is refused, and the values the plan does not read are
         ignored. Each capture is read as it is now.
         """
-        if not self._timed:
+        if not self._options.timed:
             return self._evaluate(values)
         self._synchronize()
         start = time.perf_counter()
@@ -94,23 +129,64 @@ class Plan:
             raise ValueError(
                 f"plan {self.name} misses the arguments {', '.join(missing)}"
             )
-        computed = dict(self._leaves)
-        for index, node in enumerate(self._nodes):
-            if isinstance(node, Argument):
-                computed[index] = values[node.name]
-            elif isinstance(node, Capture):
-                computed[index] = node.tensor
-            elif isinstance(node, Operation):
-                operands = {name: computed[i] for name, i in self._operands[index]}
-                computed[index] = node.compute(self._mesh, **operands)
-            for freed in self._frees[index]:
-                del computed[freed]
+        inputs = [self._input(index, values) for index in self._inputs]
+        outputs = dict(zip(self._requested, self._call(inputs), strict=True))
         return {
-            request: computed[index].clone()
-            if index in self._leaves
-            else computed[index]
+            request: outputs[index].clone() if index in self._leaves else outputs[index]
             for request, index in self._outputs.items()
         }
+
+    def _input(self, index: int, values: Mapping[str, torch.Tensor]) -> torch.Tensor:
+        node = self._nodes[index]
+        if isinstance(node, Argument):
+            return values[node.name]
+        if isinstance(node, Capture):
+            return node.tensor
+        return self._leaves[index]
+
+    def _call(self, inputs: list[torch.Tensor]) -> list[torch.Tensor]:
+        first = self._options.compile and not self._compiled_once
+        start = time.perf_counter()
+        with self._complex_wrapper():
+            outputs = self._runner(inputs)
+        if first:
+            self._synchronize()
+            self._compiled_once = True
+            logger.info(
+                f"plan {self.name} compiled and evaluated once in "
+                f"{time.perf_counter() - start:.3f} s"
+            )
+        return outputs
+
+    def _complex_wrapper(self) -> AbstractContextManager[object]:
+        if not self._options.compile_complex:
+            return nullcontext()
+        return torch._functorch.config.patch(enable_complex_wrapper=True)
+
+    def _generate(self) -> _Runner:
+        """Return the plan's evaluation as straight-line code of its own.
+
+        Each operation is one line, each free a ``del``, so a compiler sees no loop
+        to unroll, resumes after a graph break at a line no other node shares, and
+        keeps the plan's compiled graphs apart from other plans'.
+        """
+        lines = ["def run(inputs):"]
+        if self._inputs:
+            lines.append(f"    {''.join(f'v{i}, ' for i in self._inputs)}= inputs")
+        for index, node in enumerate(self._nodes):
+            if isinstance(node, Operation):
+                operands = "".join(
+                    f", {name}=v{i}" for name, i in self._operands[index]
+                )
+                lines.append(f"    v{index} = nodes[{index}].compute(mesh{operands})")
+            if self._frees[index]:
+                lines.append(
+                    f"    del {', '.join(f'v{i}' for i in self._frees[index])}"
+                )
+        lines.append(f"    return [{', '.join(f'v{i}' for i in self._requested)}]")
+        namespace: dict[str, object] = {"nodes": self._nodes, "mesh": self._mesh}
+        exec(compile("\n".join(lines), f"<plan {self.name}>", "exec"), namespace)
+        return cast(_Runner, namespace["run"])
 
     def description(self) -> str:
         """Return the table of the nodes, with what built them, outputs and frees."""

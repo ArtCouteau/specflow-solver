@@ -10,6 +10,21 @@ from specflow.outputs import Outputs
 from specflow.simulation import Simulation
 
 
+COMPILE_MODES = ("off", "real", "complex")
+
+
+def set_compile(simulation: Simulation, mode: str) -> None:
+    """Have ``simulation`` compile its plans, by one of ``COMPILE_MODES``.
+
+    ``off`` compiles nothing, ``real`` compiles the plans, and ``complex`` also
+    splits their complex tensors into real pairs.
+    """
+    if mode not in COMPILE_MODES:
+        raise ValueError(f"compile mode must be one of {COMPILE_MODES}, got {mode!r}")
+    simulation.compile = mode != "off"
+    simulation.compile_complex = mode == "complex"
+
+
 def no_analysis() -> None:
     """Do nothing, for a case with no analysis of its outputs."""
 

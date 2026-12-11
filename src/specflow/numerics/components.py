@@ -141,8 +141,8 @@ class Cross3D(Operation):
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        a_x, a_y, a_z = a.unbind(dim=-4)
-        b_x, b_y, b_z = b.unbind(dim=-4)
+        a_x, a_y, a_z = (a[..., i, :, :, :] for i in range(3))
+        b_x, b_y, b_z = (b[..., i, :, :, :] for i in range(3))
         return torch.stack(
             [a_y * b_z - a_z * b_y, a_z * b_x - a_x * b_z, a_x * b_y - a_y * b_x],
             dim=-4,

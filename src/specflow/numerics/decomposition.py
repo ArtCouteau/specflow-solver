@@ -1,10 +1,16 @@
 """The split of the mesh across ranks, through which FFTs and spatial reductions go."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import override
+from typing import cast, override
 
 import torch
+
+
+def outside_compiled_graphs[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+    """Return ``function``, run by Python even when called in a compiled function."""
+    return cast(Callable[P, R], torch.compiler.disable(function))
 
 
 class Decomposition(ABC):
@@ -67,7 +73,12 @@ class Decomposition(ABC):
 
 @dataclass(frozen=True)
 class SerialDecomposition(Decomposition):
-    """The decomposition that gives the whole mesh to rank 0."""
+    """The decomposition that gives the whole mesh to rank 0.
+
+    Its transforms run outside compiled graphs, which split there: the compiler's
+    complex tensors have no real-to-complex transforms, and a transform fuses with
+    nothing.
+    """
 
     points: int
     dimension: int
@@ -90,12 +101,14 @@ class SerialDecomposition(Decomposition):
         return self.dimension * (slice(0, self.points),)
 
     @override
+    @outside_compiled_graphs
     def to_spectral(self, field_physical: torch.Tensor) -> torch.Tensor:
         return torch.fft.rfftn(
             field_physical, s=self._sizes, dim=self._axes, norm="forward"
         )
 
     @override
+    @outside_compiled_graphs
     def to_physical(self, field_spectral: torch.Tensor) -> torch.Tensor:
         return torch.fft.irfftn(
             field_spectral, s=self._sizes, dim=self._axes, norm="forward"

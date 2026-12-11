@@ -8,7 +8,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression
-from specflow.graph.plan import Plan
+from specflow.graph.plan import Plan, PlanOptions
 from specflow.graph.state import TIME, State
 from specflow.integrators.limiters import Limit, TimeStepLimiter
 from specflow.mesh import Mesh
@@ -68,18 +68,18 @@ class Integrator(ABC):
         equations: Sequence[Equation],
         state: State,
         *,
-        timed: bool = False,
+        options: PlanOptions = PlanOptions(),
     ) -> None:
-        """Build the step plan and the limiter rate plan on ``state``, timed or not."""
+        """Build the step plan and the limiter rate plan on ``state``."""
         self._state = state
         variables = {e.variable: state[e.variable] for e in equations}
         advanced = self.advanced(
             equations, variables, state[TIME], self.time_step_taken
         )
-        self._step_plan = Plan(advanced, mesh, name="step", timed=timed)
+        self._step_plan = Plan(advanced, mesh, name="step", options=options)
         rates = {limiter.name: limiter.rate(state) for limiter in self.limiters}
         self._limiter_rate_plan = (
-            Plan(rates, mesh, name="limiter_rates", timed=timed) if rates else None
+            Plan(rates, mesh, name="limiter_rates", options=options) if rates else None
         )
         self._rates = {}
 

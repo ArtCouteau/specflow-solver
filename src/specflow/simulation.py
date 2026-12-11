@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.plan import Plan
+from specflow.graph.plan import Plan, PlanOptions
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
@@ -46,6 +46,11 @@ class Simulation:
     A run builds timed plans if ``timed`` is set when it starts, and then logs
     the share of each plan in its wall time, which spans the whole run, the
     building of the plans included; that building counts as outside the plans.
+
+    A run compiles its plans if ``compile`` is set when it starts, and also splits
+    their complex tensors into real pairs if ``compile_complex`` is set, which needs
+    ``compile``. Each plan compiles at its first evaluation, which a timed run
+    counts in the plan's time.
     """
 
     def __init__(
@@ -58,9 +63,12 @@ class Simulation:
         self.equations = tuple(equations)
         self.integrator = integrator
         self.timed = False
+        self.compile = False
+        self.compile_complex = False
         self.state = State(mesh, self._check_variables())
         self._check_linear_operators()
 
+    @torch.inference_mode()
     def run(
         self,
         initial: Mapping[str, torch.Tensor],
@@ -76,6 +84,7 @@ class Simulation:
         self._check_values(values)
         return self._integrate(_StartingPoint(values, 0.0, 0, None), end, outputs)
 
+    @torch.inference_mode()
     def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
         """Integrate from the latest snapshot of ``outputs`` to ``end``.
 
@@ -135,7 +144,6 @@ class Simulation:
                 f"variable {key!r} is on device {tensor.device}, expected {mesh.device}"
             )
 
-    @torch.inference_mode()
     def _integrate(
         self, start: _StartingPoint, end: float, outputs: Outputs | None
     ) -> dict[str, torch.Tensor]:
@@ -145,7 +153,8 @@ class Simulation:
         values = start.values
         time, step = start.time, start.step
         run_start = clock.perf_counter()
-        integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
+        options = PlanOptions(self.timed, self.compile, self.compile_complex)
+        integrator.setup(self.mesh, self.equations, self.state, options=options)
         writer: OutputWriter | None = None
         stops = [_Stop(end, False, frozenset())]
         if outputs is not None:
@@ -156,7 +165,7 @@ class Simulation:
                 time, end, outputs.snapshot_interval, intervals, resumed
             )
             due = {stop.samples for stop in stops}
-            writer = outputs.open(self.mesh, due, values, resumed, timed=self.timed)
+            writer = outputs.open(self.mesh, due, values, resumed, options=options)
         try:
             captures = integrator.captures
             if writer is not None:

@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from case import Case, no_analysis
+from case import COMPILE_MODES, Case, no_analysis, set_compile
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import TIME, State
@@ -497,6 +497,7 @@ def main() -> None:
     parser.add_argument("--closure", choices=sorted(CLOSURES))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--compile", choices=COMPILE_MODES, default="off")
     parser.add_argument("--benchmark", type=Path, help="write the benchmark there")
     arguments = parser.parse_args()
     points: int = arguments.points
@@ -510,6 +511,7 @@ def main() -> None:
         write_benchmark(arguments.benchmark, points, reynolds, closure, device)
         return
     case = build(points, reynolds, output, closure, device)
+    set_compile(case.simulation, arguments.compile)
     if arguments.resume:
         case.resume()
     else:

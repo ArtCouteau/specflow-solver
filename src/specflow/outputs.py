@@ -12,7 +12,7 @@ import numpy.typing as npt
 import torch
 
 from specflow.graph.expressions import Capture, Expression
-from specflow.graph.plan import Plan
+from specflow.graph.plan import Plan, PlanOptions
 from specflow.mesh import Mesh
 from specflow.snapshots import (
     RESERVED_NAMES,
@@ -85,13 +85,13 @@ class Outputs:
         values: Mapping[str, torch.Tensor],
         resumed: bool = False,
         *,
-        timed: bool = False,
+        options: PlanOptions = PlanOptions(),
     ) -> "OutputWriter":
         """Return the writer of a run, checking the directory and every request.
 
         The requests may read only the arguments of ``values``, the run's first.
         Besides the sets of time series due, the writer plans all of them at once.
-        Their plans are timed if ``timed``.
+        Their plans are built with ``options``.
         """
         series = {
             name: _SeriesWriter(self.path / f"{name}.h5", time_series)
@@ -100,7 +100,7 @@ class Outputs:
         sets = {frozenset(names) for names in due if names}
         if series:
             sets.add(frozenset(series))
-        plans = {names: self._plan(names, mesh, timed) for names in sets}
+        plans = {names: self._plan(names, mesh, options) for names in sets}
         for plan in plans.values():
             unknown = sorted(plan.arguments - values.keys())
             if unknown:
@@ -125,14 +125,14 @@ class Outputs:
                 )
         return OutputWriter(self.path, mesh, series, plans, 0, commit)
 
-    def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
+    def _plan(self, names: frozenset[str], mesh: Mesh, options: PlanOptions) -> Plan:
         requests = {
             request: value
             for name in sorted(names)
             for request, value in self.time_series[name].requests.items()
         }
         name = f"time series {', '.join(sorted(names))}"
-        return Plan(requests, mesh, name=name, timed=timed)
+        return Plan(requests, mesh, name=name, options=options)
 
     @staticmethod
     def _check_interval(kind: str, interval: float) -> None:

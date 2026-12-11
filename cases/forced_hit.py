@@ -8,7 +8,7 @@ from pathlib import Path
 
 import torch
 
-from case import Case
+from case import COMPILE_MODES, Case, set_compile
 from specflow.equation import Equation
 from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
@@ -304,6 +304,7 @@ def main() -> None:
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--compile", choices=COMPILE_MODES, default="off")
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"forced_hit_{points}")
@@ -311,6 +312,7 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     case = build(points, output, device)
+    set_compile(case.simulation, arguments.compile)
     if arguments.resume:
         case.resume()
     else:
