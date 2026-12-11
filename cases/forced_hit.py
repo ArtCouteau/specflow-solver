@@ -243,9 +243,7 @@ def build(
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = derived_viscosity(mesh.points, mesh.length)
     diffusion = Diffusion(viscosity)
-    advection = AdvectionRotationalFormVector(
-        DEALIASING, variable=VELOCITY, velocity=VELOCITY
-    )
+    advection = AdvectionRotationalFormVector(DEALIASING, velocity=VELOCITY)
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
         CORRELATION_TIME,

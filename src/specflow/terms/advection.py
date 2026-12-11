@@ -45,6 +45,9 @@ class AdvectionRotationalFormVector(Advection):
     which only the incompressible projection of the equation removes.
     """
 
+    def __init__(self, dealiasing: type[QuadraticDealiasing], *, velocity: str) -> None:
+        super().__init__(dealiasing, variable=velocity, velocity=velocity)
+
     @override
     def contribution(
         self, state: Mapping[str, Expression], time: Expression

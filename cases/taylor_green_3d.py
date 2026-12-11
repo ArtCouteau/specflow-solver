@@ -204,9 +204,7 @@ def build(
     mesh = Mesh(points, LENGTH, 3, device=device)
     terms: dict[str, Term] = {
         "diffusion": Diffusion(viscosity),
-        "advection": AdvectionRotationalFormVector(
-            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
-        ),
+        "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
     }
     closure_term = None if closure is None else closure.term(mesh, viscosity)
     if closure_term is not None:

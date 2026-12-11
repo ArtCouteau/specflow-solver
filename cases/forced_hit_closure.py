@@ -70,7 +70,6 @@ def build(
     stress_closure = setup.closure(mesh)
     advection = AdvectionRotationalFormVector(
         forced_hit.DEALIASING,
-        variable=forced_hit.VELOCITY,
         velocity=forced_hit.VELOCITY,
     )
     forcing = ForcingOrnsteinUhlenbeck(

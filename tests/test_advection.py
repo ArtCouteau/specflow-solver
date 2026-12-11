@@ -164,11 +164,7 @@ def test_rotational_form_matches_divergence_form_once_projected() -> None:
     divergence_form = Equation("velocity", [advection(mesh)], projection=Project)
     rotational_form = Equation(
         "velocity",
-        [
-            AdvectionRotationalFormVector(
-                TwoThirdsRule, variable="velocity", velocity="velocity"
-            )
-        ],
+        [AdvectionRotationalFormVector(TwoThirdsRule, velocity="velocity")],
         projection=Project,
     )
 
