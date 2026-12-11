@@ -8,7 +8,7 @@ import taylor_green_2d
 from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, Integrator
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.graph.plan import evaluate
 from specflow.numerics.spectral import Divergence, Project
 from specflow.outputs import Outputs
@@ -45,7 +45,7 @@ def run(
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)

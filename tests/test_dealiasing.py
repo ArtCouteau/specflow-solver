@@ -5,7 +5,7 @@ import torch
 from specflow.graph.expressions import Capture, Multiply
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import PhaseShiftProduct, TwoThirdsProduct
+from specflow.numerics.dealiasing import PhaseShift, TwoThirdsRule
 from specflow.numerics.spectral import SmoothingFilter, SphericalMask
 
 TOLERANCE = 1e-14
@@ -25,7 +25,7 @@ def cosine(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
 def product(
     mesh: Mesh, a_spectral: torch.Tensor, b_spectral: torch.Tensor
 ) -> torch.Tensor:
-    expression = TwoThirdsProduct(
+    expression = TwoThirdsRule(
         Capture("a", a_spectral), Capture("b", b_spectral), Multiply
     )
     return evaluate(expression, mesh)
@@ -90,11 +90,11 @@ def truncated(coarse: Mesh, fine: Mesh, field_spectral: torch.Tensor) -> torch.T
 def test_phase_shifting_equals_the_zero_padded_product() -> None:
     coarse = Mesh(12, 3.0, 3)
     fine = Mesh(24, 3.0, 3)
-    radius = PhaseShiftProduct.radius
+    radius = PhaseShift.radius
     a_spectral = band_limited(coarse, radius, seed=1)
     b_spectral = band_limited(coarse, radius, seed=2)
 
-    expression = PhaseShiftProduct(
+    expression = PhaseShift(
         Capture("a", a_spectral), Capture("b", b_spectral), Multiply
     )
     result_spectral = evaluate(expression, coarse)

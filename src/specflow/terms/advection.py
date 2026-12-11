@@ -5,7 +5,7 @@ from typing import override
 
 from specflow.graph.expressions import Expression, Multiply
 from specflow.numerics.components import Outer
-from specflow.numerics.dealiasing import DealiasedProduct
+from specflow.numerics.dealiasing import QuadraticDealiasing
 from specflow.numerics.spectral import Divergence
 from specflow.terms.base import NonlinearTerm
 
@@ -15,12 +15,12 @@ class Advection(NonlinearTerm):
 
     def __init__(
         self,
-        dealiased_product: type[DealiasedProduct],
+        dealiasing: type[QuadraticDealiasing],
         *,
         variable: str,
         velocity: str,
     ) -> None:
-        self._dealiased_product = dealiased_product
+        self._dealiasing = dealiasing
         self._variable = variable
         self._velocity = velocity
 
@@ -32,7 +32,7 @@ class AdvectionDivergenceFormVector(Advection):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        flux_spectral = self._dealiased_product(
+        flux_spectral = self._dealiasing(
             state[self._variable], state[self._velocity], Outer
         )
         return -Divergence(flux_spectral)
@@ -45,7 +45,7 @@ class AdvectionDivergenceFormScalar(Advection):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        flux_spectral = self._dealiased_product(
+        flux_spectral = self._dealiasing(
             state[self._variable], state[self._velocity], Multiply
         )
         return -Divergence(flux_spectral)

@@ -8,7 +8,7 @@ from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.shells import ShellIntegral
 from specflow.numerics.spectral import Project, SphericalMask
@@ -54,7 +54,7 @@ def band_limited_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     shape = (mesh.dimension, *mesh.physical_shape)
     field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
     field_spectral = mesh.decomposition.to_spectral(field_physical)
-    band = evaluate(SphericalMask(TwoThirdsProduct.radius), mesh)
+    band = evaluate(SphericalMask(TwoThirdsRule.radius), mesh)
     return evaluate(Project(Capture("field", field_spectral * band)), mesh)
 
 
@@ -86,9 +86,7 @@ def smagorinsky(
     )
 
 
-@pytest.mark.parametrize(
-    "filter_spectral", [None, SphericalMask(TwoThirdsProduct.radius)]
-)
+@pytest.mark.parametrize("filter_spectral", [None, SphericalMask(TwoThirdsRule.radius)])
 def test_smagorinsky_at_a_zero_coefficient_contributes_exactly_zero(
     filter_spectral: Expression | None,
 ) -> None:
@@ -105,7 +103,7 @@ def test_smagorinsky_at_a_zero_coefficient_contributes_exactly_zero(
 def test_the_smagorinsky_budget_closes_on_minus_its_residual_dissipation() -> None:
     mesh = make_mesh()
     velocity_spectral = band_limited_velocity_spectral(mesh)
-    closure = smagorinsky(COEFFICIENT, SphericalMask(TwoThirdsProduct.radius))
+    closure = smagorinsky(COEFFICIENT, SphericalMask(TwoThirdsRule.radius))
     c_spectral = contribution(closure, mesh, velocity_spectral)
 
     velocity = Capture("velocity", velocity_spectral)
@@ -159,9 +157,7 @@ def carreau(
     )
 
 
-@pytest.mark.parametrize(
-    "filter_spectral", [None, SphericalMask(TwoThirdsProduct.radius)]
-)
+@pytest.mark.parametrize("filter_spectral", [None, SphericalMask(TwoThirdsRule.radius)])
 def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
     filter_spectral: Expression | None,
 ) -> None:
@@ -186,7 +182,7 @@ def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
 def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
     mesh = make_mesh()
     velocity_spectral = band_limited_velocity_spectral(mesh)
-    closure = carreau(POWER_INDEX, SphericalMask(TwoThirdsProduct.radius))
+    closure = carreau(POWER_INDEX, SphericalMask(TwoThirdsRule.radius))
     c_spectral = contribution(closure, mesh, velocity_spectral)
 
     velocity = Capture("velocity", velocity_spectral)
@@ -240,7 +236,7 @@ def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
 
 def test_carreau_at_a_unit_power_index_has_a_mean_viscosity_budget_only() -> None:
     mesh = make_mesh()
-    closure = carreau(1.0, SphericalMask(TwoThirdsProduct.radius))
+    closure = carreau(1.0, SphericalMask(TwoThirdsRule.radius))
     diffusion = Diffusion(INFINITE_SHEAR)
     equation = Equation("velocity", [diffusion, closure], projection=Project)
     state = State(mesh, ["velocity"])

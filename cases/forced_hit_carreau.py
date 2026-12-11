@@ -52,7 +52,7 @@ def closure(mesh: Mesh) -> StressClosure:
         infinite_shear_viscosity=INFINITE_SHEAR_VISCOSITY,
         time_constant=TIME_CONSTANT,
         power_index=POWER_INDEX,
-        filter_spectral=SphericalMask(forced_hit.DEALIASED_PRODUCT.radius),
+        filter_spectral=SphericalMask(forced_hit.DEALIASING.radius),
     )
 
 

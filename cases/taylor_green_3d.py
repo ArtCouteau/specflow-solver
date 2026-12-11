@@ -22,7 +22,7 @@ from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import Histogram, RawMoments
 from specflow.numerics.elementwise import SquaredNormScalar
 from specflow.numerics.reductions import ParsevalSum, VolumeAverage
@@ -141,7 +141,7 @@ class Smagorinsky(Closure):
             velocity=VELOCITY,
             coefficient=self.coefficient,
             width=mesh.length / mesh.points,
-            filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+            filter_spectral=SphericalMask(TwoThirdsRule.radius),
         )
 
     @override
@@ -169,7 +169,7 @@ class Carreau(Closure):
             infinite_shear_viscosity=viscosity,
             time_constant=self.time_constant,
             power_index=self.power_index,
-            filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+            filter_spectral=SphericalMask(TwoThirdsRule.radius),
         )
 
     @override
@@ -205,7 +205,7 @@ def build(
     terms: dict[str, Term] = {
         "diffusion": Diffusion(viscosity),
         "advection": AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     }
     closure_term = None if closure is None else closure.term(mesh, viscosity)
@@ -481,7 +481,7 @@ def spectrum_error(spectrum: Spectrum, reference: Spectrum, points: int) -> floa
     """
     wavenumbers = spectrum.wavenumbers
     width = wavenumbers[1] - wavenumbers[0]
-    edge = band_edge(TwoThirdsProduct.radius, points, LENGTH)
+    edge = band_edge(TwoThirdsRule.radius, points, LENGTH)
     band = (wavenumbers >= width / 2) & (wavenumbers + width / 2 <= edge)
     kept = wavenumbers[band]
     expected = reference.values[: len(wavenumbers)][band]

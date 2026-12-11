@@ -40,7 +40,7 @@ def closure(mesh: Mesh) -> StressClosure:
         velocity=forced_hit.VELOCITY,
         coefficient=COEFFICIENT,
         width=width(mesh),
-        filter_spectral=SphericalMask(forced_hit.DEALIASED_PRODUCT.radius),
+        filter_spectral=SphericalMask(forced_hit.DEALIASING.radius),
     )
 
 

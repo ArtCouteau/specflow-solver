@@ -8,7 +8,7 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Divergence, Project
 from specflow.numerics.shells import ShellIntegral
 from specflow.physics.energetics import (
@@ -84,7 +84,7 @@ def forced_navier_stokes(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equat
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
+            TwoThirdsRule, variable="velocity", velocity="velocity"
         ),
         forcing,
     ]

@@ -7,7 +7,7 @@ import torch
 from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.physics.energetics import DissipationRate, FluctuationKineticEnergy
 from specflow.physics.scales import (
     IntegralLength,
@@ -79,7 +79,7 @@ def test_the_point_scales_match_the_taylor_green_vortex() -> None:
     time = scale(lambda energy, dissipation: KolmogorovTime(dissipation, VISCOSITY))
     resolution = scale(
         lambda energy, dissipation: Resolution(
-            dissipation, VISCOSITY, TwoThirdsProduct.radius
+            dissipation, VISCOSITY, TwoThirdsRule.radius
         )
     )
 

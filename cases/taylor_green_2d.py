@@ -15,7 +15,7 @@ from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.norms import RelativeErrorVector
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
@@ -56,7 +56,7 @@ def build(output: Path) -> Case:
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)

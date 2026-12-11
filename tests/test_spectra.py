@@ -9,7 +9,7 @@ from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.elementwise import Absolute
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
 from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
 from specflow.physics.energetics import (
@@ -73,7 +73,7 @@ def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
+            TwoThirdsRule, variable="velocity", velocity="velocity"
         ),
     ]
     return Equation("velocity", terms, projection=Project)
@@ -166,7 +166,7 @@ def test_the_enstrophy_budget_of_2d_advection_integrates_to_zero() -> None:
     state = State(mesh, ["velocity"])
     velocity = state["velocity"]
     advection = AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable="velocity", velocity="velocity"
+        TwoThirdsRule, variable="velocity", velocity="velocity"
     )
     equation = Equation("velocity", [advection], projection=Project)
     budget = EnstrophyBudgetSpectrum(

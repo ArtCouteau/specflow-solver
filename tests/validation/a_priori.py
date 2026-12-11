@@ -10,7 +10,7 @@ from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.components import Contraction
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.spectral import SphericalMask
 from specflow.outputs import TimeSeries
@@ -49,7 +49,7 @@ def les_meshes(points: int, meshes: tuple[int, ...] = LES_MESHES) -> tuple[int, 
 def moments(
     velocity: Expression, points: int, les_points: int
 ) -> dict[str, Expression]:
-    mask = SphericalMask(TwoThirdsProduct.radius * les_points / points)
+    mask = SphericalMask(TwoThirdsRule.radius * les_points / points)
     width = taylor_green_3d.LENGTH / les_points
     gradient_physical = VelocityGradientPhysical(velocity * mask)
     exact_physical = ResidualStressPhysical(velocity, mask)

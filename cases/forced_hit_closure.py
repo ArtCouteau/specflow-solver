@@ -69,7 +69,7 @@ def build(
     diffusion = Diffusion(molecular_viscosity)
     stress_closure = setup.closure(mesh)
     advection = AdvectionDivergenceFormVector(
-        forced_hit.DEALIASED_PRODUCT,
+        forced_hit.DEALIASING,
         variable=forced_hit.VELOCITY,
         velocity=forced_hit.VELOCITY,
     )

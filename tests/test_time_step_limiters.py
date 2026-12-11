@@ -14,7 +14,7 @@ from specflow.integrators import (
     Integrator,
 )
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Project, SphericalMask
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
@@ -55,7 +55,7 @@ def make_simulation(mesh: Mesh, integrator: Integrator | None = None) -> Simulat
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
@@ -155,7 +155,7 @@ def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> No
     terms = [
         diffusion,
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
@@ -183,12 +183,12 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
         infinite_shear_viscosity=VISCOSITY,
         time_constant=1.0,
         power_index=0.5,
-        filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+        filter_spectral=SphericalMask(TwoThirdsRule.radius),
     )
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
         closure,
     ]
