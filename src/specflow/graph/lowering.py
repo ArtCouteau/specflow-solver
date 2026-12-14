@@ -2,7 +2,7 @@
 
 from collections import Counter
 from collections.abc import Iterator, Mapping
-from dataclasses import fields
+from dataclasses import fields, replace
 from itertools import product
 from typing import cast
 
@@ -314,6 +314,8 @@ class Lowering:
                 )
                 for name, operand in self._source.arguments[index]
             )
+            if isinstance(node, Stack):
+                node = replace(node, axes_after=self._axes_after(index))
             result = self.table.add(node, arguments, built_by)
         self._whole[index] = result
         return result
@@ -323,7 +325,7 @@ class Lowering:
             return self._realize(index)
         if self._divided(index):
             return self._component(index, component)
-        view = Component(self._source.nodes[index], component)
+        view = Component(self._source.nodes[index], component, self._axes_after(index))
         field = self._realize(index)
         return self.table.add(view, (("field", field),), self._source.built_by[index])
 

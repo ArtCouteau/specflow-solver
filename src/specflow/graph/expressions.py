@@ -252,12 +252,14 @@ class Component(Operation):
 
     field: Expression
     index: tuple[int, ...]
+    axes_after: int | None = None
 
     @override
     def compute(self, mesh: Mesh, field: torch.Tensor) -> torch.Tensor:
+        axis = _component_axis(self.axes_after, mesh)
         result = field
         for position in reversed(self.index):
-            result = result.select(-mesh.dimension - 1, position)
+            result = result.select(axis, position)
         return result
 
 
@@ -269,10 +271,11 @@ class Stack(Operation):
     """
 
     components: tuple[Expression, ...]
+    axes_after: int | None = None
 
     @override
     def compute(self, mesh: Mesh, components: tuple[torch.Tensor, ...]) -> torch.Tensor:
-        return torch.stack(components, dim=-mesh.dimension - 1)
+        return torch.stack(components, dim=_component_axis(self.axes_after, mesh))
 
 
 @dataclass(frozen=True)
@@ -285,6 +288,10 @@ class Derivative(ComponentwiseOperation):
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
         return (field_spectral * mesh.wavenumbers[self.axis]).mul_(1j)
+
+
+def _component_axis(axes_after: int | None, mesh: Mesh) -> int:
+    return -(mesh.dimension if axes_after is None else axes_after) - 1
 
 
 def total(expressions: Sequence[Expression]) -> Expression:
