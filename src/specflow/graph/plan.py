@@ -48,6 +48,7 @@ FREE = "free"
 class _Accumulator:
     """The running sum of a `Total`, and whether the plan may write it in place."""
 
+    total: Total
     tensor: torch.Tensor
     owned: bool
     axes_after: int
@@ -109,6 +110,11 @@ class Plan:
         self._fused = self._find_fused()
         self._deferred = self._find_deferred()
         self._times = self._find_times()
+        self._totals = {
+            index: node
+            for index, node in enumerate(self._nodes)
+            if isinstance(node, Total)
+        }
         self._orders = {total: self._ordered(total) for total in self._counts}
         self._takeovers = self._find_takeovers()
         self._frees = self._last_reads()
@@ -146,26 +152,8 @@ class Plan:
             )
         computed = dict(self._leaves)
         accumulators: dict[int, _Accumulator] = {}
-        for kind, index, total, count, slot in self._schedule:
-            if kind == COMPUTE:
-                self._compute(index, values, computed, accumulators)
-            elif kind == FREE:
-                del computed[index]
-            elif kind == ADD:
-                accumulator = accumulators[total]
-                self._add(accumulator, index, count, slot, computed, accumulators)
-            elif slot:
-                accumulators[total] = self._open_slot(
-                    index, count, slot, self._axes_after[total], computed
-                )
-            else:
-                accumulators[total] = self._open(
-                    index,
-                    count,
-                    self._axes_after[total],
-                    takes_over=kind == TAKE_OVER,
-                    computed=computed,
-                )
+        for step in self._schedule:
+            self._run(step, values, computed, accumulators)
         held = {
             tensor.untyped_storage().data_ptr()
             for tensor in chain(
@@ -211,43 +199,49 @@ class Plan:
             for name, operand in self._arguments[index]
         }
 
+    def _run(
+        self,
+        step: _Step,
+        values: Mapping[str, torch.Tensor],
+        computed: dict[int, torch.Tensor],
+        accumulators: dict[int, _Accumulator],
+    ) -> None:
+        kind, index, total, count, slot = step
+        if kind == COMPUTE:
+            self._compute(index, values, computed, accumulators)
+        elif kind == FREE:
+            del computed[index]
+        elif kind == ADD:
+            accumulator = accumulators[total]
+            self._add(accumulator, index, count, slot, computed, accumulators)
+        else:
+            accumulators[total] = self._open(
+                index, total, count, slot, kind == TAKE_OVER, computed
+            )
+
     def _open(
         self,
         term: int,
+        total: int,
         count: int,
-        axes_after: int,
-        *,
+        slot: Slot,
         takes_over: bool,
         computed: Mapping[int, torch.Tensor],
     ) -> _Accumulator:
         node = self._nodes[term]
-        if term in self._fused and isinstance(node, Operation):
-            tensor = node.compute(self._mesh, **self._operand_tensors(term, computed))
-            tensor = tensor.mul_(count) if count != 1 else tensor
-            return _Accumulator(tensor, owned=True, axes_after=axes_after)
-        if count != 1:
-            return _Accumulator(computed[term] * count, True, axes_after)
-        return _Accumulator(computed[term], False, axes_after, takes_over)
-
-    def _open_slot(
-        self,
-        term: int,
-        count: int,
-        slot: Slot,
-        axes_after: int,
-        computed: Mapping[int, torch.Tensor],
-    ) -> _Accumulator:
-        node = self._nodes[term]
-        if term in self._fused and isinstance(node, Operation):
+        sum_node = self._totals[total]
+        axes_after = self._axes_after[total]
+        fused = term in self._fused and isinstance(node, Operation)
+        if not fused and count == 1 and not slot:
+            return _Accumulator(
+                sum_node, computed[term], False, axes_after, may_take_over=takes_over
+            )
+        if fused and isinstance(node, Operation):
             value = node.compute(self._mesh, **self._operand_tensors(term, computed))
         else:
             value = computed[term]
-        shape = list(value.shape)
-        for _ in slot:
-            shape.insert(len(shape) - axes_after, self._mesh.dimension)
-        accumulator = _Accumulator(value.new_zeros(shape), True, axes_after)
-        Plan._view(accumulator, slot).add_(value, alpha=count)
-        return accumulator
+        tensor = sum_node.open(value, count, slot, axes_after, self._mesh, owned=fused)
+        return _Accumulator(sum_node, tensor, True, axes_after)
 
     def _add(
         self,
@@ -259,13 +253,18 @@ class Plan:
         accumulators: Mapping[int, _Accumulator],
     ) -> None:
         node = self._nodes[term]
+        sum_node = accumulator.total
+        axes_after = accumulator.axes_after
         alpha: complex = count
         if term in self._fused and isinstance(node, Multiply):
             a, b = (computed[i] for i in self._operands[term])
             if self._fits(accumulator, slot, alpha, (a, b), fused=True) and (
                 Plan._writable(accumulator, computed, accumulators)
             ):
-                Plan._view(accumulator, slot).addcmul_(a, b, value=count)
+                accumulator.owned = True
+                sum_node.add_product(
+                    accumulator.tensor, (a, b), count, slot, axes_after
+                )
                 return
             value = a * b
         elif term in self._fused and isinstance(node, Scale):
@@ -276,25 +275,13 @@ class Plan:
         if self._fits(accumulator, slot, alpha, (value,), fused=False) and (
             Plan._writable(accumulator, computed, accumulators)
         ):
-            Plan._view(accumulator, slot).add_(value, alpha=alpha)
-            return
-        addend = value if alpha == 1 else value * alpha
-        if slot:
-            tensor = accumulator.tensor
-            dtype = torch.result_type(tensor, addend)
-            accumulator.tensor = tensor.to(dtype=dtype, copy=True)
             accumulator.owned = True
-            Plan._view(accumulator, slot).add_(addend)
+            sum_node.add(accumulator.tensor, value, alpha, slot, axes_after)
             return
-        accumulator.tensor = accumulator.tensor + addend
+        accumulator.tensor = sum_node.widened(
+            accumulator.tensor, value, alpha, slot, axes_after
+        )
         accumulator.owned = True
-
-    @staticmethod
-    def _view(accumulator: _Accumulator, slot: Slot) -> torch.Tensor:
-        tensor = accumulator.tensor
-        for position in reversed(slot):
-            tensor = tensor.select(-accumulator.axes_after - 1, position)
-        return tensor
 
     def _fits(
         self,
@@ -305,7 +292,7 @@ class Plan:
         *,
         fused: bool,
     ) -> bool:
-        tensor = Plan._view(accumulator, slot)
+        tensor = Total.slot(accumulator.tensor, slot, accumulator.axes_after)
         if not (tensor.is_floating_point() or tensor.is_complex()):
             return False
         if isinstance(alpha, complex) and not tensor.is_complex():
@@ -338,13 +325,10 @@ class Plan:
             return False
         storage = accumulator.tensor.untyped_storage().data_ptr()
         others = (a.tensor for a in accumulators.values() if a is not accumulator)
-        if any(
+        return not any(
             tensor.untyped_storage().data_ptr() == storage
             for tensor in chain(computed.values(), others)
-        ):
-            return False
-        accumulator.owned = True
-        return True
+        )
 
     def description(self, *, full: bool = False) -> str:
         """Return the summary of the plan, or its table of nodes if `full`.
