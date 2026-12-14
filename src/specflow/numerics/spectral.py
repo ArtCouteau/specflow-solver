@@ -9,6 +9,7 @@ import torch
 from specflow.graph.expressions import (
     Component,
     ComponentwiseOperation,
+    ComponentwiseReduction,
     Composite,
     Constant,
     Derivative,
@@ -75,6 +76,10 @@ class Gradient(StructuralOperation):
         derivative_axis = -mesh.dimension - 1
         gradient_spectral = field_spectral.unsqueeze(derivative_axis) * mesh.wavenumbers
         return gradient_spectral.mul_(1j)
+
+    @override
+    def axes(self, operands: tuple[int, ...]) -> int:
+        return operands[0] + 1
 
 
 @dataclass(frozen=True)
@@ -203,7 +208,7 @@ class SmoothingFilter(Composite):
 
 
 @dataclass(frozen=True)
-class Plane(ComponentwiseOperation):
+class Plane(ComponentwiseReduction):
     """A copy of the plane at ``index`` along a spatial axis of a 3D field."""
 
     field_physical: Expression
@@ -217,3 +222,7 @@ class Plane(ComponentwiseOperation):
         return mesh.decomposition.gather_plane(
             field_physical, axis=self.axis, index=self.index
         )
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return mesh.dimension - 1

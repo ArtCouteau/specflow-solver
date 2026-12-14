@@ -5,12 +5,16 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import ComponentwiseOperation, Expression, Operation
+from specflow.graph.expressions import (
+    ComponentwiseReduction,
+    Expression,
+    Operation,
+)
 from specflow.mesh import Mesh
 
 
 @dataclass(frozen=True)
-class RawMoments(ComponentwiseOperation):
+class RawMoments(ComponentwiseReduction):
     r"""The raw moments $\langle f^p \rangle$ for $p = 1, \dots, P$."""
 
     field_physical: Expression
@@ -28,6 +32,10 @@ class RawMoments(ComponentwiseOperation):
             moments[index] = mesh.decomposition.sum(power_physical)
         return moments.div_(mesh.points**mesh.dimension)
 
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return 0
+
 
 @dataclass(frozen=True)
 class HistogramEdges(Operation):
@@ -42,7 +50,7 @@ class HistogramEdges(Operation):
 
 
 @dataclass(frozen=True)
-class Histogram(ComponentwiseOperation):
+class Histogram(ComponentwiseReduction):
     """The integer counts of a field over the bins of ``HistogramEdges``."""
 
     field_physical: Expression
@@ -57,6 +65,10 @@ class Histogram(ComponentwiseOperation):
         return mesh.decomposition.binned_sum(
             ones_physical, indices_physical, self.bins + 2
         )
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return 1
 
 
 @dataclass(frozen=True)

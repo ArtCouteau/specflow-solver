@@ -6,7 +6,11 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import ComponentwiseOperation, Expression, Operation
+from specflow.graph.expressions import (
+    ComponentwiseReduction,
+    Expression,
+    Operation,
+)
 from specflow.mesh import Mesh
 
 
@@ -34,7 +38,7 @@ def _centres(mesh: Mesh) -> torch.Tensor:
 
 
 @dataclass(frozen=True)
-class ShellSum(ComponentwiseOperation):
+class ShellSum(ComponentwiseReduction):
     r"""The spectrum $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} f(n)$."""
 
     field_spectral: Expression
@@ -47,6 +51,10 @@ class ShellSum(ComponentwiseOperation):
             len(_centres(mesh)),
         )
         return totals.div_(_width(mesh))
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return 1
 
 
 @dataclass(frozen=True)

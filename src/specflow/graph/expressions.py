@@ -131,12 +131,25 @@ class ComponentwiseOperation(Operation):
 
 
 @dataclass(frozen=True)
+class ComponentwiseReduction(ComponentwiseOperation, ABC):
+    """A componentwise operation that replaces the spatial axes after the components."""
+
+    @abstractmethod
+    def axes_after(self, mesh: Mesh) -> int:
+        """Return how many axes the result has after its component axes."""
+
+
+@dataclass(frozen=True)
 class StructuralOperation(Operation, ABC):
     """An operation whose components are expressions of its operands' components."""
 
     @abstractmethod
     def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
         """Return the component at a nonempty ``index``."""
+
+    def axes(self, operands: tuple[int, ...]) -> int:
+        """Return a lower bound on the result's component axes from its operands'."""
+        return max(1, *operands)
 
 
 @dataclass(frozen=True)

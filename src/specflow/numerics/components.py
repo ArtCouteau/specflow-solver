@@ -48,6 +48,10 @@ class Outer(StructuralOperation):
         return Multiply(Component(self.a, index[:-1]), Component(self.b, index[-1:]))
 
     @override
+    def axes(self, operands: tuple[int, ...]) -> int:
+        return sum(max(axes, 1) for axes in operands)
+
+    @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
         d = mesh.dimension
         return a.unsqueeze(-d - 1) * b.unsqueeze(-d - 2)
@@ -84,6 +88,10 @@ class Transpose(StructuralOperation):
             row = (Component(self.t, (index[0], j)) for j in range(mesh.dimension))
             return Stack(tuple(row))
         return Component(self.t, (*index[:-2], index[-1], index[-2]))
+
+    @override
+    def axes(self, operands: tuple[int, ...]) -> int:
+        return max(2, *operands)
 
     @override
     def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:

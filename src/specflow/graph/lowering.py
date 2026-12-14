@@ -3,13 +3,16 @@
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import fields
+from itertools import product
 from typing import cast
 
 from specflow.graph.expressions import (
     Capture,
     Component,
     ComponentwiseOperation,
+    ComponentwiseReduction,
     Composite,
+    Constant,
     Expression,
     Leaf,
     Multiply,
@@ -33,6 +36,7 @@ class NodeTable:
         self.nodes: list[Node] = []
         self.arguments: list[Arguments] = []
         self.counts: dict[int, dict[Entry, int]] = {}
+        self.axes_after: dict[int, int] = {}
         self.built_by: list[str] = []
         self._indices: dict[object, int] = {}
 
@@ -47,14 +51,22 @@ class NodeTable:
         return self._add(key, node, arguments, built_by)
 
     def add_total(
-        self, node: Total, entries: Mapping[Entry, int], built_by: str
+        self,
+        node: Total,
+        entries: Mapping[Entry, int],
+        built_by: str,
+        axes_after: int,
     ) -> int:
-        """Return the index of the `Total` adding each term into its slot, counted."""
+        """Return the index of the `Total` adding each term into its slot, counted.
+
+        A slot's axes sit just before the last ``axes_after`` axes of the sum.
+        """
         counts = dict(sorted(entries.items()))
         terms = tuple(dict.fromkeys(term for term, _ in counts))
-        key = (Total, tuple(counts.items()))
+        key = (Total, tuple(counts.items()), axes_after)
         index = self._add(key, node, (("terms", terms),), built_by)
         self.counts.setdefault(index, counts)
+        self.axes_after.setdefault(index, axes_after)
         return index
 
     def operands(self, index: int) -> tuple[int, ...]:
@@ -73,7 +85,11 @@ class NodeTable:
 
 
 class Lowering:
-    """The nodes of named requests, each computed whole or by components, never both."""
+    """The nodes of named requests, each computed whole or by components, never both.
+
+    A whole reader of a split node gets its components stacked into a `Total`, when
+    each of its known component axes has one entry per dimension.
+    """
 
     def __init__(self, requests: Mapping[str, Expression], mesh: Mesh) -> None:
         self._mesh = mesh
@@ -85,6 +101,8 @@ class Lowering:
         }
         self._axes = self._lower_bounds()
         self._splitting: dict[int, bool] = {}
+        self._enumerable: dict[int, bool] = {}
+        self._after: dict[int, int] = {}
         self._marked: set[int] = set()
         while True:
             self.table = NodeTable()
@@ -113,7 +131,7 @@ class Lowering:
             entries = Counter(
                 (self._visit(term, built_by), ()) for term in expression.terms
             )
-            index = self._source.add_total(expression, entries, built_by)
+            index = self._source.add_total(expression, entries, built_by, 0)
         elif isinstance(expression, Operation | Leaf):
             arguments = tuple(
                 (
@@ -153,7 +171,7 @@ class Lowering:
         if isinstance(node, Stack):
             return 1 + max(operands)
         if isinstance(node, StructuralOperation):
-            return max(1, *operands)
+            return node.axes(tuple(operands))
         if isinstance(node, ComponentwiseOperation):
             return max(operands, default=0)
         return 0
@@ -200,6 +218,50 @@ class Lowering:
     def _divided(self, index: int) -> bool:
         return self._splits(index) and index not in self._marked
 
+    def _stackable(self, index: int) -> bool:
+        known = self._enumerable.get(index)
+        if known is not None:
+            return known
+        node = self._source.nodes[index]
+        operands = self._source.operands(index)
+        if isinstance(node, Stack):
+            stackable = len(operands) == self._mesh.dimension
+        else:
+            stackable = all(
+                self._stackable(operand)
+                for operand in operands
+                if self._splits(operand)
+            )
+        self._enumerable[index] = stackable
+        return stackable
+
+    def _axes_after(self, index: int) -> int:
+        known = self._after.get(index)
+        if known is not None:
+            return known
+        node = self._source.nodes[index]
+        operands = self._source.operands(index)
+        if isinstance(node, ComponentwiseReduction):
+            after = node.axes_after(self._mesh)
+        elif isinstance(node, Constant):
+            after = 0
+        elif isinstance(node, Component | ComponentwiseOperation):
+            after = max(
+                (self._axes_after(operand) for operand in operands),
+                default=self._mesh.dimension,
+            )
+        else:
+            after = self._mesh.dimension
+        self._after[index] = after
+        return after
+
+    def _stacked(self, index: int) -> int:
+        slots = product(range(self._mesh.dimension), repeat=self._axis_count(index))
+        entries = Counter((self._component(index, slot), slot) for slot in slots)
+        node = Total((self._source.nodes[index],))
+        built_by = self._source.built_by[index]
+        return self.table.add_total(node, entries, built_by, self._axes_after(index))
+
     def _realize(self, index: int) -> int:
         known = self._whole.get(index)
         if known is not None:
@@ -207,18 +269,20 @@ class Lowering:
         node = self._source.nodes[index]
         built_by = self._source.built_by[index]
         if self._divided(index):
+            if not isinstance(node, Component) and self._stackable(index):
+                result = self._stacked(index)
+                self._whole[index] = result
+                return result
             self._computed_whole.add(index)
         if isinstance(node, Component):
             result = self._component_of(self._source.operands(index)[0], node.index)
         elif isinstance(node, Total):
             entries: Counter[Entry] = Counter()
             for (term, slot), count in self._source.counts[index].items():
-                if self._divided(term):
-                    for k in range(self._mesh.dimension):
-                        entries[(self._component(term, (k,)), (k, *slot))] += count
-                else:
-                    entries[(self._realize(term), slot)] += count
-            result = self.table.add_total(node, entries, built_by)
+                entries[(self._realize(term), slot)] += count
+            result = self.table.add_total(
+                node, entries, built_by, self._axes_after(index)
+            )
         else:
             arguments = tuple(
                 (
@@ -261,7 +325,9 @@ class Lowering:
             entries: Counter[Entry] = Counter()
             for (term, slot), count in self._source.counts[index].items():
                 entries[(self._component_of(term, component), slot)] += count
-            result = self.table.add_total(node, entries, built_by)
+            result = self.table.add_total(
+                node, entries, built_by, self._axes_after(index)
+            )
         else:
             arguments = tuple(
                 (
