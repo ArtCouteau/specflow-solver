@@ -151,17 +151,35 @@ class Lowering:
         return index
 
     def _lower_bounds(self) -> list[int]:
-        axes = [0] * len(self._source.nodes)
+        axes: list[int] = []
+        probed: dict[int, int] = {}
         changed = True
         while changed:
             changed = False
-            for index in range(len(axes)):
+            index = 0
+            while index < len(self._source.nodes):
+                axes.extend([0] * (len(self._source.nodes) - len(axes)))
+                changed |= self._probe(index, axes, probed)
+                axes.extend([0] * (len(self._source.nodes) - len(axes)))
                 bounds = ((index, self._raised(index, axes)),)
                 for node, bound in (*bounds, *self._required(index, axes)):
                     if bound > axes[node]:
                         axes[node] = bound
                         changed = True
+                index += 1
         return axes
+
+    def _probe(self, index: int, axes: list[int], probed: dict[int, int]) -> bool:
+        node = self._source.nodes[index]
+        if not isinstance(node, StructuralOperation):
+            return False
+        length = max(axes[index], 1)
+        if probed.get(index, 0) >= length:
+            return False
+        probed[index] = length
+        expression = node.component((0,) * length, self._mesh)
+        self._visit(expression, self._source.built_by[index])
+        return True
 
     def _raised(self, index: int, axes: list[int]) -> int:
         node = self._source.nodes[index]
@@ -345,7 +363,8 @@ class Lowering:
     def _part(self, index: int, component: Slot) -> int:
         if self._splits(index):
             return self._component_of(index, component)
-        return self._realize(index)
+        axes = min(self._axis_count(index), len(component))
+        return self._component_of(index, component[len(component) - axes :])
 
 
 def flat(arguments: Arguments) -> tuple[int, ...]:
