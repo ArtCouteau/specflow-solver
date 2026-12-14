@@ -25,15 +25,20 @@ logger = logging.getLogger(__name__)
 
 type _Node = Leaf | Operation
 type _Visited = dict[int, tuple[Expression, int]]
+type _Step = tuple[str, int]
+
+COMPUTE = "compute"
+FREE = "free"
 
 
 class Plan:
     """The ordered, merged nodes of named requests, evaluated in one pass.
 
-    When built, a plan reads its geometry from the mesh and makes its constants
-    tensors; it computes no operation then, and every evaluation computes each
-    operation once. A request of a geometry or a constant returns a copy, so the
-    caller never holds the mesh's own arrays.
+    When built, a plan reads its geometry from the mesh, makes its constants
+    tensors and makes a static, deterministic schedule of steps (compute a node,
+    free a node); it computes no operation then, and every evaluation runs the
+    schedule, which computes each operation once. A request of a geometry or a
+    constant returns a copy, so the caller never holds the mesh's own arrays.
 
     A timed plan synchronizes the mesh's device (CUDA or MPS) before and after each
     evaluation, and keeps its number of evaluations and their total wall time.
@@ -64,6 +69,7 @@ class Plan:
             for request, expression in requests.items()
         }
         self._frees = self._last_reads()
+        self._schedule = self._make_schedule()
         self.arguments = frozenset(
             node.name for node in self._nodes if isinstance(node, Argument)
         )
@@ -71,6 +77,7 @@ class Plan:
             node for node in self._nodes if isinstance(node, Capture)
         )
         logger.log(log_level, self.description())
+        logger.debug(self.description(full=True))
 
     def evaluate(self, values: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Return the tensor of each request from the arguments' values, by name.
@@ -95,16 +102,17 @@ class Plan:
                 f"plan {self.name} misses the arguments {', '.join(missing)}"
             )
         computed = dict(self._leaves)
-        for index, node in enumerate(self._nodes):
-            if isinstance(node, Argument):
+        for kind, index in self._schedule:
+            node = self._nodes[index]
+            if kind == FREE:
+                del computed[index]
+            elif isinstance(node, Argument):
                 computed[index] = values[node.name]
             elif isinstance(node, Capture):
                 computed[index] = node.tensor
             elif isinstance(node, Operation):
                 operands = {name: computed[i] for name, i in self._operands[index]}
                 computed[index] = node.compute(self._mesh, **operands)
-            for freed in self._frees[index]:
-                del computed[freed]
         return {
             request: computed[index].clone()
             if index in self._leaves
@@ -112,8 +120,35 @@ class Plan:
             for request, index in self._outputs.items()
         }
 
-    def description(self) -> str:
-        """Return the table of the nodes, with what built them, outputs and frees."""
+    def description(self, *, full: bool = False) -> str:
+        """Return the summary of the plan, or its table of nodes if `full`.
+
+        The summary has one row per composite class that built nodes, with its
+        number of nodes and the requests it serves, in order of first appearance.
+        The table lists each node with what built it, its outputs and its frees.
+        """
+        if full:
+            return self._table()
+        return self._summary()
+
+    def _summary(self) -> str:
+        counts: dict[str, int] = {}
+        for built_by in self._built_by:
+            if built_by:
+                counts[built_by] = counts.get(built_by, 0) + 1
+        served: dict[str, list[str]] = {composite: [] for composite in counts}
+        for request, output in self._outputs.items():
+            for composite in {self._built_by[i] for i in self._reachable(output)}:
+                if composite:
+                    served[composite].append(request)
+        rows = [("composite", "nodes", "requests")]
+        rows += [
+            (composite, str(count), ", ".join(served[composite]))
+            for composite, count in counts.items()
+        ]
+        return self._render(rows, f"plan {self.name}: {len(self._nodes)} nodes")
+
+    def _table(self) -> str:
         rows = [("#", "node", "built by", "output", "frees")]
         for index in range(len(self._nodes)):
             outputs = [r for r, output in self._outputs.items() if output == index]
@@ -126,12 +161,35 @@ class Plan:
                     ", ".join(map(str, self._frees[index])),
                 )
             )
-        widths = [max(len(row[column]) for row in rows) for column in range(5)]
-        lines = [f"plan {self.name}: {len(self._nodes)} nodes"]
+        return self._render(rows, f"plan {self.name}: {len(self._nodes)} nodes")
+
+    @staticmethod
+    def _render(rows: list[tuple[str, ...]], title: str) -> str:
+        widths = [
+            max(len(row[column]) for row in rows) for column in range(len(rows[0]))
+        ]
+        lines = [title]
         for row in rows:
             cells = (cell.ljust(width) for cell, width in zip(row, widths))
             lines.append(" | ".join(cells).rstrip())
         return "\n".join(lines)
+
+    def _reachable(self, output: int) -> set[int]:
+        found: set[int] = set()
+        pending = [output]
+        while pending:
+            index = pending.pop()
+            if index not in found:
+                found.add(index)
+                pending.extend(operand for _, operand in self._operands[index])
+        return found
+
+    def _make_schedule(self) -> list[_Step]:
+        schedule: list[_Step] = []
+        for index in range(len(self._nodes)):
+            schedule.append((COMPUTE, index))
+            schedule.extend((FREE, freed) for freed in self._frees[index])
+        return schedule
 
     def _synchronize(self) -> None:
         device = self._mesh.device
