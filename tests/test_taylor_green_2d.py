@@ -1,4 +1,8 @@
+import dataclasses
+import gc
 import math
+import weakref
+from collections.abc import Mapping
 from pathlib import Path
 
 import h5py
@@ -98,3 +102,34 @@ def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_t
     assert len(rate) > 10
     torch.testing.assert_close(rate, closed_form, rtol=1e-12, atol=0)
     torch.testing.assert_close(rate, -dissipation, rtol=1e-12, atol=0)
+
+
+def test_a_run_holds_no_initial_velocity_after_its_first_step(
+    tmp_path: Path,
+) -> None:
+    case = taylor_green_2d.build(tmp_path)
+    built = case.initial
+    given: list[weakref.ref[torch.Tensor]] = []
+    started: list[weakref.ref[torch.Tensor]] = []
+    held_at_steps: list[bool] = []
+    step = case.simulation.integrator.step
+
+    def spy_initial() -> dict[str, torch.Tensor]:
+        initial = built()
+        given.append(weakref.ref(initial[VELOCITY]))
+        return initial
+
+    def spy_step(
+        values: Mapping[str, torch.Tensor], time_step: float, time: float
+    ) -> dict[str, torch.Tensor]:
+        if not started:
+            started.append(weakref.ref(values[VELOCITY]))
+        gc.collect()
+        held_at_steps.append(given[0]() is not None or started[0]() is not None)
+        return step(values, time_step, time)
+
+    case.simulation.integrator.step = spy_step
+    dataclasses.replace(case, initial=spy_initial).run()
+
+    assert held_at_steps[0] is True
+    assert held_at_steps[1] is False

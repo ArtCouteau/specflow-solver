@@ -266,7 +266,9 @@ def build(
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
-    initial = {VELOCITY: initial_velocity_spectral(mesh)}
+
+    def initial() -> dict[str, torch.Tensor]:
+        return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
         analyze_window(mesh, output, WINDOW, viscosity)
