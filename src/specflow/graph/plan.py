@@ -61,8 +61,8 @@ class Plan:
     tensors, flattens a `Total` read only by another into it, and makes a static,
     deterministic schedule of steps: compute a node, open a `Total`, add a term into
     a `Total`, free a node. It computes no operation then, and every evaluation runs
-    the schedule, which computes each operation once. A request of a geometry or a
-    constant returns a copy, so the caller never holds the mesh's own arrays.
+    the schedule, which computes each operation once. A request that shares storage
+    with a leaf, other than an argument requested whole, returns a copy.
 
     A `Total` is the only node computed in place. It opens when its first term
     exists, taking over the term's buffer when every other reader of the term runs
@@ -166,9 +166,18 @@ class Plan:
                     takes_over=kind == TAKE_OVER,
                     computed=computed,
                 )
+        held = {
+            tensor.untyped_storage().data_ptr()
+            for tensor in chain(
+                self._leaves.values(),
+                (node.tensor for node in self.captures),
+                (values[name] for name in self.arguments),
+            )
+        }
         return {
             request: computed[index].clone()
-            if index in self._leaves
+            if computed[index].untyped_storage().data_ptr() in held
+            and not isinstance(self._nodes[index], Argument)
             else computed[index]
             for request, index in self._outputs.items()
         }
