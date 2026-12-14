@@ -20,7 +20,7 @@ from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.spectral import SphericalMask
-from specflow.physics.kinematics import VelocityGradientPhysical
+from specflow.physics.kinematics import StrainRateTensorPhysical
 from specflow.physics.rheology import (
     CarreauStressPhysical,
     ResolvedDissipationPhysical,
@@ -58,17 +58,15 @@ def closure(mesh: Mesh) -> StressClosure:
 
 def resolved_dissipation_rate(state: State, mesh: Mesh) -> Expression:
     r"""Return the resolved dissipation rate $\langle \sigma_{ij} S_{ij} \rangle$."""
-    gradient_physical = VelocityGradientPhysical(state[forced_hit.VELOCITY])
+    strain_physical = StrainRateTensorPhysical(state[forced_hit.VELOCITY])
     stress_physical = CarreauStressPhysical(
-        gradient_physical,
+        strain_physical,
         ZERO_SHEAR_VISCOSITY,
         INFINITE_SHEAR_VISCOSITY,
         TIME_CONSTANT,
         POWER_INDEX,
     )
-    return VolumeAverage(
-        ResolvedDissipationPhysical(stress_physical, gradient_physical)
-    )
+    return VolumeAverage(ResolvedDissipationPhysical(stress_physical, strain_physical))
 
 
 def viscous_requests(

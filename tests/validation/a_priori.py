@@ -17,7 +17,6 @@ from specflow.outputs import TimeSeries
 from specflow.physics.kinematics import (
     StrainRatePhysical,
     StrainRateTensorPhysical,
-    VelocityGradientPhysical,
 )
 from specflow.physics.rheology import (
     ResidualDissipationPhysical,
@@ -51,12 +50,12 @@ def moments(
 ) -> dict[str, Expression]:
     mask = SphericalMask(TwoThirdsRule.radius * les_points / points)
     width = taylor_green_3d.LENGTH / les_points
-    gradient_physical = VelocityGradientPhysical(velocity * mask)
+    strain_physical = StrainRateTensorPhysical(velocity * mask)
     exact_physical = ResidualStressPhysical(velocity, mask)
-    model_physical = SmagorinskyStressPhysical(gradient_physical, COEFFICIENT, width)
-    exact_dissipation = ResidualDissipationPhysical(exact_physical, gradient_physical)
-    model_dissipation = ResidualDissipationPhysical(model_physical, gradient_physical)
-    strain_rate = StrainRatePhysical(StrainRateTensorPhysical(gradient_physical))
+    model_physical = SmagorinskyStressPhysical(strain_physical, COEFFICIENT, width)
+    exact_dissipation = ResidualDissipationPhysical(exact_physical, strain_physical)
+    model_dissipation = ResidualDissipationPhysical(model_physical, strain_physical)
+    strain_rate = StrainRatePhysical(strain_physical)
     fields = (
         Contraction(exact_physical, model_physical),
         Contraction(exact_physical, exact_physical),

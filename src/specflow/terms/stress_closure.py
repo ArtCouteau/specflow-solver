@@ -6,7 +6,7 @@ from typing import override
 
 from specflow.graph.expressions import Expression
 from specflow.numerics.spectral import Divergence, ToSpectral
-from specflow.physics.kinematics import VelocityGradientPhysical
+from specflow.physics.kinematics import StrainRateTensorPhysical
 from specflow.physics.rheology import (
     CarreauStressPhysical,
     CarreauViscosityPhysical,
@@ -53,10 +53,10 @@ class StressClosure(NonlinearTerm, DiffusiveTerm):
     def diffusivity(self, state: Mapping[str, Expression]) -> Expression:
         return self.viscosity_physical(state)
 
-    def _velocity_gradient_physical(
+    def _strain_rate_tensor_physical(
         self, state: Mapping[str, Expression]
     ) -> Expression:
-        return VelocityGradientPhysical(state[self._velocity])
+        return StrainRateTensorPhysical(state[self._velocity])
 
 
 class StressClosureSmagorinsky(StressClosure):
@@ -80,16 +80,16 @@ class StressClosureSmagorinsky(StressClosure):
 
     @override
     def stress_physical(self, state: Mapping[str, Expression]) -> Expression:
-        gradient_physical = self._velocity_gradient_physical(state)
+        strain_physical = self._strain_rate_tensor_physical(state)
         return -SmagorinskyStressPhysical(
-            gradient_physical, self._coefficient, self._width
+            strain_physical, self._coefficient, self._width
         )
 
     @override
     def viscosity_physical(self, state: Mapping[str, Expression]) -> Expression:
-        gradient_physical = self._velocity_gradient_physical(state)
+        strain_physical = self._strain_rate_tensor_physical(state)
         return SmagorinskyViscosityPhysical(
-            gradient_physical, self._coefficient, self._width
+            strain_physical, self._coefficient, self._width
         )
 
 
@@ -120,7 +120,7 @@ class StressClosureCarreau(StressClosure):
     @override
     def stress_physical(self, state: Mapping[str, Expression]) -> Expression:
         return CarreauStressPhysical(
-            self._velocity_gradient_physical(state),
+            self._strain_rate_tensor_physical(state),
             self._zero_shear_viscosity,
             self._infinite_shear_viscosity,
             self._time_constant,
@@ -130,7 +130,7 @@ class StressClosureCarreau(StressClosure):
     @override
     def viscosity_physical(self, state: Mapping[str, Expression]) -> Expression:
         return CarreauViscosityPhysical(
-            self._velocity_gradient_physical(state),
+            self._strain_rate_tensor_physical(state),
             self._zero_shear_viscosity,
             self._infinite_shear_viscosity,
             self._time_constant,
