@@ -258,10 +258,8 @@ class Plan:
         alpha: complex = count
         if term in self._fused and isinstance(node, Multiply):
             a, b = (computed[i] for i in self._operands[term])
-            if self._fits(accumulator, slot, alpha, (a, b), fused=True) and (
-                Plan._writable(accumulator, computed, accumulators)
-            ):
-                accumulator.owned = True
+            if self._fits(accumulator, slot, alpha, (a, b), fused=True):
+                Plan._make_writable(accumulator, computed, accumulators)
                 sum_node.add_product(
                     accumulator.tensor, (a, b), count, slot, axes_after
                 )
@@ -272,10 +270,8 @@ class Plan:
             alpha = node.factor * count
         else:
             value = computed[term]
-        if self._fits(accumulator, slot, alpha, (value,), fused=False) and (
-            Plan._writable(accumulator, computed, accumulators)
-        ):
-            accumulator.owned = True
+        if self._fits(accumulator, slot, alpha, (value,), fused=False):
+            Plan._make_writable(accumulator, computed, accumulators)
             sum_node.add(accumulator.tensor, value, alpha, slot, axes_after)
             return
         accumulator.tensor = sum_node.widened(
@@ -312,6 +308,16 @@ class Plan:
             )
             for value in values
         )
+
+    @staticmethod
+    def _make_writable(
+        accumulator: _Accumulator,
+        computed: Mapping[int, torch.Tensor],
+        accumulators: Mapping[int, _Accumulator],
+    ) -> None:
+        if not Plan._writable(accumulator, computed, accumulators):
+            accumulator.tensor = accumulator.tensor.clone()
+        accumulator.owned = True
 
     @staticmethod
     def _writable(
