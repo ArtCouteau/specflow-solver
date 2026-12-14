@@ -8,6 +8,7 @@ import torch
 
 from specflow.graph.expressions import (
     Component,
+    ComponentwiseOperation,
     Composite,
     Constant,
     Derivative,
@@ -15,6 +16,7 @@ from specflow.graph.expressions import (
     Operation,
     Power,
     Scale,
+    StructuralOperation,
     total,
 )
 from specflow.mesh import Mesh
@@ -32,7 +34,7 @@ from specflow.numerics.geometry import (
 
 
 @dataclass(frozen=True)
-class ToPhysical(Operation):
+class ToPhysical(ComponentwiseOperation):
     """A spectral field at the mesh points."""
 
     field_spectral: Expression
@@ -43,7 +45,7 @@ class ToPhysical(Operation):
 
 
 @dataclass(frozen=True)
-class ToSpectral(Operation):
+class ToSpectral(ComponentwiseOperation):
     """The Fourier coefficients of a field at the mesh points.
 
     They are zero on the Nyquist modes, as in every spectral field (ADR-0024).
@@ -58,10 +60,15 @@ class ToSpectral(Operation):
 
 
 @dataclass(frozen=True)
-class Gradient(Operation):
+class Gradient(StructuralOperation):
     r"""The gradient $\partial_j f_i$ of a spectral field, $j$ the last component."""
 
     field_spectral: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        operand = Component(self.field_spectral, index[:-1])
+        return Derivative(operand, axis=index[-1])
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
@@ -87,7 +94,7 @@ class Divergence(Composite):
 
 
 @dataclass(frozen=True)
-class Laplacian(Operation):
+class Laplacian(ComponentwiseOperation):
     """The Laplacian of a spectral field, componentwise."""
 
     field_spectral: Expression
@@ -139,7 +146,7 @@ class Project(Composite):
 
 
 @dataclass(frozen=True)
-class RemoveMean(Operation):
+class RemoveMean(ComponentwiseOperation):
     """A spectral field with its mean mode zeroed."""
 
     field_spectral: Expression
@@ -196,7 +203,7 @@ class SmoothingFilter(Composite):
 
 
 @dataclass(frozen=True)
-class Plane(Operation):
+class Plane(ComponentwiseOperation):
     """A copy of the plane at ``index`` along a spatial axis of a 3D field."""
 
     field_physical: Expression

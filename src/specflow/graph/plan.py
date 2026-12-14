@@ -4,26 +4,30 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from itertools import chain
-from typing import cast
 
 import torch
 
 from specflow.graph.expressions import (
     Argument,
     Capture,
-    Component,
-    Composite,
     Constant,
     Expression,
     Geometry,
-    Leaf,
     Multiply,
     Operation,
     Scale,
-    Stack,
     Total,
+)
+from specflow.graph.lowering import (
+    Arguments,
+    Entry,
+    Lowering,
+    Node,
+    Slot,
+    flat,
+    parameters,
 )
 from specflow.mesh import Mesh
 
@@ -31,10 +35,7 @@ PLAIN_TYPES = (bool, int, float, complex, str, tuple, type(None))
 
 logger = logging.getLogger(__name__)
 
-type _Node = Leaf | Operation
-type _Visited = dict[int, tuple[Expression, int]]
-type _Arguments = tuple[tuple[str, int | tuple[int, ...]], ...]
-type _Step = tuple[str, int, int, int]
+type _Step = tuple[str, int, int, int, Slot]
 
 COMPUTE = "compute"
 OPEN = "open"
@@ -88,19 +89,18 @@ class Plan:
         self.total_time = 0.0
         self._timed = timed
         self._mesh = mesh
-        self._nodes: list[_Node] = []
-        self._arguments: list[_Arguments] = []
-        self._counts: dict[int, dict[int, int]] = {}
-        self._built_by: list[str] = []
-        self._indices: dict[object, int] = {}
+        lowering = Lowering(requests, mesh)
+        table = lowering.table
+        self._nodes: list[Node] = table.nodes
+        self._arguments: list[Arguments] = table.arguments
+        self._counts: dict[int, dict[Entry, int]] = table.counts
+        self._built_by: list[str] = table.built_by
+        self._outputs = lowering.outputs
         self._leaves: dict[int, torch.Tensor] = {}
-        visited: _Visited = {}
-        self._outputs = {
-            request: self._visit(expression, "", visited)
-            for request, expression in requests.items()
-        }
+        for index in range(len(self._nodes)):
+            self._read(index)
         self._flatten()
-        self._operands = [Plan._flat(arguments) for arguments in self._arguments]
+        self._operands = [flat(arguments) for arguments in self._arguments]
         self._readers = self._find_readers()
         self._fused = self._find_fused()
         self._takeovers = self._find_takeovers()
@@ -139,13 +139,16 @@ class Plan:
             )
         computed = dict(self._leaves)
         accumulators: dict[int, _Accumulator] = {}
-        for kind, index, total, count in self._schedule:
+        for kind, index, total, count, slot in self._schedule:
             if kind == COMPUTE:
                 self._compute(index, values, computed, accumulators)
             elif kind == FREE:
                 del computed[index]
             elif kind == ADD:
-                self._add(accumulators[total], index, count, computed, accumulators)
+                accumulator = accumulators[total]
+                self._add(accumulator, index, count, slot, computed, accumulators)
+            elif slot:
+                accumulators[total] = self._open_slot(index, count, slot, computed)
             else:
                 accumulators[total] = self._open(
                     index, count, takes_over=kind == TAKE_OVER, computed=computed
@@ -202,11 +205,28 @@ class Plan:
             return _Accumulator(computed[term] * count, owned=True)
         return _Accumulator(computed[term], owned=False, may_take_over=takes_over)
 
+    def _open_slot(
+        self, term: int, count: int, slot: Slot, computed: Mapping[int, torch.Tensor]
+    ) -> _Accumulator:
+        node = self._nodes[term]
+        if term in self._fused and isinstance(node, Operation):
+            value = node.compute(self._mesh, **self._operand_tensors(term, computed))
+        else:
+            value = computed[term]
+        shape = list(value.shape)
+        d = self._mesh.dimension
+        for _ in slot:
+            shape.insert(len(shape) - d, d)
+        accumulator = _Accumulator(value.new_zeros(shape), owned=True)
+        self._view(accumulator, slot).add_(value, alpha=count)
+        return accumulator
+
     def _add(
         self,
         accumulator: _Accumulator,
         term: int,
         count: int,
+        slot: Slot,
         computed: Mapping[int, torch.Tensor],
         accumulators: Mapping[int, _Accumulator],
     ) -> None:
@@ -214,10 +234,10 @@ class Plan:
         alpha: complex = count
         if term in self._fused and isinstance(node, Multiply):
             a, b = (computed[i] for i in self._operands[term])
-            if Plan._fits(accumulator, alpha, (a, b), fused=True) and Plan._writable(
-                accumulator, computed, accumulators
+            if self._fits(accumulator, slot, alpha, (a, b), fused=True) and (
+                Plan._writable(accumulator, computed, accumulators)
             ):
-                accumulator.tensor.addcmul_(a, b, value=count)
+                self._view(accumulator, slot).addcmul_(a, b, value=count)
                 return
             value = a * b
         elif term in self._fused and isinstance(node, Scale):
@@ -225,24 +245,38 @@ class Plan:
             alpha = node.factor * count
         else:
             value = computed[term]
-        if Plan._fits(accumulator, alpha, (value,), fused=False) and Plan._writable(
-            accumulator, computed, accumulators
+        if self._fits(accumulator, slot, alpha, (value,), fused=False) and (
+            Plan._writable(accumulator, computed, accumulators)
         ):
-            accumulator.tensor.add_(value, alpha=alpha)
+            self._view(accumulator, slot).add_(value, alpha=alpha)
             return
         addend = value if alpha == 1 else value * alpha
+        if slot:
+            tensor = accumulator.tensor
+            dtype = torch.result_type(tensor, addend)
+            accumulator.tensor = tensor.to(dtype=dtype, copy=True)
+            accumulator.owned = True
+            self._view(accumulator, slot).add_(addend)
+            return
         accumulator.tensor = accumulator.tensor + addend
         accumulator.owned = True
 
-    @staticmethod
+    def _view(self, accumulator: _Accumulator, slot: Slot) -> torch.Tensor:
+        tensor = accumulator.tensor
+        for position in reversed(slot):
+            tensor = tensor.select(-self._mesh.dimension - 1, position)
+        return tensor
+
     def _fits(
+        self,
         accumulator: _Accumulator,
+        slot: Slot,
         alpha: complex,
         values: tuple[torch.Tensor, ...],
         *,
         fused: bool,
     ) -> bool:
-        tensor = accumulator.tensor
+        tensor = self._view(accumulator, slot)
         if not (tensor.is_floating_point() or tensor.is_complex()):
             return False
         if isinstance(alpha, complex) and not tensor.is_complex():
@@ -315,11 +349,12 @@ class Plan:
     def _table(self) -> str:
         rows = [("#", "node", "built by", "output", "accumulates", "frees")]
         accumulates: list[list[str]] = [[] for _ in self._nodes]
-        for kind, index, total, count in self._schedule:
+        for kind, index, total, count, slot in self._schedule:
             if kind in (OPEN, TAKE_OVER, ADD):
                 times = f" x{count}" if count != 1 else ""
                 fused = " fused" if index in self._fused else ""
-                accumulates[index].append(f"{kind} #{total}{times}{fused}")
+                into = f"#{total}{list(slot) if slot else ''}"
+                accumulates[index].append(f"{kind} {into}{times}{fused}")
         for index in range(len(self._nodes)):
             outputs = [r for r, output in self._outputs.items() if output == index]
             rows.append(
@@ -359,48 +394,54 @@ class Plan:
         schedule: list[_Step] = []
         for index in range(len(self._nodes)):
             if index not in self._fused:
-                schedule.append((COMPUTE, index, -1, 0))
+                schedule.append((COMPUTE, index, -1, 0, ()))
             for total in self._readers[index]:
                 counts = self._counts.get(total)
                 if counts is None:
                     continue
-                kind = ADD
-                if next(iter(counts)) == index:
-                    kind = TAKE_OVER if self._takeovers.get(total) == index else OPEN
-                schedule.append((kind, index, total, counts[index]))
-            schedule.extend((FREE, freed, -1, 0) for freed in self._frees[index])
+                first = next(iter(counts))
+                for (term, slot), count in counts.items():
+                    if term != index:
+                        continue
+                    kind = ADD
+                    if (term, slot) == first:
+                        taken = self._takeovers.get(total) == index
+                        kind = TAKE_OVER if taken else OPEN
+                    schedule.append((kind, index, total, count, slot))
+            schedule.extend((FREE, freed, -1, 0, ()) for freed in self._frees[index])
         return schedule
 
     def _flatten(self) -> None:
         readers = Counter(
-            operand
-            for arguments in self._arguments
-            for operand in set(Plan._flat(arguments))
+            operand for arguments in self._arguments for operand in set(flat(arguments))
         )
         requested = set(self._outputs.values())
         absorbed: set[int] = set()
-        flattened: dict[int, dict[int, int]] = {}
-        for index, counts in self._counts.items():
-            merged: Counter[int] = Counter()
-            for term, count in counts.items():
+        flattened: dict[int, dict[Entry, int]] = {}
+        for index, counts in sorted(self._counts.items()):
+            merged: Counter[Entry] = Counter()
+            for (term, slot), count in counts.items():
                 if term in flattened and readers[term] == 1 and term not in requested:
                     absorbed.add(term)
-                    for inner, inner_count in flattened[term].items():
-                        merged[inner] += count * inner_count
+                    for (inner, inner_slot), inner_count in flattened[term].items():
+                        merged[(inner, inner_slot + slot)] += count * inner_count
                 else:
-                    merged[term] += count
+                    merged[(term, slot)] += count
             flattened[index] = dict(sorted(merged.items()))
         kept = [index for index in range(len(self._nodes)) if index not in absorbed]
         renumbered = {old: new for new, old in enumerate(kept)}
         self._nodes = [self._nodes[old] for old in kept]
         self._built_by = [self._built_by[old] for old in kept]
         self._counts = {
-            renumbered[total]: {renumbered[t]: c for t, c in counts.items()}
+            renumbered[total]: {
+                (renumbered[term], slot): count
+                for (term, slot), count in counts.items()
+            }
             for total, counts in flattened.items()
             if total not in absorbed
         }
         self._arguments = [
-            (("terms", tuple(self._counts[new])),)
+            (("terms", tuple(dict.fromkeys(term for term, _ in self._counts[new]))),)
             if new in self._counts
             else Plan._renumbered(self._arguments[old], renumbered)
             for new, old in enumerate(kept)
@@ -409,7 +450,7 @@ class Plan:
         self._outputs = {r: renumbered[i] for r, i in self._outputs.items()}
 
     @staticmethod
-    def _renumbered(arguments: _Arguments, renumbered: Mapping[int, int]) -> _Arguments:
+    def _renumbered(arguments: Arguments, renumbered: Mapping[int, int]) -> Arguments:
         return tuple(
             (
                 name,
@@ -442,11 +483,13 @@ class Plan:
         requested = set(self._outputs.values())
         takeovers: dict[int, int] = {}
         for total, counts in self._counts.items():
-            terms = list(counts)
-            first = terms[0]
+            entries = list(counts)
+            first, slot = entries[0]
+            terms = [term for term, _ in entries]
             if (
-                len(terms) > 1
-                and counts[first] == 1
+                len(entries) > 1
+                and not slot
+                and counts[entries[0]] == 1
                 and first not in self._fused
                 and first not in requested
                 and first not in takeovers.values()
@@ -464,9 +507,10 @@ class Plan:
         counts = self._counts.get(reader)
         if counts is None:
             return reader
-        terms = list(counts)
-        if terms[0] == term and counts[term] == 1 and len(terms) > 1:
-            return terms[1]
+        entries = list(counts)
+        first = entries[0]
+        if first == (term, ()) and counts[first] == 1 and len(entries) > 1:
+            return entries[1][0]
         return term
 
     def _synchronize(self) -> None:
@@ -475,65 +519,6 @@ class Plan:
             torch.cuda.synchronize(device)
         elif device.type == "mps":
             torch.mps.synchronize()
-
-    def _visit(self, expression: Expression, built_by: str, visited: _Visited) -> int:
-        seen = visited.get(id(expression))
-        if seen is not None:
-            return seen[1]
-        if isinstance(expression, Component) and isinstance(expression.field, Stack):
-            stacked = expression.field.components
-            index = self._visit(stacked[expression.index[0]], built_by, visited)
-        elif isinstance(expression, Composite):
-            expanded = expression.expand(self._mesh)
-            index = self._visit(expanded, type(expression).__name__, visited)
-        elif isinstance(expression, Operation | Leaf):
-            arguments = tuple(
-                (
-                    field,
-                    self._visit(operand, built_by, visited)
-                    if isinstance(operand, Expression)
-                    else tuple(self._visit(o, built_by, visited) for o in operand),
-                )
-                for field, operand in Plan._operand_fields(expression)
-            )
-            index = self._intern(expression, arguments, built_by)
-        else:
-            raise TypeError(
-                f"{expression!r} is neither a leaf, an operation nor a composite"
-            )
-        visited[id(expression)] = (expression, index)
-        return index
-
-    def _intern(self, node: _Node, arguments: _Arguments, built_by: str) -> int:
-        counts: dict[int, int] = {}
-        if isinstance(node, Multiply):
-            a, b = sorted(Plan._flat(arguments))
-            arguments = (("a", a), ("b", b))
-        elif isinstance(node, Total):
-            counts = dict(sorted(Counter(Plan._flat(arguments)).items()))
-            arguments = (("terms", tuple(counts)),)
-        key: object = node
-        if not isinstance(node, Capture):
-            key = (type(node), arguments, tuple(counts.items()), Plan._parameters(node))
-        index = self._indices.get(key)
-        if index is None:
-            index = len(self._nodes)
-            self._indices[key] = index
-            self._nodes.append(node)
-            self._arguments.append(arguments)
-            if isinstance(node, Total):
-                self._counts[index] = counts
-            self._built_by.append(built_by)
-            self._read(index)
-        return index
-
-    @staticmethod
-    def _flat(arguments: _Arguments) -> tuple[int, ...]:
-        return tuple(
-            index
-            for _, operand in arguments
-            for index in ((operand,) if isinstance(operand, int) else operand)
-        )
 
     def _read(self, index: int) -> None:
         node = self._nodes[index]
@@ -559,49 +544,17 @@ class Plan:
 
     def _label(self, index: int) -> str:
         node = self._nodes[index]
-        counts = self._counts.get(index, {})
-        parts = [
-            f"#{operand}"
-            + (f" x{counts[operand]}" if counts.get(operand, 1) != 1 else "")
-            for operand in self._operands[index]
-        ]
-        parts += [
-            f"{name}={Plan._format(value)}" for name, value in Plan._parameters(node)
-        ]
+        counts = self._counts.get(index)
+        if counts is None:
+            parts = [f"#{operand}" for operand in self._operands[index]]
+        else:
+            parts = [
+                f"#{term}{list(slot) if slot else ''}"
+                + (f" x{count}" if count != 1 else "")
+                for (term, slot), count in counts.items()
+            ]
+        parts += [f"{name}={Plan._format(value)}" for name, value in parameters(node)]
         return f"{type(node).__name__}({', '.join(parts)})"
-
-    @staticmethod
-    def _operand_fields(
-        expression: Expression,
-    ) -> list[tuple[str, Expression | tuple[Expression, ...]]]:
-        operands: list[tuple[str, Expression | tuple[Expression, ...]]] = []
-        for field in fields(expression):
-            value: object = getattr(expression, field.name)
-            if isinstance(value, Expression):
-                operands.append((field.name, value))
-            elif expressions := Plan._operand_tuple(value):
-                operands.append((field.name, expressions))
-        return operands
-
-    @staticmethod
-    def _parameters(expression: Expression) -> tuple[tuple[str, object], ...]:
-        values = (
-            (field.name, getattr(expression, field.name))
-            for field in fields(expression)
-        )
-        return tuple(
-            (name, value)
-            for name, value in values
-            if not isinstance(value, Expression) and not Plan._operand_tuple(value)
-        )
-
-    @staticmethod
-    def _operand_tuple(value: object) -> tuple[Expression, ...]:
-        if not isinstance(value, tuple):
-            return ()
-        items = cast("tuple[object, ...]", value)
-        expressions = tuple(item for item in items if isinstance(item, Expression))
-        return expressions if len(expressions) == len(items) else ()
 
     @staticmethod
     def _format(value: object) -> str:

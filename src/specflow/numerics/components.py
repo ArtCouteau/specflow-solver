@@ -12,6 +12,7 @@ from specflow.graph.expressions import (
     Multiply,
     Operation,
     Stack,
+    StructuralOperation,
     total,
 )
 from specflow.mesh import Mesh
@@ -36,11 +37,15 @@ class Inner(Composite):
 
 
 @dataclass(frozen=True)
-class Outer(Operation):
+class Outer(StructuralOperation):
     """The tensor field $a_i b_j$, with $i$ on the first component axis."""
 
     a: Expression
     b: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        return Multiply(Component(self.a, index[:-1]), Component(self.b, index[-1:]))
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -68,10 +73,17 @@ class Contraction(Composite):
 
 
 @dataclass(frozen=True)
-class Transpose(Operation):
+class Transpose(StructuralOperation):
     """The tensor field $t_{ji}$, its two component axes swapped."""
 
     t: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        if len(index) == 1:
+            row = (Component(self.t, (index[0], j)) for j in range(mesh.dimension))
+            return Stack(tuple(row))
+        return Component(self.t, (*index[:-2], index[-1], index[-2]))
 
     @override
     def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
@@ -155,11 +167,19 @@ class Cross2D(Operation):
 
 
 @dataclass(frozen=True)
-class Cross3D(Operation):
+class Cross3D(StructuralOperation):
     """The cross product of two 3D vector fields."""
 
     a: Expression
     b: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        i = index[-1]
+        j, k = (i + 1) % 3, (i + 2) % 3
+        a_j, a_k = Component(self.a, (j,)), Component(self.a, (k,))
+        b_j, b_k = Component(self.b, (j,)), Component(self.b, (k,))
+        return a_j * b_k - a_k * b_j
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -172,7 +192,7 @@ class Cross3D(Operation):
 
 
 @dataclass(frozen=True)
-class CrossNormal2D(Operation):
+class CrossNormal2D(StructuralOperation):
     r"""The 2D vector $a \times (b \, e_z) = (a_y b, -a_x b)$ of a vector and a scalar.
 
     The scalar field is the component normal to the plane, as the 2D vorticity is.
@@ -180,6 +200,12 @@ class CrossNormal2D(Operation):
 
     a: Expression
     b: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        if index[-1] == 0:
+            return Component(self.a, (1,)) * self.b
+        return -(Component(self.a, (0,)) * self.b)
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:

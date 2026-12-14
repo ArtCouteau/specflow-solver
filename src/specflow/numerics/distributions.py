@@ -5,12 +5,12 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Expression, Operation
+from specflow.graph.expressions import ComponentwiseOperation, Expression, Operation
 from specflow.mesh import Mesh
 
 
 @dataclass(frozen=True)
-class RawMoments(Operation):
+class RawMoments(ComponentwiseOperation):
     r"""The raw moments $\langle f^p \rangle$ for $p = 1, \dots, P$."""
 
     field_physical: Expression
@@ -42,7 +42,7 @@ class HistogramEdges(Operation):
 
 
 @dataclass(frozen=True)
-class Histogram(Operation):
+class Histogram(ComponentwiseOperation):
     """The integer counts of a field over the bins of ``HistogramEdges``."""
 
     field_physical: Expression

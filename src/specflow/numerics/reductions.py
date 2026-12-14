@@ -5,12 +5,12 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Expression, Operation
+from specflow.graph.expressions import ComponentwiseOperation, Expression, Operation
 from specflow.mesh import Mesh
 
 
 @dataclass(frozen=True)
-class VolumeAverage(Operation):
+class VolumeAverage(ComponentwiseOperation):
     r"""The mean $\langle f \rangle$ of a field over the mesh points."""
 
     field_physical: Expression
@@ -21,7 +21,7 @@ class VolumeAverage(Operation):
 
 
 @dataclass(frozen=True)
-class ParsevalSum(Operation):
+class ParsevalSum(ComponentwiseOperation):
     r"""The sum $\sum_n f(n)$ over every wavenumber of one value per wavenumber."""
 
     field_spectral: Expression

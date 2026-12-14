@@ -126,7 +126,21 @@ class Composite(Expression, ABC):
 
 
 @dataclass(frozen=True)
-class Multiply(Operation):
+class ComponentwiseOperation(Operation):
+    """An operation whose components read that component of each operand that splits."""
+
+
+@dataclass(frozen=True)
+class StructuralOperation(Operation, ABC):
+    """An operation whose components are expressions of its operands' components."""
+
+    @abstractmethod
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        """Return the component at a nonempty ``index``."""
+
+
+@dataclass(frozen=True)
+class Multiply(ComponentwiseOperation):
     """The product $a b$."""
 
     a: Expression
@@ -138,7 +152,7 @@ class Multiply(Operation):
 
 
 @dataclass(frozen=True)
-class Divide(Operation):
+class Divide(ComponentwiseOperation):
     """The quotient $a / b$."""
 
     a: Expression
@@ -150,7 +164,7 @@ class Divide(Operation):
 
 
 @dataclass(frozen=True)
-class Negate(Operation):
+class Negate(ComponentwiseOperation):
     """The opposite $-x$."""
 
     x: Expression
@@ -161,7 +175,7 @@ class Negate(Operation):
 
 
 @dataclass(frozen=True)
-class Scale(Operation):
+class Scale(ComponentwiseOperation):
     """The product $x c$ by a number $c$, ``factor``."""
 
     x: Expression
@@ -173,7 +187,7 @@ class Scale(Operation):
 
 
 @dataclass(frozen=True)
-class Shift(Operation):
+class Shift(ComponentwiseOperation):
     """The sum $x + c$ with a number $c$, ``offset``."""
 
     x: Expression
@@ -185,7 +199,7 @@ class Shift(Operation):
 
 
 @dataclass(frozen=True)
-class Power(Operation):
+class Power(ComponentwiseOperation):
     """The power $x^p$ to a number $p$, ``exponent``."""
 
     x: Expression
@@ -197,7 +211,7 @@ class Power(Operation):
 
 
 @dataclass(frozen=True)
-class Total(Operation):
+class Total(ComponentwiseOperation):
     r"""The sum $\sum_k t_k$ of ``terms``, which a plan accumulates in place.
 
     A plan adds each term as soon as it exists, a repeated term once with its count,
@@ -249,7 +263,7 @@ class Stack(Operation):
 
 
 @dataclass(frozen=True)
-class Derivative(Operation):
+class Derivative(ComponentwiseOperation):
     r"""The derivative $i \kappa_j f$ of a spectral field along ``axis`` $j$."""
 
     field_spectral: Expression
