@@ -18,6 +18,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 ## Tensors
 
 - Plain `torch.Tensor`s. Spatial axes last, component axes just before them, leading axes free, except on variables, which are scalars or vectors and carry none.
+- Component indices count from the last component axis: `(j,)` on a tensor gives its column, `(i, j)` the last two axes, and leading axes stay free.
 - No kinds and no runtime checks of a tensor's rank or space: the name, a `torch.Tensor` hint and the docstring carry them (ADR-0003).
 - Field names end with their space: `_spectral` or `_physical`. State keys are bare variable names.
 - In-place operations wherever possible, on tensors the function allocated itself; never modify an argument, except an output tensor passed for that purpose (an `out_*` parameter). A run never overwrites the tensors it is given, and the tensor of a capture is written only by the object that owns it (`docs/adr/0022-leaves-are-arguments-captures-geometry-or-constants.md`).
