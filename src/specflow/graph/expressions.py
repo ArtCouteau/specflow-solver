@@ -214,6 +214,52 @@ class Total(Operation):
         return result
 
 
+@dataclass(frozen=True)
+class Component(Operation):
+    r"""The component of ``field`` at ``index``, a view of it.
+
+    The index counts from the last component axis: ``(j,)`` gives $f_j$ on a vector
+    and the column $f_{\cdot j}$ on a tensor, ``(i, j)`` the last two axes. Leading
+    axes stay free, and an empty index is the field itself.
+    """
+
+    field: Expression
+    index: tuple[int, ...]
+
+    @override
+    def compute(self, mesh: Mesh, field: torch.Tensor) -> torch.Tensor:
+        result = field
+        for position in reversed(self.index):
+            result = result.select(-mesh.dimension - 1, position)
+        return result
+
+
+@dataclass(frozen=True)
+class Stack(Operation):
+    """The field of scalar ``components``, along a new last component axis.
+
+    A plan resolves a `Component` of a `Stack` to the stacked operand.
+    """
+
+    components: tuple[Expression, ...]
+
+    @override
+    def compute(self, mesh: Mesh, components: tuple[torch.Tensor, ...]) -> torch.Tensor:
+        return torch.stack(components, dim=-mesh.dimension - 1)
+
+
+@dataclass(frozen=True)
+class Derivative(Operation):
+    r"""The derivative $i \kappa_j f$ of a spectral field along ``axis`` $j$."""
+
+    field_spectral: Expression
+    axis: int
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        return (field_spectral * mesh.wavenumbers[self.axis]).mul_(1j)
+
+
 def total(expressions: Sequence[Expression]) -> Expression:
     """Return the `Total` of the expressions, the expression for one, zero for none."""
     if not expressions:

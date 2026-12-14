@@ -13,6 +13,7 @@ import torch
 from specflow.graph.expressions import (
     Argument,
     Capture,
+    Component,
     Composite,
     Constant,
     Expression,
@@ -21,6 +22,7 @@ from specflow.graph.expressions import (
     Multiply,
     Operation,
     Scale,
+    Stack,
     Total,
 )
 from specflow.mesh import Mesh
@@ -478,7 +480,10 @@ class Plan:
         seen = visited.get(id(expression))
         if seen is not None:
             return seen[1]
-        if isinstance(expression, Composite):
+        if isinstance(expression, Component) and isinstance(expression.field, Stack):
+            stacked = expression.field.components
+            index = self._visit(stacked[expression.index[0]], built_by, visited)
+        elif isinstance(expression, Composite):
             expanded = expression.expand(self._mesh)
             index = self._visit(expanded, type(expression).__name__, visited)
         elif isinstance(expression, Operation | Leaf):

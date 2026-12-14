@@ -5,21 +5,34 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Composite, Expression, Operation
+from specflow.graph.expressions import (
+    Component,
+    Composite,
+    Expression,
+    Multiply,
+    Operation,
+    Stack,
+    total,
+)
 from specflow.mesh import Mesh
-from specflow.numerics.elementwise import Conjugate, RealPart
+from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 
 
 @dataclass(frozen=True)
-class Inner(Operation):
+class Inner(Composite):
     """The contraction $a_i b_i$ of the last component axes of two fields."""
 
     a: Expression
     b: Expression
 
     @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return (a * b).sum(dim=-mesh.dimension - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return total(
+            [
+                Multiply(Component(self.a, (i,)), Component(self.b, (i,)))
+                for i in range(mesh.dimension)
+            ]
+        )
 
 
 @dataclass(frozen=True)
@@ -36,16 +49,22 @@ class Outer(Operation):
 
 
 @dataclass(frozen=True)
-class Contraction(Operation):
+class Contraction(Composite):
     """The double contraction $a_{ij} b_{ij}$ of two tensor fields."""
 
     a: Expression
     b: Expression
 
     @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    def expand(self, mesh: Mesh) -> Expression:
         d = mesh.dimension
-        return (a * b).sum(dim=(-d - 2, -d - 1))
+        return total(
+            [
+                Multiply(Component(self.a, (i, j)), Component(self.b, (i, j)))
+                for i in range(d)
+                for j in range(d)
+            ]
+        )
 
 
 @dataclass(frozen=True)
@@ -61,51 +80,54 @@ class Transpose(Operation):
 
 
 @dataclass(frozen=True)
-class Diagonal(Operation):
+class Diagonal(Composite):
     """The diagonal $t_{ii}$ of a tensor field, one component per $i$, no sum."""
 
     t: Expression
 
     @override
-    def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
-        d = mesh.dimension
-        return t.diagonal(0, -d - 2, -d - 1).movedim(-1, -d - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return Stack(tuple(Component(self.t, (i, i)) for i in range(mesh.dimension)))
 
 
 @dataclass(frozen=True)
-class OffDiagonal(Operation):
+class OffDiagonal(Composite):
     r"""The values $t_{ij}$ with $i \ne j$ of a tensor field."""
 
     t: Expression
 
     @override
-    def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
+    def expand(self, mesh: Mesh) -> Expression:
         d = mesh.dimension
-        pairs = [i * d + j for i in range(d) for j in range(d) if i != j]
-        index = torch.tensor(pairs, device=t.device)
-        return t.flatten(-d - 2, -d - 1).index_select(-d - 1, index)
+        return Stack(
+            tuple(
+                Component(self.t, (i, j)) for i in range(d) for j in range(d) if i != j
+            )
+        )
 
 
 @dataclass(frozen=True)
-class ComponentSum(Operation):
+class ComponentSum(Composite):
     """The sum $f_i$ over the last component axis."""
 
     f: Expression
 
     @override
-    def compute(self, mesh: Mesh, f: torch.Tensor) -> torch.Tensor:
-        return f.sum(dim=-mesh.dimension - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return total([Component(self.f, (i,)) for i in range(mesh.dimension)])
 
 
 @dataclass(frozen=True)
-class SquaredNormVector(Operation):
+class SquaredNormVector(Composite):
     """The squared norm $|f_i|^2$ of a vector field, summed over its component axis."""
 
     f: Expression
 
     @override
-    def compute(self, mesh: Mesh, f: torch.Tensor) -> torch.Tensor:
-        return f.abs().square_().sum(dim=-mesh.dimension - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return total(
+            [SquaredNormScalar(Component(self.f, (i,))) for i in range(mesh.dimension)]
+        )
 
 
 @dataclass(frozen=True)

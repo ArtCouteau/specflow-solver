@@ -7,18 +7,20 @@ from typing import override
 import torch
 
 from specflow.graph.expressions import (
+    Component,
     Composite,
     Constant,
+    Derivative,
     Expression,
     Operation,
     Power,
     Scale,
+    total,
 )
 from specflow.mesh import Mesh
 from specflow.numerics.components import (
     Cross2D,
     Cross3D,
-    Inner,
     SquaredNormVector,
 )
 from specflow.numerics.elementwise import Exp, SafeReciprocal
@@ -76,8 +78,12 @@ class Divergence(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        wavenumbers = Wavenumbers()
-        return Scale(Inner(self.field_spectral, wavenumbers), factor=1j)
+        return total(
+            [
+                Derivative(Component(self.field_spectral, (j,)), axis=j)
+                for j in range(mesh.dimension)
+            ]
+        )
 
 
 @dataclass(frozen=True)
