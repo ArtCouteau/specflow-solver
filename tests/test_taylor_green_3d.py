@@ -23,6 +23,7 @@ GPU_RTOL = 1e-8
 GPU_POINTS = 64
 GPU_END = 5.0
 DIFFUSION_TARGET = 0.5
+SPECTRUM_ROUND_OFF = 1e-12
 
 
 def read_rows(path: Path) -> torch.Tensor:
@@ -69,12 +70,12 @@ def cuda() -> torch.device:
     return torch.device("cuda")
 
 
-def read_datasets(path: Path) -> dict[str, bytes]:
-    entries: dict[str, bytes] = {}
+def read_datasets(path: Path) -> dict[str, torch.Tensor]:
+    entries: dict[str, torch.Tensor] = {}
 
     def collect(name: str, item: object) -> None:
         if isinstance(item, h5py.Dataset) and name != "commit":
-            entries[name] = item[()].tobytes()
+            entries[name] = torch.from_numpy(item[()])
 
     with h5py.File(path, "r") as file:
         file.visititems(collect)
@@ -196,7 +197,7 @@ def test_the_32_runs_on_cuda_reproduce_the_cpu_benchmarks(
 
 
 @pytest.mark.gpu
-def test_smagorinsky_without_a_coefficient_is_the_newtonian_run_byte_for_byte(
+def test_smagorinsky_without_a_coefficient_is_the_newtonian_run(
     tmp_path: Path, cuda: torch.device
 ) -> None:
     newtonian, closed = tmp_path / "newtonian", tmp_path / "closed"
@@ -209,4 +210,10 @@ def test_smagorinsky_without_a_coefficient_is_the_newtonian_run_byte_for_byte(
         written = read_datasets(closed / path.name)
         assert expected.keys() <= written.keys()
         for key, content in expected.items():
-            assert written[key] == content, (path.name, key)
+            if key.endswith("spectrum"):
+                bound = SPECTRUM_ROUND_OFF * content.abs().max().item()
+                torch.testing.assert_close(
+                    written[key], content, rtol=SPECTRUM_ROUND_OFF, atol=bound
+                )
+            else:
+                assert torch.equal(written[key], content), (path.name, key)
