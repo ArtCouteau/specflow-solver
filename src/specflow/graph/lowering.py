@@ -263,9 +263,12 @@ class Lowering:
             after = node.axes_after(self._mesh)
         elif isinstance(node, Constant):
             after = 0
-        elif isinstance(node, Component | ComponentwiseOperation):
+        elif isinstance(
+            node, Component | Stack | ComponentwiseOperation | StructuralOperation
+        ):
+            split = [operand for operand in operands if self._splits(operand)]
             after = max(
-                (self._axes_after(operand) for operand in operands),
+                (self._axes_after(operand) for operand in split or operands),
                 default=self._mesh.dimension,
             )
         else:
