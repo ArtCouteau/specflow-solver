@@ -28,12 +28,17 @@ class _Stop:
     samples: frozenset[str]
 
 
-@dataclass(frozen=True)
+@dataclass
 class _StartingPoint:
     values: dict[str, torch.Tensor]
     time: float
     step: int
     snapshot: Snapshot | None
+
+    def release(self) -> dict[str, torch.Tensor]:
+        """Return the values and stop holding them."""
+        values, self.values = self.values, {}
+        return values
 
 
 class Simulation:
@@ -69,12 +74,14 @@ class Simulation:
     ) -> dict[str, torch.Tensor]:
         """Integrate from the initial variables, at time 0, to ``end``.
 
-        The tensors given are left untouched. Return the values at ``end``.
+        The tensors given are left untouched, and the run holds none of them once
+        its first step is taken. Return the values at ``end``.
         """
         Simulation._check_end(0.0, end)
-        values = self.state.populate(initial, 0.0)
-        self._check_values(values)
-        return self._integrate(_StartingPoint(values, 0.0, 0, None), end, outputs)
+        start = _StartingPoint(self.state.populate(initial, 0.0), 0.0, 0, None)
+        del initial
+        self._check_values(start.values)
+        return self._integrate(start, end, outputs)
 
     def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
         """Integrate from the latest snapshot of ``outputs`` to ``end``.
@@ -142,7 +149,7 @@ class Simulation:
         integrator = self.integrator
         snapshot = start.snapshot
         resumed = snapshot is not None
-        values = start.values
+        values = start.release()
         time, step = start.time, start.step
         run_start = clock.perf_counter()
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
@@ -198,9 +205,14 @@ class Simulation:
                     writer.sample(stop.samples, values, time, step)
                 if writer is not None and stop.snapshot:
                     proposed = integrator.time_step
-                    variables = {name: values[name] for name in self.state.variables}
                     saved = {process.name: process.saved for process in processes}
-                    writer.write(variables, saved, time, step, proposed)
+                    writer.write(
+                        {name: values[name] for name in self.state.variables},
+                        saved,
+                        time,
+                        step,
+                        proposed,
+                    )
                     wall = clock.perf_counter()
                     limits = "".join(
                         f"{name} {limit.value:.3g}, "

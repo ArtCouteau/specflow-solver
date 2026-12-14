@@ -231,8 +231,11 @@ def build(
             **({} if extra_series is None else extra_series(state)),
         },
     )
-    velocity_physical = flows.taylor_green_3d_physical(mesh)
-    initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
+
+    def initial() -> dict[str, torch.Tensor]:
+        velocity_physical = flows.taylor_green_3d_physical(mesh)
+        return {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
+
     reference = REFERENCES.get(reynolds)
     analysis = no_analysis if reference is None else reference_errors(output, reference)
     return Case(simulation, outputs, initial, END, reference, analysis)

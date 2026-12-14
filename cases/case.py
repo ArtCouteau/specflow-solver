@@ -16,11 +16,15 @@ def no_analysis() -> None:
 
 @dataclass(frozen=True)
 class Case:
-    """A simulation with its outputs, initial state, end, reference and analysis."""
+    """A simulation with its outputs, end, reference and analysis.
+
+    The initial state is built by ``initial`` when a run starts, so that the
+    case holds no initial tensors while it runs.
+    """
 
     simulation: Simulation
     outputs: Outputs
-    initial: dict[str, torch.Tensor]
+    initial: Callable[[], dict[str, torch.Tensor]]
     end: float
     reference: Path | None = None
     analysis: Callable[[], None] = no_analysis
@@ -28,7 +32,7 @@ class Case:
     def run(self, end: float | None = None) -> None:
         """Run the case from its initial state up to ``end``, by default its end."""
         self.simulation.run(
-            self.initial, self.end if end is None else end, self.outputs
+            self.initial(), self.end if end is None else end, self.outputs
         )
 
     def resume(self, end: float | None = None) -> None:
