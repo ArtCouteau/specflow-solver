@@ -12,7 +12,10 @@ from specflow.physics.kinematics import StrainRatePhysical
 
 @dataclass(frozen=True)
 class SmagorinskyViscosityPhysical(Composite):
-    r"""Smagorinsky's eddy viscosity $\nu_t = (C_s \Delta)^2 \dot\gamma$."""
+    r"""Smagorinsky's eddy viscosity $\nu_t = (C_s \Delta)^2 \dot\gamma$.
+
+    $C_s$ is ``coefficient`` and $\Delta$ is ``width``.
+    """
 
     strain_rate_tensor_physical: Expression
     coefficient: float
@@ -27,7 +30,10 @@ class SmagorinskyViscosityPhysical(Composite):
 
 @dataclass(frozen=True)
 class SmagorinskyStressPhysical(Composite):
-    r"""Smagorinsky's residual stress $\tau_{ij} = -2 \nu_t S_{ij}$."""
+    r"""Smagorinsky's residual stress $\tau_{ij} = -2 \nu_t S_{ij}$.
+
+    The momentum equation holds $-\partial_j \tau_{ij}$.
+    """
 
     strain_rate_tensor_physical: Expression
     coefficient: float
@@ -78,7 +84,14 @@ class ResidualDissipationPhysical(Composite):
 
 @dataclass(frozen=True)
 class CarreauViscosityPhysical(Composite):
-    r"""Carreau's excess $(\nu_0 - \nu_\infty)(1 + \lambda^2\dot\gamma^2)^{(n-1)/2}$."""
+    r"""Carreau's excess viscosity over its infinite-shear value.
+
+    It is $(\nu_0 - \nu_\infty)(1 + (\lambda \dot\gamma)^2)^{(n-1)/2}$.
+    $\nu_0$ is ``zero_shear_viscosity``, $\nu_\infty$ ``infinite_shear_viscosity``,
+    $\lambda$ ``time_constant`` and $n$ ``power_index``. Only the excess over
+    $\nu_\infty$ is here: ``Diffusion`` carries $\nu_\infty$, which IFRK4
+    integrates exactly, and a case must add it back.
+    """
 
     strain_rate_tensor_physical: Expression
     zero_shear_viscosity: float
@@ -97,7 +110,11 @@ class CarreauViscosityPhysical(Composite):
 
 @dataclass(frozen=True)
 class CarreauStressPhysical(Composite):
-    r"""Carreau's viscous stress $\sigma_{ij} = 2 \nu S_{ij}$ of the excess."""
+    r"""Carreau's viscous stress $\sigma_{ij} = 2 \nu S_{ij}$ of the excess viscosity.
+
+    The fields are those of ``CarreauViscosityPhysical``, and so is the split of
+    $\nu_\infty$ into ``Diffusion``.
+    """
 
     strain_rate_tensor_physical: Expression
     zero_shear_viscosity: float
