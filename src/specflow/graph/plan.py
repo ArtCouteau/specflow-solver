@@ -68,9 +68,11 @@ class Plan:
     exists, taking over the term's buffer when every other reader of the term runs
     before its next add, and adds each term as soon as it exists, once with its
     count, fusing a product or a scaled term read only by `Total`s, which then never
-    exists. It never writes a leaf, a requested tensor or a buffer another live
-    tensor shares, and adds out of place when a term would change its shape or
-    dtype.
+    exists. A fused term that is the last read of an operand is added as soon as its
+    operands exist; any other fused term waits until its `Total` opens on another
+    term, or until just before the `Total` if no other term opens it. It never writes
+    a leaf, a requested tensor or a buffer another live tensor shares, and adds out
+    of place when a term would change its shape or dtype.
 
     A timed plan synchronizes the mesh's device (CUDA or MPS) before and after each
     evaluation, and keeps its number of evaluations and their total wall time.
@@ -105,6 +107,9 @@ class Plan:
         self._operands = [flat(arguments) for arguments in self._arguments]
         self._readers = self._find_readers()
         self._fused = self._find_fused()
+        self._deferred = self._find_deferred()
+        self._times = self._find_times()
+        self._orders = {total: self._ordered(total) for total in self._counts}
         self._takeovers = self._find_takeovers()
         self._frees = self._last_reads()
         self._schedule = self._make_schedule()
@@ -406,25 +411,34 @@ class Plan:
         return found
 
     def _make_schedule(self) -> list[_Step]:
+        adds: list[list[tuple[tuple[int, int, Slot], int, Entry]]] = [
+            [] for _ in self._nodes
+        ]
+        for total, order in self._orders.items():
+            for entry in order:
+                key = self._add_key(total, entry)
+                adds[key[0]].append((key[1:], total, entry))
         schedule: list[_Step] = []
         for index in range(len(self._nodes)):
             if index not in self._fused:
                 schedule.append((COMPUTE, index, -1, 0, ()))
-            for total in self._readers[index]:
-                counts = self._counts.get(total)
-                if counts is None:
-                    continue
-                first = next(iter(counts))
-                for (term, slot), count in counts.items():
-                    if term != index:
-                        continue
-                    kind = ADD
-                    if (term, slot) == first:
-                        taken = self._takeovers.get(total) == index
-                        kind = TAKE_OVER if taken else OPEN
-                    schedule.append((kind, index, total, count, slot))
+            for _, total, (term, slot) in sorted(adds[index]):
+                kind = ADD
+                if (term, slot) == self._orders[total][0]:
+                    taken = self._takeovers.get(total) == term
+                    kind = TAKE_OVER if taken else OPEN
+                count = self._counts[total][(term, slot)]
+                schedule.append((kind, term, total, count, slot))
             schedule.extend((FREE, freed, -1, 0, ()) for freed in self._frees[index])
         return schedule
+
+    def _add_key(self, total: int, entry: Entry) -> tuple[int, int, int, Slot]:
+        term, slot = entry
+        rank = 2 if term in self._deferred else int(term in self._fused)
+        return self._times.get((term, total), term), rank, term, slot
+
+    def _ordered(self, total: int) -> list[Entry]:
+        return sorted(self._counts[total], key=lambda e: self._add_key(total, e))
 
     def _flatten(self) -> None:
         readers = Counter(
@@ -499,13 +513,39 @@ class Plan:
             and all(reader in self._counts for reader in self._readers[index])
         )
 
+    def _find_deferred(self) -> frozenset[int]:
+        last_reads = {
+            self._last_read(operand, {})
+            for operand in range(len(self._nodes))
+            if self._freeable(operand)
+        }
+        return frozenset(term for term in self._fused if term not in last_reads)
+
+    def _find_times(self) -> dict[tuple[int, int], int]:
+        times: dict[tuple[int, int], int] = {}
+        for term in self._fused - self._deferred:
+            for total in self._readers[term]:
+                times[(term, total)] = max(self._operands[term])
+        for total, counts in self._counts.items():
+            opened = min(
+                (
+                    times.get((term, total), term)
+                    for term, _ in counts
+                    if term not in self._deferred
+                ),
+                default=total - 1,
+            )
+            for term, _ in counts:
+                if term in self._deferred:
+                    times[(term, total)] = max(opened, *self._operands[term])
+        return times
+
     def _find_takeovers(self) -> dict[int, int]:
         requested = set(self._outputs.values())
         takeovers: dict[int, int] = {}
         for total, counts in self._counts.items():
-            entries = list(counts)
+            entries = self._orders[total]
             first, slot = entries[0]
-            terms = [term for term, _ in entries]
             if (
                 len(entries) > 1
                 and not slot
@@ -515,7 +555,7 @@ class Plan:
                 and first not in takeovers.values()
                 and isinstance(self._nodes[first], Operation)
                 and all(
-                    self._held_until(first, reader) < terms[1]
+                    self._held_until(first, reader) < self._time(total, entries[1])
                     for reader in self._readers[first]
                     if reader != total
                 )
@@ -523,14 +563,17 @@ class Plan:
                 takeovers[total] = first
         return takeovers
 
+    def _time(self, total: int, entry: Entry) -> int:
+        return self._times.get((entry[0], total), entry[0])
+
     def _held_until(self, term: int, reader: int) -> int:
         counts = self._counts.get(reader)
         if counts is None:
-            return reader
-        entries = list(counts)
+            return self._read_time(reader, self._times)
+        entries = self._orders[reader]
         first = entries[0]
         if first == (term, ()) and counts[first] == 1 and len(entries) > 1:
-            return entries[1][0]
+            return self._time(reader, entries[1])
         return term
 
     def _synchronize(self) -> None:
@@ -550,17 +593,35 @@ class Plan:
             )
 
     def _last_reads(self) -> list[list[int]]:
-        requested = set(self._outputs.values())
         frees: list[list[int]] = [[] for _ in self._nodes]
-        for index, node in enumerate(self._nodes):
-            if (
-                isinstance(node, Operation)
-                and index not in requested
-                and index not in self._fused
-            ):
-                readers = (r for r in self._readers[index] if r not in self._counts)
-                frees[max(readers, default=index)].append(index)
+        for index in range(len(self._nodes)):
+            if self._freeable(index):
+                frees[self._last_read(index, self._times)].append(index)
         return frees
+
+    def _freeable(self, index: int) -> bool:
+        return (
+            isinstance(self._nodes[index], Operation)
+            and index not in self._outputs.values()
+            and index not in self._fused
+        )
+
+    def _last_read(self, index: int, times: Mapping[tuple[int, int], int]) -> int:
+        return max(
+            (
+                self._read_time(reader, times)
+                for reader in self._readers[index]
+                if reader not in self._counts
+            ),
+            default=index,
+        )
+
+    def _read_time(self, reader: int, times: Mapping[tuple[int, int], int]) -> int:
+        if reader not in self._fused:
+            return reader
+        return max(
+            times.get((reader, total), reader) for total in self._readers[reader]
+        )
 
     def _label(self, index: int) -> str:
         node = self._nodes[index]
