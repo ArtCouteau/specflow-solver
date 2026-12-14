@@ -49,7 +49,7 @@ from specflow.physics.energetics import (
 )
 from specflow.physics.kinematics import (
     LongitudinalDerivativesPhysical,
-    VelocityGradientPhysical,
+    StrainRateTensorPhysical,
     VorticitySpectral,
 )
 from specflow.physics.rheology import ResolvedDissipationPhysical
@@ -300,9 +300,9 @@ def write_benchmark(
 
 def closure_dissipation_rate(state: State, closure: StressClosure) -> Expression:
     r"""Return the rate $\langle \sigma_{ij} S_{ij} \rangle$ the closure dissipates."""
-    gradient_physical = VelocityGradientPhysical(state[VELOCITY])
+    strain_physical = StrainRateTensorPhysical(state[VELOCITY])
     return VolumeAverage(
-        ResolvedDissipationPhysical(closure.stress_physical(state), gradient_physical)
+        ResolvedDissipationPhysical(closure.stress_physical(state), strain_physical)
     )
 
 
@@ -345,11 +345,11 @@ def planes(state: State, viscosity: float) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
     velocity = state[VELOCITY]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
-    gradient_physical = VelocityGradientPhysical(velocity)
+    strain_physical = StrainRateTensorPhysical(velocity)
     fields: dict[str, Expression] = {
         "velocity": ToPhysical(velocity),
         "vorticity": vorticity_physical,
-        "dissipation": DissipationPhysical(gradient_physical, viscosity),
+        "dissipation": DissipationPhysical(strain_physical, viscosity),
         "enstrophy": EnstrophyPhysical(vorticity_physical),
     }
     return {f"{name}_plane": Plane(field) for name, field in fields.items()}

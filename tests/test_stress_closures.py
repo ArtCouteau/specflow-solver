@@ -16,7 +16,6 @@ from specflow.physics import flows
 from specflow.physics.kinematics import (
     StrainRatePhysical,
     StrainRateTensorPhysical,
-    VelocityGradientPhysical,
 )
 from specflow.physics.rheology import (
     CarreauStressPhysical,
@@ -109,11 +108,9 @@ def test_the_smagorinsky_budget_closes_on_minus_its_residual_dissipation() -> No
     velocity = Capture("velocity", velocity_spectral)
     budget = BudgetSpectrum(velocity, Capture("contribution", c_spectral))
     integral = evaluate(ShellIntegral(budget), mesh).item()
-    gradient_physical = VelocityGradientPhysical(velocity)
-    stress_physical = SmagorinskyStressPhysical(gradient_physical, COEFFICIENT, WIDTH)
-    dissipation_physical = ResidualDissipationPhysical(
-        stress_physical, gradient_physical
-    )
+    strain_physical = StrainRateTensorPhysical(velocity)
+    stress_physical = SmagorinskyStressPhysical(strain_physical, COEFFICIENT, WIDTH)
+    dissipation_physical = ResidualDissipationPhysical(stress_physical, strain_physical)
     rate = evaluate(VolumeAverage(dissipation_physical), mesh).item()
 
     assert rate > 0
@@ -124,13 +121,11 @@ def test_the_strain_rate_and_eddy_viscosity_match_the_taylor_green_vortex() -> N
     mesh = make_mesh()
     velocity_spectral = taylor_green_spectral(mesh)
     velocity = Capture("velocity", velocity_spectral)
-    gradient_physical = VelocityGradientPhysical(velocity)
+    strain_physical = StrainRateTensorPhysical(velocity)
 
-    strain_rate = evaluate(
-        StrainRatePhysical(StrainRateTensorPhysical(gradient_physical)), mesh
-    )
+    strain_rate = evaluate(StrainRatePhysical(strain_physical), mesh)
     viscosity = evaluate(
-        SmagorinskyViscosityPhysical(gradient_physical, COEFFICIENT, WIDTH), mesh
+        SmagorinskyViscosityPhysical(strain_physical, COEFFICIENT, WIDTH), mesh
     )
 
     x, y, z = mesh.coordinates().mul(2 * math.pi / mesh.length)
@@ -188,13 +183,11 @@ def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
     velocity = Capture("velocity", velocity_spectral)
     budget = BudgetSpectrum(velocity, Capture("contribution", c_spectral))
     integral = evaluate(ShellIntegral(budget), mesh).item()
-    gradient_physical = VelocityGradientPhysical(velocity)
+    strain_physical = StrainRateTensorPhysical(velocity)
     stress_physical = CarreauStressPhysical(
-        gradient_physical, ZERO_SHEAR, INFINITE_SHEAR, TIME_CONSTANT, POWER_INDEX
+        strain_physical, ZERO_SHEAR, INFINITE_SHEAR, TIME_CONSTANT, POWER_INDEX
     )
-    dissipation_physical = ResolvedDissipationPhysical(
-        stress_physical, gradient_physical
-    )
+    dissipation_physical = ResolvedDissipationPhysical(stress_physical, strain_physical)
     rate = evaluate(VolumeAverage(dissipation_physical), mesh).item()
 
     assert rate > 0
@@ -204,15 +197,13 @@ def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
 def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
     mesh = make_mesh()
     velocity = Capture("velocity", taylor_green_spectral(mesh))
-    gradient_physical = VelocityGradientPhysical(velocity)
-    strain_rate = evaluate(
-        StrainRatePhysical(StrainRateTensorPhysical(gradient_physical)), mesh
-    )
+    strain_physical = StrainRateTensorPhysical(velocity)
+    strain_rate = evaluate(StrainRatePhysical(strain_physical), mesh)
 
     def viscosity(time_constant: float) -> torch.Tensor:
         return evaluate(
             CarreauViscosityPhysical(
-                gradient_physical,
+                strain_physical,
                 ZERO_SHEAR,
                 INFINITE_SHEAR,
                 time_constant,

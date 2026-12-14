@@ -21,7 +21,7 @@ from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
-from specflow.physics.kinematics import CFLNumber, VelocityGradientPhysical
+from specflow.physics.kinematics import CFLNumber, StrainRateTensorPhysical
 from specflow.physics.rheology import CarreauViscosityPhysical
 from specflow.simulation import Simulation
 from specflow.snapshots import Snapshot, load_snapshot
@@ -201,12 +201,10 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     written = snapshots(mesh, tmp_path)
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
-        gradient_physical = VelocityGradientPhysical(
+        strain_physical = StrainRateTensorPhysical(
             Capture(VELOCITY, snapshot.state[VELOCITY])
         )
-        viscosity = CarreauViscosityPhysical(
-            gradient_physical, 2.0, VISCOSITY, 1.0, 0.5
-        )
+        viscosity = CarreauViscosityPhysical(strain_physical, 2.0, VISCOSITY, 1.0, 0.5)
         peak = evaluate(viscosity, mesh).max().item()
         number = snapshot.time_step * peak / mesh.spacing**2
         assert math.isclose(number, DIFFUSION_TARGET, rel_tol=1e-12)

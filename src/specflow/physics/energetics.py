@@ -16,7 +16,6 @@ from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
 from specflow.numerics.spectral import RemoveMean
 from specflow.physics.kinematics import (
-    StrainRateTensorPhysical,
     VorticitySpectral,
 )
 
@@ -129,14 +128,17 @@ class Helicity(Composite):
 
 @dataclass(frozen=True)
 class DissipationPhysical(Composite):
-    r"""The local dissipation $2 \nu S_{ij} S_{ij}$ at the mesh points."""
+    r"""The local dissipation $2 \nu S_{ij} S_{ij}$ at the mesh points.
 
-    velocity_gradient_physical: Expression
+    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
+    """
+
+    strain_rate_tensor_physical: Expression
     viscosity: float
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        strain_physical = StrainRateTensorPhysical(self.velocity_gradient_physical)
+        strain_physical = self.strain_rate_tensor_physical
         return 2 * self.viscosity * Contraction(strain_physical, strain_physical)
 
 
