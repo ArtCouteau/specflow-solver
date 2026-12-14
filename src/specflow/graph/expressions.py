@@ -19,7 +19,7 @@ class Expression:
 
     def __add__(self, other: Expression | float) -> Expression:
         if isinstance(other, Expression):
-            return Add(self, other)
+            return Total((self, other))
         return Shift(self, offset=other)
 
     def __radd__(self, other: float) -> Expression:
@@ -27,7 +27,7 @@ class Expression:
 
     def __sub__(self, other: Expression | float) -> Expression:
         if isinstance(other, Expression):
-            return Subtract(self, other)
+            return Total((self, Scale(other, factor=-1.0)))
         return Shift(self, offset=-other)
 
     def __rsub__(self, other: float) -> Expression:
@@ -126,30 +126,6 @@ class Composite(Expression, ABC):
 
 
 @dataclass(frozen=True)
-class Add(Operation):
-    """The sum $a + b$."""
-
-    a: Expression
-    b: Expression
-
-    @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return a + b
-
-
-@dataclass(frozen=True)
-class Subtract(Operation):
-    """The difference $a - b$."""
-
-    a: Expression
-    b: Expression
-
-    @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return a - b
-
-
-@dataclass(frozen=True)
 class Multiply(Operation):
     """The product $a b$."""
 
@@ -220,11 +196,28 @@ class Power(Operation):
         return torch.pow(x, self.exponent)
 
 
+@dataclass(frozen=True)
+class Total(Operation):
+    r"""The sum $\sum_k t_k$ of ``terms``, which a plan accumulates in place.
+
+    A plan adds each term as soon as it exists, a repeated term once with its count,
+    and fuses a product or a scaled term into the addition.
+    """
+
+    terms: tuple[Expression, ...]
+
+    @override
+    def compute(self, mesh: Mesh, terms: tuple[torch.Tensor, ...]) -> torch.Tensor:
+        result = terms[0]
+        for term in terms[1:]:
+            result = result + term
+        return result
+
+
 def total(expressions: Sequence[Expression]) -> Expression:
-    """Return the sum of the expressions, left to right, zero for none."""
+    """Return the `Total` of the expressions, the expression for one, zero for none."""
     if not expressions:
         return Constant(0.0)
-    result = expressions[0]
-    for expression in expressions[1:]:
-        result = result + expression
-    return result
+    if len(expressions) == 1:
+        return expressions[0]
+    return Total(tuple(expressions))
