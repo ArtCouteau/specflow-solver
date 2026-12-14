@@ -72,11 +72,7 @@ class Simulation:
         end: float,
         outputs: Outputs | None = None,
     ) -> dict[str, torch.Tensor]:
-        """Integrate from the initial variables, at time 0, to ``end``.
-
-        The tensors given are left untouched, and the run holds none of them once
-        its first step is taken. Return the values at ``end``.
-        """
+        """Integrate from time 0 to ``end``, holding no given tensor after a step."""
         Simulation._check_end(0.0, end)
         start = _StartingPoint(self.state.populate(initial, 0.0), 0.0, 0, None)
         del initial

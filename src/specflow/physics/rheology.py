@@ -12,12 +12,7 @@ from specflow.physics.kinematics import StrainRatePhysical
 
 @dataclass(frozen=True)
 class SmagorinskyViscosityPhysical(Composite):
-    r"""Smagorinsky's eddy viscosity $\nu_t = (C_s \Delta)^2 \dot\gamma$.
-
-    $C_s$ is ``coefficient`` and $\Delta$ is ``width``.
-
-    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
-    """
+    r"""Smagorinsky's eddy viscosity $\nu_t = (C_s \Delta)^2 \dot\gamma$."""
 
     strain_rate_tensor_physical: Expression
     coefficient: float
@@ -32,12 +27,7 @@ class SmagorinskyViscosityPhysical(Composite):
 
 @dataclass(frozen=True)
 class SmagorinskyStressPhysical(Composite):
-    r"""Smagorinsky's residual stress $\tau_{ij} = -2 \nu_t S_{ij}$.
-
-    The momentum equation holds $-\partial_j \tau_{ij}$.
-
-    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
-    """
+    r"""Smagorinsky's residual stress $\tau_{ij} = -2 \nu_t S_{ij}$."""
 
     strain_rate_tensor_physical: Expression
     coefficient: float
@@ -75,10 +65,7 @@ class ResidualStressPhysical(Composite):
 
 @dataclass(frozen=True)
 class ResidualDissipationPhysical(Composite):
-    r"""The residual dissipation $-\tau_{ij} S_{ij}$ of a residual stress.
-
-    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
-    """
+    r"""The residual dissipation $-\tau_{ij} S_{ij}$ of a residual stress."""
 
     residual_stress_physical: Expression
     strain_rate_tensor_physical: Expression
@@ -91,16 +78,7 @@ class ResidualDissipationPhysical(Composite):
 
 @dataclass(frozen=True)
 class CarreauViscosityPhysical(Composite):
-    r"""Carreau's excess viscosity over its infinite-shear value.
-
-    It is $(\nu_0 - \nu_\infty)(1 + (\lambda \dot\gamma)^2)^{(n-1)/2}$.
-    $\nu_0$ is ``zero_shear_viscosity``, $\nu_\infty$ ``infinite_shear_viscosity``,
-    $\lambda$ ``time_constant`` and $n$ ``power_index``. Only the excess over
-    $\nu_\infty$ is here: ``Diffusion`` carries $\nu_\infty$, which IFRK4
-    integrates exactly, and a case must add it back.
-
-    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
-    """
+    r"""Carreau's excess $(\nu_0 - \nu_\infty)(1 + \lambda^2\dot\gamma^2)^{(n-1)/2}$."""
 
     strain_rate_tensor_physical: Expression
     zero_shear_viscosity: float
@@ -119,13 +97,7 @@ class CarreauViscosityPhysical(Composite):
 
 @dataclass(frozen=True)
 class CarreauStressPhysical(Composite):
-    r"""Carreau's viscous stress $\sigma_{ij} = 2 \nu S_{ij}$ of the excess viscosity.
-
-    The fields are those of ``CarreauViscosityPhysical``, and so is the split of
-    $\nu_\infty$ into ``Diffusion``.
-
-    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
-    """
+    r"""Carreau's viscous stress $\sigma_{ij} = 2 \nu S_{ij}$ of the excess."""
 
     strain_rate_tensor_physical: Expression
     zero_shear_viscosity: float
@@ -148,10 +120,7 @@ class CarreauStressPhysical(Composite):
 
 @dataclass(frozen=True)
 class ResolvedDissipationPhysical(Composite):
-    r"""The resolved dissipation $\sigma_{ij} S_{ij}$ of a viscous stress.
-
-    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
-    """
+    r"""The resolved dissipation $\sigma_{ij} S_{ij}$ of a viscous stress."""
 
     viscous_stress_physical: Expression
     strain_rate_tensor_physical: Expression

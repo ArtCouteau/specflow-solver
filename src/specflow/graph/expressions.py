@@ -225,11 +225,7 @@ class Power(ComponentwiseOperation):
 
 @dataclass(frozen=True)
 class Total(ComponentwiseOperation):
-    r"""The sum $\sum_k t_k$ of ``terms``, which a plan accumulates in place.
-
-    A plan adds each term as soon as it exists, a repeated term once with its count,
-    and fuses a product or a scaled term into the addition.
-    """
+    r"""The sum $\sum_k t_k$, which a plan accumulates in place as each term exists."""
 
     terms: tuple[Expression, ...]
 
@@ -280,7 +276,7 @@ class Total(ComponentwiseOperation):
         slot: tuple[int, ...],
         axes_after: int,
     ) -> None:
-        """Add ``alpha`` times the term into the running sum, in place."""
+        """Add the term into the running sum, in place."""
         Total.slot(accumulator, slot, axes_after).add_(term, alpha=alpha)
 
     def add_product(
@@ -303,7 +299,7 @@ class Total(ComponentwiseOperation):
         slot: tuple[int, ...],
         axes_after: int,
     ) -> torch.Tensor:
-        """Return the running sum plus ``alpha`` times the term, out of place."""
+        """Return the running sum plus the term out of place, in a dtype wide enough."""
         addend = term if alpha == 1 else term * alpha
         if not slot:
             return accumulator + addend
@@ -315,12 +311,7 @@ class Total(ComponentwiseOperation):
 
 @dataclass(frozen=True)
 class Component(Operation):
-    r"""The component of ``field`` at ``index``, a view of it.
-
-    The index counts from the last component axis: ``(j,)`` gives $f_j$ on a vector
-    and the column $f_{\cdot j}$ on a tensor, ``(i, j)`` the last two axes. Leading
-    axes stay free, and an empty index is the field itself.
-    """
+    """A component of a field, its index counted from the last component axis."""
 
     field: Expression
     index: tuple[int, ...]
@@ -337,10 +328,7 @@ class Component(Operation):
 
 @dataclass(frozen=True)
 class Stack(Operation):
-    """The field of scalar ``components``, along a new last component axis.
-
-    A plan resolves a `Component` of a `Stack` to the stacked operand.
-    """
+    """The field of scalar components along a new last component axis."""
 
     components: tuple[Expression, ...]
     axes_after: int | None = None

@@ -46,10 +46,7 @@ class VorticitySpectral(Composite):
 
 @dataclass(frozen=True)
 class StrainRateTensorPhysical(Composite):
-    r"""The strain rate $S_{ij} = \tfrac12 (\partial_j u_i + \partial_i u_j)$.
-
-    It is formed in spectral space, then transformed to the mesh points.
-    """
+    r"""The strain rate $S_{ij} = \tfrac12 (\partial_j u_i + \partial_i u_j)$."""
 
     velocity_spectral: Expression
 

@@ -128,10 +128,7 @@ class Helicity(Composite):
 
 @dataclass(frozen=True)
 class DissipationPhysical(Composite):
-    r"""The local dissipation $2 \nu S_{ij} S_{ij}$ at the mesh points.
-
-    ``strain_rate_tensor_physical`` is the strain rate $S_{ij}$ at the mesh points.
-    """
+    r"""The local dissipation $2 \nu S_{ij} S_{ij}$ at the mesh points."""
 
     strain_rate_tensor_physical: Expression
     viscosity: float

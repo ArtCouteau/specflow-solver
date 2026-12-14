@@ -16,11 +16,7 @@ def no_analysis() -> None:
 
 @dataclass(frozen=True)
 class Case:
-    """A simulation with its outputs, end, reference and analysis.
-
-    The initial state is built by ``initial`` when a run starts, so that the
-    case holds no initial tensors while it runs.
-    """
+    """A simulation and its outputs, holding no initial tensors while it runs."""
 
     simulation: Simulation
     outputs: Outputs

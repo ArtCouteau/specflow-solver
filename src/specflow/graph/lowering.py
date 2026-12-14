@@ -57,10 +57,7 @@ class NodeTable:
         built_by: str,
         axes_after: int,
     ) -> int:
-        """Return the index of the `Total` adding each term into its slot, counted.
-
-        A slot's axes sit just before the last ``axes_after`` axes of the sum.
-        """
+        """Return the index of the `Total` adding each term into its slot, counted."""
         counts = dict(sorted(entries.items()))
         terms = tuple(dict.fromkeys(term for term, _ in counts))
         key = (Total, tuple(counts.items()), axes_after)
@@ -85,11 +82,7 @@ class NodeTable:
 
 
 class Lowering:
-    """The nodes of named requests, each computed whole or by components, never both.
-
-    A whole reader of a split node gets its components stacked into a `Total`, when
-    each of its known component axes has one entry per dimension.
-    """
+    """The nodes of named requests, each computed whole or by components, never both."""
 
     def __init__(self, requests: Mapping[str, Expression], mesh: Mesh) -> None:
         self._mesh = mesh

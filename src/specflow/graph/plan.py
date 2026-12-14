@@ -56,28 +56,7 @@ class _Accumulator:
 
 
 class Plan:
-    """The ordered, merged nodes of named requests, evaluated in one pass.
-
-    When built, a plan reads its geometry from the mesh, makes its constants
-    tensors, flattens a `Total` read only by another into it, and makes a static,
-    deterministic schedule of steps: compute a node, open a `Total`, add a term into
-    a `Total`, free a node. It computes no operation then, and every evaluation runs
-    the schedule, which computes each operation once. A request that shares storage
-    with a leaf, other than an argument requested whole, returns a copy.
-
-    A `Total` is the only node computed in place. It opens when its first term
-    exists, taking over the term's buffer when every other reader of the term runs
-    before its next add, and adds each term as soon as it exists, once with its
-    count, fusing a product or a scaled term read only by `Total`s, which then never
-    exists. A fused term that is the last read of an operand is added as soon as its
-    operands exist; any other fused term waits until its `Total` opens on another
-    term, or until just before the `Total` if no other term opens it. It never writes
-    a leaf, a requested tensor or a buffer another live tensor shares, and adds out
-    of place when a term would change its shape or dtype.
-
-    A timed plan synchronizes the mesh's device (CUDA or MPS) before and after each
-    evaluation, and keeps its number of evaluations and their total wall time.
-    """
+    """The ordered, merged nodes of named requests, evaluated in one pass."""
 
     def __init__(
         self,
@@ -337,13 +316,7 @@ class Plan:
         )
 
     def description(self, *, full: bool = False) -> str:
-        """Return the summary of the plan, or its table of nodes if `full`.
-
-        The summary has one row per composite class that built nodes, with its
-        number of nodes and the requests it serves, in order of first appearance.
-        The table lists each node with what built it, its outputs, the `Total`s it
-        opens, takes over or is added into, and its frees.
-        """
+        """Return the plan's summary per composite, or its table of nodes if `full`."""
         if full:
             return self._table()
         return self._summary()
