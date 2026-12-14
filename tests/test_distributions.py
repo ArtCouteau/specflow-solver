@@ -21,7 +21,7 @@ from specflow.physics.energetics import (
 )
 from specflow.physics.kinematics import (
     LongitudinalDerivativesPhysical,
-    VelocityGradientPhysical,
+    StrainRateTensorPhysical,
     VorticitySpectral,
 )
 
@@ -96,7 +96,7 @@ def test_the_volume_average_of_the_dissipation_field_is_the_dissipation_rate() -
     mesh = make_mesh(dimension)
     velocity_spectral = random_velocity_spectral(mesh, 2)
     velocity = Capture("velocity", velocity_spectral)
-    dissipation = DissipationPhysical(VelocityGradientPhysical(velocity), VISCOSITY)
+    dissipation = DissipationPhysical(StrainRateTensorPhysical(velocity), VISCOSITY)
 
     dissipation_physical = evaluate(dissipation, mesh)
 

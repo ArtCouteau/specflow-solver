@@ -7,18 +7,23 @@ from typing import override
 import torch
 
 from specflow.graph.expressions import (
+    Component,
+    ComponentwiseOperation,
+    ComponentwiseReduction,
     Composite,
     Constant,
+    Derivative,
     Expression,
     Operation,
     Power,
     Scale,
+    StructuralOperation,
+    total,
 )
 from specflow.mesh import Mesh
 from specflow.numerics.components import (
     Cross2D,
     Cross3D,
-    Inner,
     SquaredNormVector,
 )
 from specflow.numerics.elementwise import Exp, SafeReciprocal
@@ -30,7 +35,7 @@ from specflow.numerics.geometry import (
 
 
 @dataclass(frozen=True)
-class ToPhysical(Operation):
+class ToPhysical(ComponentwiseOperation):
     """A spectral field at the mesh points."""
 
     field_spectral: Expression
@@ -41,7 +46,7 @@ class ToPhysical(Operation):
 
 
 @dataclass(frozen=True)
-class ToSpectral(Operation):
+class ToSpectral(ComponentwiseOperation):
     """The Fourier coefficients of a field at the mesh points.
 
     They are zero on the Nyquist modes, as in every spectral field (ADR-0024).
@@ -56,16 +61,25 @@ class ToSpectral(Operation):
 
 
 @dataclass(frozen=True)
-class Gradient(Operation):
+class Gradient(StructuralOperation):
     r"""The gradient $\partial_j f_i$ of a spectral field, $j$ the last component."""
 
     field_spectral: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        operand = Component(self.field_spectral, index[:-1])
+        return Derivative(operand, axis=index[-1])
 
     @override
     def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
         derivative_axis = -mesh.dimension - 1
         gradient_spectral = field_spectral.unsqueeze(derivative_axis) * mesh.wavenumbers
         return gradient_spectral.mul_(1j)
+
+    @override
+    def axes(self, operands: tuple[int, ...]) -> int:
+        return operands[0] + 1
 
 
 @dataclass(frozen=True)
@@ -76,12 +90,16 @@ class Divergence(Composite):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        wavenumbers = Wavenumbers()
-        return Scale(Inner(self.field_spectral, wavenumbers), factor=1j)
+        return total(
+            [
+                Derivative(Component(self.field_spectral, (j,)), axis=j)
+                for j in range(mesh.dimension)
+            ]
+        )
 
 
 @dataclass(frozen=True)
-class Laplacian(Operation):
+class Laplacian(ComponentwiseOperation):
     """The Laplacian of a spectral field, componentwise."""
 
     field_spectral: Expression
@@ -133,7 +151,7 @@ class Project(Composite):
 
 
 @dataclass(frozen=True)
-class RemoveMean(Operation):
+class RemoveMean(ComponentwiseOperation):
     """A spectral field with its mean mode zeroed."""
 
     field_spectral: Expression
@@ -190,7 +208,7 @@ class SmoothingFilter(Composite):
 
 
 @dataclass(frozen=True)
-class Plane(Operation):
+class Plane(ComponentwiseReduction):
     """A copy of the plane at ``index`` along a spatial axis of a 3D field."""
 
     field_physical: Expression
@@ -204,3 +222,7 @@ class Plane(Operation):
         return mesh.decomposition.gather_plane(
             field_physical, axis=self.axis, index=self.index
         )
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return mesh.dimension - 1

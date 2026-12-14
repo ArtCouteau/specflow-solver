@@ -163,8 +163,12 @@ A named expression that a plan expands into other expressions.
 _Avoid_: macro, formula
 
 **Plan**:
-The ordered, merged nodes of named requests, evaluated in one pass.
+The ordered, merged nodes of named requests, each node computed whole or one component at a time, evaluated in one pass.
 _Avoid_: evaluator, schedule
+
+**Total**:
+An operation that sums its terms in place, adding each one as soon as it exists.
+_Avoid_: sum, accumulator
 
 ## Parallelism
 

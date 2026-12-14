@@ -141,7 +141,10 @@ def build(
             ),
         },
     )
-    initial = {forced_hit.VELOCITY: forced_hit.initial_velocity_spectral(mesh)}
+
+    def initial() -> dict[str, torch.Tensor]:
+        return {forced_hit.VELOCITY: forced_hit.initial_velocity_spectral(mesh)}
+
     names = (
         *forced_hit.WINDOW,
         f"{name}_budget_spectrum",

@@ -41,7 +41,7 @@ from specflow.physics.energetics import (
 )
 from specflow.physics.kinematics import (
     LongitudinalDerivativesPhysical,
-    VelocityGradientPhysical,
+    StrainRateTensorPhysical,
     VorticitySpectral,
 )
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
@@ -185,11 +185,11 @@ def planes(state: State, viscosity: float) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
     velocity = state[VELOCITY]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
-    gradient_physical = VelocityGradientPhysical(velocity)
+    strain_physical = StrainRateTensorPhysical(velocity)
     fields: dict[str, Expression] = {
         "velocity": ToPhysical(velocity),
         "vorticity": vorticity_physical,
-        "dissipation": DissipationPhysical(gradient_physical, viscosity),
+        "dissipation": DissipationPhysical(strain_physical, viscosity),
         "enstrophy": EnstrophyPhysical(vorticity_physical),
     }
     return {f"{name}_plane": Plane(field) for name, field in fields.items()}
@@ -266,7 +266,9 @@ def build(
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
         },
     )
-    initial = {VELOCITY: initial_velocity_spectral(mesh)}
+
+    def initial() -> dict[str, torch.Tensor]:
+        return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
         analyze_window(mesh, output, WINDOW, viscosity)

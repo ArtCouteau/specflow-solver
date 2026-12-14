@@ -75,7 +75,9 @@ def build(output: Path) -> Case:
         SNAPSHOT_INTERVAL,
         {"time_series": TimeSeries(requests, REQUESTS_INTERVAL)},
     )
-    initial = {VELOCITY: exact_spectral(mesh, 0.0)}
+
+    def initial() -> dict[str, torch.Tensor]:
+        return {VELOCITY: exact_spectral(mesh, 0.0)}
 
     def analysis() -> None:
         error = RelativeErrorVector(velocity, Argument(EXACT))

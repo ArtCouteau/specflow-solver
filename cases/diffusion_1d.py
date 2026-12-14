@@ -46,7 +46,9 @@ def build(output: Path) -> Case:
     equation = Equation(SCALAR, [Diffusion(DIFFUSIVITY)])
     outputs = Outputs(output, SNAPSHOT_INTERVAL)
     simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
-    initial = {SCALAR: exact_spectral(mesh, 0.0)}
+
+    def initial() -> dict[str, torch.Tensor]:
+        return {SCALAR: exact_spectral(mesh, 0.0)}
 
     def analysis() -> None:
         state = simulation.state

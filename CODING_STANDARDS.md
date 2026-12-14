@@ -8,7 +8,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 - What the primitive operations can express is a Composite of them, never a public helper function on tensors.
 - A private helper serving one class is a private (static) method of that class; a helper shared by several classes stays a module-level private function.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s); an implementation inherits its base explicitly and marks its methods `@override`.
-- A composite takes the spectral variable when it differentiates or reduces it, and otherwise the physical field it is a pointwise function of, such as `DissipationPhysical(gradient_physical)` or `KineticEnergy(velocity_spectral)`.
+- A composite takes the spectral variable when it differentiates or reduces it, and otherwise the physical field it is a pointwise function of, such as `DissipationPhysical(strain_rate_tensor_physical)` or `KineticEnergy(velocity_spectral)`.
 
 ## Names
 
@@ -18,6 +18,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 ## Tensors
 
 - Plain `torch.Tensor`s. Spatial axes last, component axes just before them, leading axes free, except on variables, which are scalars or vectors and carry none.
+- Component indices count from the last component axis: `(j,)` on a tensor gives its column, `(i, j)` the last two axes, and leading axes stay free.
 - No kinds and no runtime checks of a tensor's rank or space: the name, a `torch.Tensor` hint and the docstring carry them (ADR-0003).
 - Field names end with their space: `_spectral` or `_physical`. State keys are bare variable names.
 - In-place operations wherever possible, on tensors the function allocated itself; never modify an argument, except an output tensor passed for that purpose (an `out_*` parameter). A run never overwrites the tensors it is given, and the tensor of a capture is written only by the object that owns it (`docs/adr/0022-leaves-are-arguments-captures-geometry-or-constants.md`).

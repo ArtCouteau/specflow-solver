@@ -5,29 +5,51 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Composite, Expression, Operation
+from specflow.graph.expressions import (
+    Component,
+    Composite,
+    Expression,
+    Multiply,
+    Operation,
+    Stack,
+    StructuralOperation,
+    total,
+)
 from specflow.mesh import Mesh
-from specflow.numerics.elementwise import Conjugate, RealPart
+from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 
 
 @dataclass(frozen=True)
-class Inner(Operation):
+class Inner(Composite):
     """The contraction $a_i b_i$ of the last component axes of two fields."""
 
     a: Expression
     b: Expression
 
     @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return (a * b).sum(dim=-mesh.dimension - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return total(
+            [
+                Multiply(Component(self.a, (i,)), Component(self.b, (i,)))
+                for i in range(mesh.dimension)
+            ]
+        )
 
 
 @dataclass(frozen=True)
-class Outer(Operation):
+class Outer(StructuralOperation):
     """The tensor field $a_i b_j$, with $i$ on the first component axis."""
 
     a: Expression
     b: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        return Multiply(Component(self.a, index[:-1]), Component(self.b, index[-1:]))
+
+    @override
+    def axes(self, operands: tuple[int, ...]) -> int:
+        return sum(max(axes, 1) for axes in operands)
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -36,23 +58,40 @@ class Outer(Operation):
 
 
 @dataclass(frozen=True)
-class Contraction(Operation):
+class Contraction(Composite):
     """The double contraction $a_{ij} b_{ij}$ of two tensor fields."""
 
     a: Expression
     b: Expression
 
     @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    def expand(self, mesh: Mesh) -> Expression:
         d = mesh.dimension
-        return (a * b).sum(dim=(-d - 2, -d - 1))
+        return total(
+            [
+                Multiply(Component(self.a, (i, j)), Component(self.b, (i, j)))
+                for i in range(d)
+                for j in range(d)
+            ]
+        )
 
 
 @dataclass(frozen=True)
-class Transpose(Operation):
+class Transpose(StructuralOperation):
     """The tensor field $t_{ji}$, its two component axes swapped."""
 
     t: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        if len(index) == 1:
+            row = (Component(self.t, (index[0], j)) for j in range(mesh.dimension))
+            return Stack(tuple(row))
+        return Component(self.t, (*index[:-2], index[-1], index[-2]))
+
+    @override
+    def axes(self, operands: tuple[int, ...]) -> int:
+        return max(2, *operands)
 
     @override
     def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
@@ -61,51 +100,68 @@ class Transpose(Operation):
 
 
 @dataclass(frozen=True)
-class Diagonal(Operation):
+class Diagonal(Composite):
     """The diagonal $t_{ii}$ of a tensor field, one component per $i$, no sum."""
 
     t: Expression
 
     @override
-    def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
-        d = mesh.dimension
-        return t.diagonal(0, -d - 2, -d - 1).movedim(-1, -d - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return Stack(tuple(Component(self.t, (i, i)) for i in range(mesh.dimension)))
 
 
 @dataclass(frozen=True)
-class OffDiagonal(Operation):
+class OffDiagonal(Composite):
     r"""The values $t_{ij}$ with $i \ne j$ of a tensor field."""
 
     t: Expression
 
     @override
-    def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
+    def expand(self, mesh: Mesh) -> Expression:
         d = mesh.dimension
-        pairs = [i * d + j for i in range(d) for j in range(d) if i != j]
-        index = torch.tensor(pairs, device=t.device)
-        return t.flatten(-d - 2, -d - 1).index_select(-d - 1, index)
+        if d == 1:
+            return NoComponents(Component(self.t, (0, 0)))
+        return Stack(
+            tuple(
+                Component(self.t, (i, j)) for i in range(d) for j in range(d) if i != j
+            )
+        )
 
 
 @dataclass(frozen=True)
-class ComponentSum(Operation):
+class NoComponents(Operation):
+    """The field with an empty last component axis, shaped as the scalar ``like``."""
+
+    like: Expression
+
+    @override
+    def compute(self, mesh: Mesh, like: torch.Tensor) -> torch.Tensor:
+        d = mesh.dimension
+        return like.new_empty((*like.shape[:-d], 0, *like.shape[-d:]))
+
+
+@dataclass(frozen=True)
+class ComponentSum(Composite):
     """The sum $f_i$ over the last component axis."""
 
     f: Expression
 
     @override
-    def compute(self, mesh: Mesh, f: torch.Tensor) -> torch.Tensor:
-        return f.sum(dim=-mesh.dimension - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return total([Component(self.f, (i,)) for i in range(mesh.dimension)])
 
 
 @dataclass(frozen=True)
-class SquaredNormVector(Operation):
+class SquaredNormVector(Composite):
     """The squared norm $|f_i|^2$ of a vector field, summed over its component axis."""
 
     f: Expression
 
     @override
-    def compute(self, mesh: Mesh, f: torch.Tensor) -> torch.Tensor:
-        return f.abs().square_().sum(dim=-mesh.dimension - 1)
+    def expand(self, mesh: Mesh) -> Expression:
+        return total(
+            [SquaredNormScalar(Component(self.f, (i,))) for i in range(mesh.dimension)]
+        )
 
 
 @dataclass(frozen=True)
@@ -133,11 +189,19 @@ class Cross2D(Operation):
 
 
 @dataclass(frozen=True)
-class Cross3D(Operation):
+class Cross3D(StructuralOperation):
     """The cross product of two 3D vector fields."""
 
     a: Expression
     b: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        i = index[-1]
+        j, k = (i + 1) % 3, (i + 2) % 3
+        a_j, a_k = Component(self.a, (j,)), Component(self.a, (k,))
+        b_j, b_k = Component(self.b, (j,)), Component(self.b, (k,))
+        return a_j * b_k - a_k * b_j
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -150,7 +214,7 @@ class Cross3D(Operation):
 
 
 @dataclass(frozen=True)
-class CrossNormal2D(Operation):
+class CrossNormal2D(StructuralOperation):
     r"""The 2D vector $a \times (b \, e_z) = (a_y b, -a_x b)$ of a vector and a scalar.
 
     The scalar field is the component normal to the plane, as the 2D vorticity is.
@@ -158,6 +222,12 @@ class CrossNormal2D(Operation):
 
     a: Expression
     b: Expression
+
+    @override
+    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
+        if index[-1] == 0:
+            return Component(self.a, (1,)) * self.b
+        return -(Component(self.a, (0,)) * self.b)
 
     @override
     def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:

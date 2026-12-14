@@ -48,11 +48,11 @@ class VorticitySpectral(Composite):
 class StrainRateTensorPhysical(Composite):
     r"""The strain rate $S_{ij} = \tfrac12 (\partial_j u_i + \partial_i u_j)$."""
 
-    velocity_gradient_physical: Expression
+    velocity_spectral: Expression
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        return SymmetricPart(self.velocity_gradient_physical)
+        return ToPhysical(SymmetricPart(Gradient(self.velocity_spectral)))
 
 
 @dataclass(frozen=True)
