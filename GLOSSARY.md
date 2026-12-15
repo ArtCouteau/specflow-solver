@@ -94,7 +94,7 @@ A self-contained setup of one flow that builds its simulation from a few paramet
 _Avoid_: setup, example, configuration
 
 **Reference**:
-Published data of a flow from another code, such as the Incompact3d Taylor-Green vortex, that a run is compared with.
+Published data of a flow, from another code or an experiment, such as the Incompact3d Taylor-Green vortex or Comte-Bellot and Corrsin's spectra, that a run is compared with.
 _Avoid_: benchmark, ground truth
 
 **Benchmark**:
@@ -106,7 +106,7 @@ A case run on a prescribed mesh and compared with a reference or a benchmark und
 _Avoid_: verification, validation case
 
 **Run**:
-One integration of a simulation up to an end time: a fresh run from an initial state at time 0, or a resumed run from the latest snapshot.
+One integration of a simulation up to an end time: a fresh run from an initial state at its start time, or a resumed run from the latest snapshot.
 _Avoid_: restart, job
 
 **Time-step limiter**:
