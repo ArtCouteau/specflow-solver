@@ -58,6 +58,11 @@ from specflow.physics.spectra import (
 from specflow.physics.triads import (
     EdqnmModeToModeTransfer,
     EdqnmShellToShellTransfer,
+    Efficiency,
+    ModeToModePotential,
+    ModeToModeTransfer,
+    ModeToShellPotential,
+    ModeToShellTransfer,
     ShellToShellTransfer,
 )
 from specflow.processing.statistics import (
@@ -100,6 +105,12 @@ DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 BAND_RATIO = 2**0.5
 SAMPLED_WAVENUMBERS = ((4, 0, 0), (8, 0, 0), (16, 0, 0))
+MODE_TO_MODE_NAMES = (
+    "mode_to_mode_transfer",
+    "mode_to_mode_potential",
+    "mode_to_shell_transfer",
+    "mode_to_shell_potential",
+)
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
     "kinetic_energy",
@@ -281,6 +292,11 @@ def build(
     time_series["shell_to_shell_transfer"] = ShellToShellTransfer(
         state[VELOCITY], bands, DEALIASING
     )
+    velocity = state[VELOCITY]
+    time_series["mode_to_mode_transfer"] = ModeToModeTransfer(velocity, wavenumbers)
+    time_series["mode_to_mode_potential"] = ModeToModePotential(velocity, wavenumbers)
+    time_series["mode_to_shell_transfer"] = ModeToShellTransfer(velocity, wavenumbers)
+    time_series["mode_to_shell_potential"] = ModeToShellPotential(velocity, wavenumbers)
     time_series["band_edges"] = Capture(
         "band_edges", torch.tensor(bands, device=mesh.device)
     )
@@ -301,10 +317,11 @@ def build(
 
     def analysis() -> None:
         labels = held_names(output / f"{TIME_SERIES}.h5", LABELS)
-        extra = ("shell_to_shell_transfer", *labels)
+        extra = ("shell_to_shell_transfer", *MODE_TO_MODE_NAMES, *labels)
         analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
         path = output / TIME_STATISTICS_NAME
         write_edqnm(mesh, path, bands, wavenumbers, viscosity)
+        write_efficiency(mesh, path)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
 
@@ -367,6 +384,28 @@ def write_edqnm(
         ),
     }
     write_window_group(path, "edqnm", Plan(estimates, mesh, name="edqnm").evaluate({}))
+
+
+def write_efficiency(mesh: Mesh, path: Path) -> None:
+    """Write the efficiencies of a window's means to its ``efficiency`` group."""
+    window = read_window_statistic(path)
+    if not all(f"mean/{name}" in window for name in MODE_TO_MODE_NAMES):
+        return
+
+    def mean(name: str) -> Capture:
+        return Capture(name, window[f"mean/{name}"].to(mesh.device))
+
+    efficiencies = {
+        "mode_to_mode": Efficiency(
+            mean("mode_to_mode_transfer"), mean("mode_to_mode_potential")
+        ),
+        "mode_to_shell": Efficiency(
+            mean("mode_to_shell_transfer"), mean("mode_to_shell_potential")
+        ),
+    }
+    write_window_group(
+        path, "efficiency", Plan(efficiencies, mesh, name="efficiency").evaluate({})
+    )
 
 
 def main() -> None:
