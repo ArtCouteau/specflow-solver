@@ -196,7 +196,9 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     integrator = IFRK4(INITIAL, [DiffusionLimiter([closure], DIFFUSION_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
 
-    simulation.run(taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL))
+    simulation.run(
+        taylor_green_with_mean_flow(mesh), INTERVAL, Outputs(tmp_path, INTERVAL)
+    )
 
     written = snapshots(mesh, tmp_path)
     assert written[0].time_step == INITIAL
