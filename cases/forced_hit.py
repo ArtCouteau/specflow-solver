@@ -54,7 +54,11 @@ from specflow.physics.spectra import (
     HelicitySpectrum,
     ReynoldsStressSpectrum,
 )
-from specflow.physics.triads import EdqnmShellToShellTransfer, ShellToShellTransfer
+from specflow.physics.triads import (
+    EdqnmModeToModeTransfer,
+    EdqnmShellToShellTransfer,
+    ShellToShellTransfer,
+)
 from specflow.processing.statistics import (
     read_window_statistic,
     window_statistic,
@@ -93,6 +97,7 @@ PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 BAND_RATIO = 2**0.5
+SAMPLED_WAVENUMBERS = ((4, 0, 0), (8, 0, 0), (16, 0, 0))
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
     "kinetic_energy",
@@ -272,6 +277,9 @@ def build(
     time_series["band_edges"] = Capture(
         "band_edges", torch.tensor(bands, device=mesh.device)
     )
+    time_series["sampled_wavenumbers"] = Capture(
+        "sampled_wavenumbers", torch.tensor(SAMPLED_WAVENUMBERS, device=mesh.device)
+    )
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
@@ -285,9 +293,10 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        names = (*WINDOW, "shell_to_shell_transfer", "band_edges")
-        analyze_window(mesh, output, names, viscosity)
-        write_edqnm(mesh, output / TIME_STATISTICS_NAME, bands, viscosity)
+        extra = ("shell_to_shell_transfer", "band_edges", "sampled_wavenumbers")
+        analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
+        path = output / TIME_STATISTICS_NAME
+        write_edqnm(mesh, path, bands, SAMPLED_WAVENUMBERS, viscosity)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
 
@@ -315,7 +324,11 @@ def analyze_window(
 
 
 def write_edqnm(
-    mesh: Mesh, path: Path, bands: tuple[int, ...], viscosity: float
+    mesh: Mesh,
+    path: Path,
+    bands: tuple[int, ...],
+    wavenumbers: tuple[tuple[int, int, int], ...],
+    viscosity: float,
 ) -> None:
     """Write the EDQNM estimates of a window's mean spectrum to its ``edqnm`` group."""
     window = read_window_statistic(path)
@@ -323,7 +336,12 @@ def write_edqnm(
         "energy_spectrum", window["mean/energy_spectrum"].to(mesh.device)
     )
     estimates = {
-        "shell_to_shell_transfer": EdqnmShellToShellTransfer(spectrum, bands, viscosity)
+        "shell_to_shell_transfer": EdqnmShellToShellTransfer(
+            spectrum, bands, viscosity
+        ),
+        "mode_to_mode_transfer": EdqnmModeToModeTransfer(
+            spectrum, wavenumbers, viscosity
+        ),
     }
     write_window_group(path, "edqnm", Plan(estimates, mesh, name="edqnm").evaluate({}))
 
