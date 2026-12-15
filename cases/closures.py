@@ -26,7 +26,7 @@ class Closure(ABC):
 
 @dataclass(frozen=True)
 class Smagorinsky(Closure):
-    r"""Smagorinsky's closure at the width $\Delta = L / N$, filtered by 2/3."""
+    r"""Smagorinsky's closure at $\Delta = \pi / \kappa_\text{max}$, filtered by 2/3."""
 
     dissipation_name: ClassVar[str] = "residual_dissipation_rate"
     coefficient: float = 0.17
@@ -36,13 +36,13 @@ class Smagorinsky(Closure):
         return StressClosureSmagorinsky(
             velocity=velocity,
             coefficient=self.coefficient,
-            width=mesh.length / mesh.points,
+            width=mesh.length / (TwoThirdsRule.radius * mesh.points),
             filter_spectral=SphericalMask(TwoThirdsRule.radius),
         )
 
     @override
     def description(self) -> str:
         return (
-            f"Smagorinsky coefficient {self.coefficient}, width L / N, "
+            f"Smagorinsky coefficient {self.coefficient}, width pi / kappa_max, "
             "filter the 2/3 mask"
         )
