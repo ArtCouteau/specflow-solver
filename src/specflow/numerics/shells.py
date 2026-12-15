@@ -140,6 +140,8 @@ class BandMask(Operation):
 
 def logarithmic_bands(ratio: float, mesh: Mesh) -> tuple[int, ...]:
     r"""Return the distinct $\mathrm{round}(r^k)$ below the shell count, then it."""
+    if ratio <= 1:
+        raise ValueError(f"ratio must be greater than 1, got {ratio}")
     count = len(_centres(mesh))
     edges: list[int] = []
     power = 0
