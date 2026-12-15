@@ -16,7 +16,9 @@ from specflow.physics.spectra import BudgetSpectrum
 from specflow.physics.triads import (
     EdqnmModeToModeTransfer,
     EdqnmShellToShellTransfer,
+    ModeToModePotential,
     ModeToModeTransfer,
+    ModeToShellPotential,
     ModeToShellTransfer,
     ShellToShellTransfer,
 )
@@ -169,6 +171,34 @@ def test_the_mode_to_mode_transfer_is_antisymmetric(
     backward = planes[1, first[0] % mesh.points, first[1] % mesh.points]
     assert forward.abs() > 1e3 * TOLERANCE
     assert_round_off(forward, -backward, forward)
+
+
+@pytest.mark.parametrize(("dimension", "points"), [(2, POINTS), (3, 16)])
+def test_the_potential_bounds_the_mode_to_mode_transfer(
+    dimension: int, points: int
+) -> None:
+    mesh = Mesh(points, LENGTH, dimension)
+    velocity = Capture("velocity", velocity_spectral(mesh))
+    wavenumbers = SAMPLED[dimension]
+
+    transfer = evaluate(ModeToModeTransfer(velocity, wavenumbers), mesh)
+    potential = evaluate(ModeToModePotential(velocity, wavenumbers), mesh)
+
+    assert potential.abs().max() > 1e3 * TOLERANCE
+    assert (transfer.abs() - potential).max() <= TOLERANCE * potential.max()
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_the_potential_bounds_the_mode_to_shell_transfer(dimension: int) -> None:
+    mesh = Mesh(POINTS, LENGTH, dimension)
+    velocity = Capture("velocity", velocity_spectral(mesh))
+    wavenumbers = SAMPLED[dimension]
+
+    transfer = evaluate(ModeToShellTransfer(velocity, wavenumbers), mesh)
+    potential = evaluate(ModeToShellPotential(velocity, wavenumbers), mesh)
+
+    assert potential.abs().max() > 1e3 * TOLERANCE
+    assert (transfer.abs() - potential).max() <= TOLERANCE * potential.max()
 
 
 def triad_modes() -> dict[tuple[int, int], torch.Tensor]:

@@ -8,7 +8,7 @@ import torch
 
 from specflow.graph.expressions import Composite, Expression, Operation, Stack
 from specflow.mesh import Mesh
-from specflow.numerics.components import Inner, Outer, RealInner
+from specflow.numerics.components import Inner, Outer, RealInner, SquaredNormVector
 from specflow.numerics.dealiasing import QuadraticDealiasing
 from specflow.numerics.elementwise import Conjugate, RealPart
 from specflow.numerics.geometry import ParsevalWeights
@@ -61,7 +61,7 @@ def _transfer_halves(
 
 @dataclass(frozen=True)
 class ModeToModeTransfer(Composite):
-    r"""The transfer $T(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, or the 2D map."""
+    r"""The transfer $T(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, or 2D."""
 
     velocity_spectral: Expression
     wavenumbers: tuple[tuple[int, ...], ...]
@@ -90,6 +90,61 @@ class ModeToShellTransfer(Composite):
         rows: list[Expression] = []
         for wavenumber in self.wavenumbers:
             direct, mirrored = _transfer_halves(self.velocity_spectral, wavenumber)
+            beyond_plane = ParsevalWeights() - 1.0
+            rows.append(ShellTotal(direct + mirrored * beyond_plane))
+        return Stack(tuple(rows), axes_after=1)
+
+
+def _potential_halves(
+    velocity_spectral: Expression, wavenumber: tuple[int, ...], width: float
+) -> tuple[Expression, Expression]:
+    r"""Return $\Phi(\kappa|\kappa')$ and $\Phi(\kappa|-\kappa')$."""
+    energy_spectral = 0.5 * SquaredNormVector(velocity_spectral)
+    mirror = tuple(-n for n in wavenumber)
+    prefactor = 2**1.5 * width * math.sqrt(sum(n * n for n in wavenumber))
+    value = ModeValue(energy_spectral, wavenumber)
+    direct = value * energy_spectral * ConvolutionPartner(energy_spectral, wavenumber)
+    mirrored = value * energy_spectral * ConvolutionPartner(energy_spectral, mirror)
+    return prefactor * direct**0.5, prefactor * mirrored**0.5
+
+
+@dataclass(frozen=True)
+class ModeToModePotential(Composite):
+    r"""The potential $\Phi(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, or 2D."""
+
+    velocity_spectral: Expression
+    wavenumbers: tuple[tuple[int, ...], ...]
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        width = 2 * math.pi / mesh.length
+        rows: list[Expression] = []
+        for wavenumber in self.wavenumbers:
+            direct, mirrored = _potential_halves(
+                self.velocity_spectral, wavenumber, width
+            )
+            if mesh.dimension == 3:
+                rows.append(ZeroPlane(direct))
+            else:
+                rows.append(BothHalves(direct, mirrored))
+        return Stack(tuple(rows), axes_after=2)
+
+
+@dataclass(frozen=True)
+class ModeToShellPotential(Composite):
+    r"""The potential $\Phi(\kappa|m)$, summed over shell $m$."""
+
+    velocity_spectral: Expression
+    wavenumbers: tuple[tuple[int, ...], ...]
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        width = 2 * math.pi / mesh.length
+        rows: list[Expression] = []
+        for wavenumber in self.wavenumbers:
+            direct, mirrored = _potential_halves(
+                self.velocity_spectral, wavenumber, width
+            )
             beyond_plane = ParsevalWeights() - 1.0
             rows.append(ShellTotal(direct + mirrored * beyond_plane))
         return Stack(tuple(rows), axes_after=1)
