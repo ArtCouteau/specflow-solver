@@ -446,6 +446,7 @@ def main() -> None:
         case.resume()
     else:
         case.run()
+    case.analyze()
 
     peak_time, peak_dissipation = series_peak(output, "dissipation_rate")
     logger.info(f"peak dissipation {peak_dissipation:.5g} at t = {peak_time:.4g}")
