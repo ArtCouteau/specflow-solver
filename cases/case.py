@@ -24,11 +24,12 @@ class Case:
     end: float
     reference: Path | None = None
     analysis: Callable[[], None] = no_analysis
+    start: float = 0.0
 
     def run(self, end: float | None = None) -> None:
         """Run the case from its initial state up to ``end``, by default its end."""
         self.simulation.run(
-            self.initial(), self.end if end is None else end, self.outputs
+            self.initial(), self.end if end is None else end, self.outputs, self.start
         )
 
     def resume(self, end: float | None = None) -> None:
