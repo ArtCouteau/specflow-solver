@@ -30,4 +30,6 @@ The conventions of the math in Specflow's glossary, ADRs, issues and docstrings.
 
 - Shell $m$ holds the wavenumbers with $\mathrm{round}(|n|) = m$, centred on $\kappa_m = m \, \Delta\kappa$ with $\Delta\kappa = 2 \pi / L$; shell 0 holds the mean alone.
 - A spectrum is a density in $\kappa$: the spectrum of a quantity whose mean is $\sum_n Q(n)$ is $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} Q(n)$ at $\kappa_m$, so that its sum over the shells times $\Delta\kappa$ is the mean.
+- A band $K$ is a range of whole shells $m_K \le m < m_{K+1}$, indexed by a capital letter, and $u^K$ is the field restricted to its shells: band labels are superscripts, since subscripts are components.
+- A transfer $T(K|Q)$ is the rate at which band $K$ receives from band $Q$, positive when $K$ gains, and $P$ is kept for the band that advects; $T(\kappa_m|Q)$ is its density at shell $m$, as a spectrum is.
 - A flux at a shell is the rate at which a quantity leaves the ball of shells $0, \dots, m$, through its edge at $(m + \tfrac12) \, \Delta\kappa$; it is positive outward.
