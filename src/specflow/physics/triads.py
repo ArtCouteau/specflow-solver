@@ -1,4 +1,4 @@
-"""Triadic transfers of energy between bands of shells."""
+"""Triadic transfers of energy between modes and between bands of shells."""
 
 import math
 from dataclasses import dataclass
@@ -8,10 +8,18 @@ import torch
 
 from specflow.graph.expressions import Composite, Expression, Operation, Stack
 from specflow.mesh import Mesh
-from specflow.numerics.components import Outer, RealInner
+from specflow.numerics.components import Inner, Outer, RealInner
 from specflow.numerics.dealiasing import QuadraticDealiasing
-from specflow.numerics.shells import BandMask, ShellSum
-from specflow.numerics.spectral import Divergence
+from specflow.numerics.elementwise import Conjugate, RealPart
+from specflow.numerics.geometry import ParsevalWeights
+from specflow.numerics.shells import BandMask, ShellSum, ShellTotal
+from specflow.numerics.spectral import (
+    BothHalves,
+    ConvolutionPartner,
+    Divergence,
+    ModeValue,
+    ZeroPlane,
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,57 @@ class ShellToShellTransfer(Composite):
             rows.append(
                 ShellSum(RealInner(self.velocity_spectral, -Divergence(flux_spectral)))
             )
+        return Stack(tuple(rows), axes_after=1)
+
+
+def _transfer_halves(
+    velocity_spectral: Expression, wavenumber: tuple[int, ...]
+) -> tuple[Expression, Expression]:
+    r"""Return $T(\kappa|\kappa')$ and $T(\kappa|-\kappa')$ at each stored $\kappa'$."""
+    mirror = tuple(-n for n in wavenumber)
+    value = ModeValue(velocity_spectral, wavenumber)
+    direct = Inner(Conjugate(value), velocity_spectral) * Divergence(
+        ConvolutionPartner(velocity_spectral, wavenumber)
+    )
+    mirrored = Inner(value, velocity_spectral) * Divergence(
+        ConvolutionPartner(velocity_spectral, mirror)
+    )
+    return -RealPart(direct), -RealPart(mirrored)
+
+
+@dataclass(frozen=True)
+class ModeToModeTransfer(Composite):
+    r"""The transfer $T(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, or the 2D map."""
+
+    velocity_spectral: Expression
+    wavenumbers: tuple[tuple[int, ...], ...]
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        rows: list[Expression] = []
+        for wavenumber in self.wavenumbers:
+            direct, mirrored = _transfer_halves(self.velocity_spectral, wavenumber)
+            if mesh.dimension == 3:
+                rows.append(ZeroPlane(direct))
+            else:
+                rows.append(BothHalves(direct, mirrored))
+        return Stack(tuple(rows), axes_after=2)
+
+
+@dataclass(frozen=True)
+class ModeToShellTransfer(Composite):
+    r"""The transfer $T(\kappa|m)$, the sum of $T(\kappa|\kappa')$ over shell $m$."""
+
+    velocity_spectral: Expression
+    wavenumbers: tuple[tuple[int, ...], ...]
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        rows: list[Expression] = []
+        for wavenumber in self.wavenumbers:
+            direct, mirrored = _transfer_halves(self.velocity_spectral, wavenumber)
+            beyond_plane = ParsevalWeights() - 1.0
+            rows.append(ShellTotal(direct + mirrored * beyond_plane))
         return Stack(tuple(rows), axes_after=1)
 
 

@@ -51,6 +51,12 @@ class Decomposition(ABC):
         """Return the sum over the spatial axes of the values in each bin."""
 
     @abstractmethod
+    def convolution_partner(
+        self, field_spectral: torch.Tensor, wavenumber: tuple[int, ...]
+    ) -> torch.Tensor:
+        """Return $f(n - n')$ at each local $n'$, for the integer wavevector $n$."""
+
+    @abstractmethod
     def gather(self, field_spectral: torch.Tensor) -> torch.Tensor:
         """Return the full field on rank 0, from the local part on each rank."""
 
@@ -119,6 +125,28 @@ class SerialDecomposition(Decomposition):
         return totals.scatter_add_(
             -1, index.reshape(*leading, -1), field.reshape(*leading, -1)
         )
+
+    @override
+    def convolution_partner(
+        self, field_spectral: torch.Tensor, wavenumber: tuple[int, ...]
+    ) -> torch.Tensor:
+        device = field_spectral.device
+        line = torch.arange(self.points, device=device)
+        line = (line + self.points // 2) % self.points - self.points // 2
+        axes = (self.dimension - 1) * [line]
+        axes.append(torch.arange(self.points // 2 + 1, device=device))
+        grid = torch.meshgrid(*axes, indexing="ij")
+        partners = [n - local for n, local in zip(wavenumber, grid, strict=True)]
+        inside = torch.ones_like(partners[0], dtype=torch.bool)
+        for partner in partners:
+            inside &= partner.abs() < self.points // 2
+        mirrored = partners[-1] < 0
+        sign = 1 - 2 * mirrored.to(torch.int64)
+        index = [(sign * partner) % self.points for partner in partners[:-1]]
+        index.append((sign * partners[-1]).where(inside, 0))
+        values = field_spectral[(..., *index)]
+        values = torch.where(mirrored, values.conj_physical(), values)
+        return values.where(inside, 0)
 
     @override
     def gather(self, field_spectral: torch.Tensor) -> torch.Tensor:

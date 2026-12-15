@@ -58,6 +58,23 @@ class ShellSum(ComponentwiseReduction):
 
 
 @dataclass(frozen=True)
+class ShellTotal(ComponentwiseReduction):
+    r"""The sum $\sum_{\mathrm{round}(|n|) = m} f(n)$ over the local modes."""
+
+    field_spectral: Expression
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        return mesh.decomposition.binned_sum(
+            field_spectral, _indices(mesh), len(_centres(mesh))
+        )
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return 1
+
+
+@dataclass(frozen=True)
 class ShellIntegral(Operation):
     r"""The shell integral $\sum_m B(\kappa_m) \, \Delta\kappa$ of a spectrum."""
 

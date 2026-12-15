@@ -226,3 +226,78 @@ class Plane(ComponentwiseReduction):
     @override
     def axes_after(self, mesh: Mesh) -> int:
         return mesh.dimension - 1
+
+
+@dataclass(frozen=True)
+class ConvolutionPartner(ComponentwiseOperation):
+    """The partner $f(n - n')$ of a spectral field at each local $n'$, for $n$."""
+
+    field_spectral: Expression
+    wavenumber: tuple[int, ...]
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        return mesh.decomposition.convolution_partner(field_spectral, self.wavenumber)
+
+
+@dataclass(frozen=True)
+class ModeValue(ComponentwiseReduction):
+    """The coefficient $f(n)$ of a spectral field at the integer wavevector $n$."""
+
+    field_spectral: Expression
+    wavenumber: tuple[int, ...]
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        mirrored = self.wavenumber[-1] < 0
+        stored = [-n if mirrored else n for n in self.wavenumber]
+        target = torch.tensor(stored, device=mesh.device)
+        target = target.view(-1, *[1] * mesh.dimension)
+        mask = (mesh.integer_wavenumbers == target).all(dim=0)
+        value = mesh.decomposition.sum(field_spectral * mask)
+        return value.conj_physical() if mirrored else value
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return 0
+
+
+@dataclass(frozen=True)
+class ZeroPlane(ComponentwiseReduction):
+    """The plane $n_3 = 0$ of a 3D spectral field, over every $n_1, n_2$, on rank 0."""
+
+    field_spectral: Expression
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        return mesh.decomposition.gather(field_spectral)[..., 0].clone()
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return 2
+
+
+@dataclass(frozen=True)
+class BothHalves(ComponentwiseReduction):
+    """The 2D field at every $n$, from its values at $n$ and $-n$ on one half."""
+
+    direct_spectral: Expression
+    mirrored_spectral: Expression
+
+    @override
+    def compute(
+        self,
+        mesh: Mesh,
+        direct_spectral: torch.Tensor,
+        mirrored_spectral: torch.Tensor,
+    ) -> torch.Tensor:
+        half = mesh.points // 2
+        direct = mesh.decomposition.gather(direct_spectral)
+        mirrored = mesh.decomposition.gather(mirrored_spectral)
+        reflection = -torch.arange(mesh.points, device=direct.device) % mesh.points
+        mirrored = mirrored[..., reflection, 1:half].flip(-1)
+        return torch.cat([direct, mirrored], dim=-1)
+
+    @override
+    def axes_after(self, mesh: Mesh) -> int:
+        return 2
