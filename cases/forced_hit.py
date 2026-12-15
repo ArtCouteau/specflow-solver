@@ -6,13 +6,14 @@ import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import h5py
 import torch
 
 from case import Case
 from specflow.equation import Equation
 from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
-from specflow.graph.plan import evaluate
+from specflow.graph.plan import Plan, evaluate
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -54,8 +55,16 @@ from specflow.physics.spectra import (
     HelicitySpectrum,
     ReynoldsStressSpectrum,
 )
-from specflow.physics.triads import ShellToShellTransfer
-from specflow.processing.statistics import read_window_statistic, window_statistic
+from specflow.physics.triads import (
+    EdqnmModeToModeTransfer,
+    EdqnmShellToShellTransfer,
+    ShellToShellTransfer,
+)
+from specflow.processing.statistics import (
+    read_window_statistic,
+    window_statistic,
+    write_window_group,
+)
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
@@ -84,11 +93,13 @@ WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
 TIME_SERIES = "time_series"
+LABELS = ("band_edges", "sampled_wavenumbers")
 PLANES = "planes"
 PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
 BAND_RATIO = 2**0.5
+SAMPLED_WAVENUMBERS = ((4, 0, 0), (8, 0, 0), (16, 0, 0))
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
     "kinetic_energy",
@@ -201,12 +212,7 @@ def planes(state: State, viscosity: float) -> dict[str, Expression]:
 def log_window(
     mesh: Mesh, path: Path, viscosity: float, closure_dissipation: str | None = None
 ) -> None:
-    r"""Log the energy balance, scales and derivative skewness of a window.
-
-    The total dissipation, which sets the balance, $Re_\lambda$ and
-    $\kappa_\text{max} \eta$, is the molecular dissipation plus, when
-    ``closure_dissipation`` names one, the closure's dissipation rate.
-    """
+    """Write the scales of a window to its ``scales`` group and log the window."""
     window = {
         name: value.to(mesh.device)
         for name, value in read_window_statistic(path).items()
@@ -227,6 +233,15 @@ def log_window(
     )
     moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
     skewness = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)[2]
+    write_window_group(
+        path,
+        "scales",
+        {
+            "taylor_reynolds_number": reynolds,
+            "resolution": resolution,
+            "longitudinal_derivative_skewness": skewness,
+        },
+    )
     shares = ", ".join(
         f"{name} {mean.item():.5g} +- {error.item():.2g}"
         for name, (mean, error) in zip(parts, dissipations, strict=True)
@@ -262,11 +277,15 @@ def build(
     state = simulation.state
     time_series = requests(state, equation, budget_terms, viscosity)
     bands = logarithmic_bands(BAND_RATIO, mesh)
+    wavenumbers = resolved_wavenumbers(mesh.points)
     time_series["shell_to_shell_transfer"] = ShellToShellTransfer(
         state[VELOCITY], bands, DEALIASING
     )
     time_series["band_edges"] = Capture(
         "band_edges", torch.tensor(bands, device=mesh.device)
+    )
+    time_series["sampled_wavenumbers"] = Capture(
+        "sampled_wavenumbers", torch.tensor(wavenumbers, device=mesh.device)
     )
     outputs = Outputs(
         output,
@@ -281,9 +300,28 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        analyze_window(mesh, output, (*WINDOW, "shell_to_shell_transfer"), viscosity)
+        labels = held_names(output / f"{TIME_SERIES}.h5", LABELS)
+        extra = ("shell_to_shell_transfer", *labels)
+        analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
+        path = output / TIME_STATISTICS_NAME
+        write_edqnm(mesh, path, bands, wavenumbers, viscosity)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
+
+
+def resolved_wavenumbers(points: int) -> tuple[tuple[int, int, int], ...]:
+    """Return the sampled wavenumbers below Nyquist on ``points`` points."""
+    return tuple(
+        wavenumber
+        for wavenumber in SAMPLED_WAVENUMBERS
+        if all(2 * abs(n) < points for n in wavenumber)
+    )
+
+
+def held_names(path: Path, names: Sequence[str]) -> tuple[str, ...]:
+    """Return those of ``names`` the time-series file at ``path`` holds."""
+    with h5py.File(path, "r") as series:
+        return tuple(name for name in names if name in series)
 
 
 def analyze_window(
@@ -306,6 +344,29 @@ def analyze_window(
             block_length=BLOCK_LENGTH,
         )
     log_window(mesh, statistics, viscosity, closure_dissipation)
+
+
+def write_edqnm(
+    mesh: Mesh,
+    path: Path,
+    bands: tuple[int, ...],
+    wavenumbers: tuple[tuple[int, int, int], ...],
+    viscosity: float,
+) -> None:
+    """Write the EDQNM estimates of a window's mean spectrum to its ``edqnm`` group."""
+    window = read_window_statistic(path)
+    spectrum = Capture(
+        "energy_spectrum", window["mean/energy_spectrum"].to(mesh.device)
+    )
+    estimates = {
+        "shell_to_shell_transfer": EdqnmShellToShellTransfer(
+            spectrum, bands, viscosity
+        ),
+        "mode_to_mode_transfer": EdqnmModeToModeTransfer(
+            spectrum, wavenumbers, viscosity
+        ),
+    }
+    write_window_group(path, "edqnm", Plan(estimates, mesh, name="edqnm").evaluate({}))
 
 
 def main() -> None:

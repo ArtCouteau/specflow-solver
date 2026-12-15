@@ -9,10 +9,14 @@ from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import PhaseShift, QuadraticDealiasing, TwoThirdsRule
-from specflow.numerics.shells import logarithmic_bands
+from specflow.numerics.shells import ShellWavenumbers, logarithmic_bands
 from specflow.numerics.spectral import Project
 from specflow.physics.spectra import BudgetSpectrum
-from specflow.physics.triads import ShellToShellTransfer
+from specflow.physics.triads import (
+    EdqnmModeToModeTransfer,
+    EdqnmShellToShellTransfer,
+    ShellToShellTransfer,
+)
 from specflow.terms import AdvectionDivergenceFormVector, AdvectionRotationalFormVector
 from specflow.terms.advection import Advection
 
@@ -20,6 +24,7 @@ POINTS = 12
 LENGTH = 3.0
 TOLERANCE = 1e-14
 RATIO = 2**0.5
+VISCOSITY = 0.05
 
 
 def velocity_spectral(mesh: Mesh) -> torch.Tensor:
@@ -163,3 +168,105 @@ def test_the_transfer_of_one_triad_is_its_direct_sum_over_the_modes() -> None:
     expected = triad_transfer(mesh, modes, bands)
     assert expected.abs().max() > 0.01
     assert_round_off(matrix, expected, expected)
+
+
+def edqnm_transfer(
+    mesh: Mesh, spectrum: torch.Tensor, bands: tuple[int, ...]
+) -> torch.Tensor:
+    estimate = EdqnmShellToShellTransfer(
+        Capture("spectrum", spectrum), bands, VISCOSITY
+    )
+    return Plan({"estimate": estimate}, mesh, name="edqnm").evaluate({})["estimate"]
+
+
+def test_the_edqnm_band_to_band_transfer_is_antisymmetric() -> None:
+    mesh = Mesh(32, LENGTH, 3)
+    bands = logarithmic_bands(RATIO, mesh)
+    shells = evaluate(ShellWavenumbers(), mesh).numel()
+    generator = torch.Generator().manual_seed(0)
+    spectrum = torch.rand(shells, generator=generator, dtype=torch.float64) + 0.1
+
+    transfer = edqnm_transfer(mesh, spectrum, bands)
+
+    matrix = band_matrix(transfer, bands)
+    assert bands[:4] == (1, 2, 3, 4)
+    assert matrix.abs().max() > 1e3 * TOLERANCE
+    assert_round_off(matrix, -matrix.T, matrix)
+
+
+def test_the_edqnm_transfer_vanishes_at_equipartition() -> None:
+    mesh = Mesh(32, LENGTH, 3)
+    bands = logarithmic_bands(RATIO, mesh)
+    spectrum = evaluate(ShellWavenumbers(), mesh).square()
+
+    transfer = edqnm_transfer(mesh, spectrum, bands)
+
+    assert torch.equal(transfer, torch.zeros_like(transfer))
+
+
+def one_shell_transfer(mesh: Mesh, shell: int, energy: float, receiver: int) -> float:
+    width = shell_width(mesh)
+    k, s = receiver * width, shell * width
+    x = (s**2 + s**2 - k**2) / (2 * s * s)
+    y = (k**2 + s**2 - s**2) / (2 * k * s)
+    z = (k**2 + s**2 - s**2) / (2 * k * s)
+    b = s / k * (x * y + z**3)
+
+    def eta(wavenumber: float, spectrum: float) -> float:
+        damping = 0.31
+        return VISCOSITY * wavenumber**2 + damping * (wavenumber**3 * spectrum) ** 0.5
+
+    theta = 1 / (eta(k, 0.0) + 2 * eta(s, energy))
+    return width**2 * theta * k / s**2 * b * energy**2 * k**2
+
+
+def test_the_edqnm_transfer_from_one_shell_has_its_closed_form() -> None:
+    mesh = Mesh(32, LENGTH, 3)
+    shells = evaluate(ShellWavenumbers(), mesh).numel()
+    bands = tuple(range(1, shells + 1))
+    shell, energy = 5, 1.7
+    spectrum = torch.zeros(shells, dtype=torch.float64)
+    spectrum[shell] = energy
+
+    transfer = edqnm_transfer(mesh, spectrum, bands)
+
+    expected = torch.zeros(shells, dtype=torch.float64)
+    for receiver in range(1, 2 * shell + 1):
+        if receiver != shell:
+            expected[receiver] = one_shell_transfer(mesh, shell, energy, receiver)
+    assert (expected[1:shell] > 0).all()
+    assert (expected[shell + 1 : 2 * shell] > 0).all()
+    assert_round_off(transfer[shell - 1], expected, expected)
+
+
+def edqnm_planes(
+    mesh: Mesh, spectrum: torch.Tensor, wavenumbers: tuple[tuple[int, int, int], ...]
+) -> torch.Tensor:
+    estimate = EdqnmModeToModeTransfer(
+        Capture("spectrum", spectrum), wavenumbers, VISCOSITY
+    )
+    return Plan({"estimate": estimate}, mesh, name="edqnm").evaluate({})["estimate"]
+
+
+def test_the_edqnm_mode_to_mode_transfer_vanishes_at_equipartition() -> None:
+    mesh = Mesh(16, LENGTH, 3)
+    spectrum = evaluate(ShellWavenumbers(), mesh).square()
+
+    planes = edqnm_planes(mesh, spectrum, ((4, 0, 0), (3, -2, 0), (5, 5, 0)))
+
+    assert torch.equal(planes, torch.zeros_like(planes))
+
+
+def test_the_edqnm_mode_to_mode_transfer_is_antisymmetric() -> None:
+    mesh = Mesh(16, LENGTH, 3)
+    shells = evaluate(ShellWavenumbers(), mesh).numel()
+    generator = torch.Generator().manual_seed(0)
+    spectrum = torch.rand(shells, generator=generator, dtype=torch.float64) + 0.1
+    first, second = (3, 1, 0), (-2, 4, 0)
+
+    planes = edqnm_planes(mesh, spectrum, (first, second))
+
+    forward = planes[0, second[0] % mesh.points, second[1] % mesh.points]
+    backward = planes[1, first[0] % mesh.points, first[1] % mesh.points]
+    assert forward.abs() > 1e3 * TOLERANCE
+    assert_round_off(forward, -backward, forward)

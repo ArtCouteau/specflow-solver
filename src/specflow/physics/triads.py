@@ -1,9 +1,12 @@
 """Triadic transfers of energy between bands of shells."""
 
+import math
 from dataclasses import dataclass
 from typing import override
 
-from specflow.graph.expressions import Composite, Expression, Stack
+import torch
+
+from specflow.graph.expressions import Composite, Expression, Operation, Stack
 from specflow.mesh import Mesh
 from specflow.numerics.components import Outer, RealInner
 from specflow.numerics.dealiasing import QuadraticDealiasing
@@ -31,3 +34,121 @@ class ShellToShellTransfer(Composite):
                 ShellSum(RealInner(self.velocity_spectral, -Divergence(flux_spectral)))
             )
         return Stack(tuple(rows), axes_after=1)
+
+
+def _rates(
+    wavenumbers: torch.Tensor, spectrum: torch.Tensor, viscosity: float, damping: float
+) -> torch.Tensor:
+    r"""Return the damping rates $\eta = \nu \kappa^2 + \lambda [\kappa^3 E]^{1/2}$."""
+    rates = (wavenumbers**3 * spectrum).sqrt_().mul_(damping)
+    return rates.add_(viscosity * wavenumbers.square())
+
+
+def _cosine(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
+    r"""Return the cosine $(a^2 + b^2 - c^2) / (2 a b)$ of the angle facing $c$."""
+    return (a**2 + b**2 - c**2) / (2 * a * b)
+
+
+def _kernel(
+    sides: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    spectra: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    rates: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    cosines: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+) -> torch.Tensor:
+    r"""Return $S = \theta_{kpq} \frac{xy + z^3}{q} E(q) [k^2 E(p) - p^2 E(k)]$."""
+    k, p, q = sides
+    energy_k, energy_p, energy_q = spectra
+    x, y, z = cosines
+    relaxation = 1 / (rates[0] + rates[1] + rates[2])
+    bracket = k**2 * energy_p - p**2 * energy_k
+    return relaxation * ((x * y + z**3) / q) * energy_q * bracket
+
+
+@dataclass(frozen=True)
+class EdqnmShellToShellTransfer(Operation):
+    r"""The EDQNM estimate $\Delta\kappa^2 \sum_{p \in Q} \sum_q S(\kappa_m, p, q)$."""
+
+    spectrum: Expression
+    bands: tuple[int, ...]
+    viscosity: float
+    damping: float = 0.31
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        width = 2 * math.pi / mesh.length
+        shells = spectrum.shape[-1]
+        wavenumbers = torch.arange(
+            shells, dtype=spectrum.dtype, device=spectrum.device
+        ).mul_(width)
+        rates = _rates(wavenumbers, spectrum, self.viscosity, self.damping)
+        indices = torch.arange(shells, device=spectrum.device)
+        receivers, mediators = indices[:, None], indices[None, :]
+        k, q = wavenumbers[:, None], wavenumbers[None, :]
+        rows: list[torch.Tensor] = []
+        for lower, upper in zip(self.bands[:-1], self.bands[1:], strict=True):
+            row = torch.zeros_like(spectrum)
+            for giver in range(lower, upper):
+                p = wavenumbers[giver]
+                inside = (
+                    (receivers >= 1)
+                    & (mediators >= 1)
+                    & (mediators >= (receivers - giver).abs())
+                    & (mediators <= receivers + giver)
+                )
+                kernel = _kernel(
+                    (k, p, q),
+                    (spectrum[:, None], spectrum[giver], spectrum[None, :]),
+                    (rates[:, None], rates[giver], rates[None, :]),
+                    (_cosine(p, q, k), _cosine(k, q, p), _cosine(k, p, q)),
+                )
+                row += kernel.where(inside, 0.0).sum(-1)
+            rows.append(row.mul_(width**2))
+        return torch.stack(rows)
+
+
+@dataclass(frozen=True)
+class EdqnmModeToModeTransfer(Operation):
+    r"""The EDQNM $H(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, per $\kappa$."""
+
+    spectrum: Expression
+    wavenumbers: tuple[tuple[int, int, int], ...]
+    viscosity: float
+    damping: float = 0.31
+
+    @override
+    def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
+        width = 2 * math.pi / mesh.length
+        shells = spectrum.shape[-1]
+        centres = torch.arange(
+            shells, dtype=spectrum.dtype, device=spectrum.device
+        ).mul_(width)
+        rates = _rates(centres, spectrum, self.viscosity, self.damping)
+        line = torch.arange(mesh.points, device=spectrum.device)
+        line = (line + mesh.points // 2) % mesh.points - mesh.points // 2
+        first, second = torch.meshgrid(line, line, indexing="ij")
+        partners = torch.stack([first, second, torch.zeros_like(first)])
+        sampled = torch.tensor(self.wavenumbers, device=spectrum.device)
+        sampled = sampled[:, :, None, None]
+        norms = tuple(
+            vector.square().sum(-3).to(spectrum.dtype).sqrt_()
+            for vector in (sampled, partners, sampled - partners)
+        )
+        indices = tuple(norm.round().to(torch.int64) for norm in norms)
+        inside = torch.ones_like(norms[2], dtype=torch.bool)
+        for index in indices:
+            inside = inside & (index >= 1) & (index < shells)
+        indices = tuple(index.clamp(max=shells - 1) for index in indices)
+        k, p, q = (centres[index] for index in indices)
+        exact_k, exact_p, exact_q = norms
+        kernel = _kernel(
+            (k, p, q),
+            (spectrum[indices[0]], spectrum[indices[1]], spectrum[indices[2]]),
+            (rates[indices[0]], rates[indices[1]], rates[indices[2]]),
+            (
+                _cosine(exact_p, exact_q, exact_k),
+                _cosine(exact_k, exact_q, exact_p),
+                _cosine(exact_k, exact_p, exact_q),
+            ),
+        )
+        rate = kernel * width**6 / (8 * math.pi**2 * k * p * q)
+        return rate.where(inside, 0.0)
