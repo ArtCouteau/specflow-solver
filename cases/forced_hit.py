@@ -24,6 +24,7 @@ from specflow.numerics.shells import (
     ShellIntegral,
     ShellWavenumbers,
     SpectralFlux,
+    logarithmic_bands,
 )
 from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
 from specflow.physics import flows
@@ -53,6 +54,7 @@ from specflow.physics.spectra import (
     HelicitySpectrum,
     ReynoldsStressSpectrum,
 )
+from specflow.physics.triads import ShellToShellTransfer
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
 from specflow.terms import (
@@ -86,6 +88,7 @@ PLANES = "planes"
 PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
 DERIVATIVE_BINS = 200
+BAND_RATIO = 2**0.5
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
     "kinetic_energy",
@@ -258,6 +261,13 @@ def build(
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     time_series = requests(state, equation, budget_terms, viscosity)
+    bands = logarithmic_bands(BAND_RATIO, mesh)
+    time_series["shell_to_shell_transfer"] = ShellToShellTransfer(
+        state[VELOCITY], bands, DEALIASING
+    )
+    time_series["band_edges"] = Capture(
+        "band_edges", torch.tensor(bands, device=mesh.device)
+    )
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
@@ -271,7 +281,7 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        analyze_window(mesh, output, WINDOW, viscosity)
+        analyze_window(mesh, output, (*WINDOW, "shell_to_shell_transfer"), viscosity)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
 

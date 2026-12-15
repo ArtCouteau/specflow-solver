@@ -1,0 +1,165 @@
+import math
+
+import pytest
+import torch
+
+from specflow.equation import Equation
+from specflow.graph.expressions import Capture
+from specflow.graph.plan import Plan, evaluate
+from specflow.graph.state import State
+from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import PhaseShift, QuadraticDealiasing, TwoThirdsRule
+from specflow.numerics.shells import logarithmic_bands
+from specflow.numerics.spectral import Project
+from specflow.physics.spectra import BudgetSpectrum
+from specflow.physics.triads import ShellToShellTransfer
+from specflow.terms import AdvectionDivergenceFormVector, AdvectionRotationalFormVector
+from specflow.terms.advection import Advection
+
+POINTS = 12
+LENGTH = 3.0
+TOLERANCE = 1e-14
+RATIO = 2**0.5
+
+
+def velocity_spectral(mesh: Mesh) -> torch.Tensor:
+    generator = torch.Generator().manual_seed(0)
+    shape = (mesh.dimension, *mesh.physical_shape)
+    field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
+    field_spectral = mesh.decomposition.to_spectral(field_physical)
+    field_spectral.mul_(mesh.integer_wavenumbers_squared < (mesh.points / 3) ** 2)
+    return evaluate(Project(Capture("field", field_spectral)), mesh)
+
+
+def shell_width(mesh: Mesh) -> float:
+    return 2 * math.pi / mesh.length
+
+
+def band_matrix(transfer: torch.Tensor, bands: tuple[int, ...]) -> torch.Tensor:
+    rows = [
+        transfer[:, lower:upper].sum(-1)
+        for lower, upper in zip(bands[:-1], bands[1:], strict=True)
+    ]
+    return torch.stack(rows)
+
+
+def assert_round_off(
+    actual: torch.Tensor, expected: torch.Tensor, scale: torch.Tensor
+) -> None:
+    atol = TOLERANCE * max(float(scale.abs().max().item()), 1.0)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=atol)
+
+
+def advection(form: str, dealiasing: type[QuadraticDealiasing]) -> Advection:
+    if form == "divergence":
+        return AdvectionDivergenceFormVector(
+            dealiasing, variable="velocity", velocity="velocity"
+        )
+    return AdvectionRotationalFormVector(dealiasing, velocity="velocity")
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+@pytest.mark.parametrize("dealiasing", [TwoThirdsRule, PhaseShift])
+@pytest.mark.parametrize("form", ["divergence", "rotational"])
+def test_the_transfer_summed_over_the_giving_bands_is_the_advection_budget(
+    dimension: int, dealiasing: type[QuadraticDealiasing], form: str
+) -> None:
+    mesh = Mesh(POINTS, LENGTH, dimension)
+    bands = logarithmic_bands(RATIO, mesh)
+    state = State(mesh, ["velocity"])
+    velocity = state["velocity"]
+    term = advection(form, dealiasing)
+    equation = Equation("velocity", [term], projection=Project)
+    requests = {
+        "transfer": ShellToShellTransfer(velocity, bands, dealiasing),
+        "budget": BudgetSpectrum(
+            velocity, equation.contribution(term, state, state["time"])
+        ),
+    }
+    values = state.populate({"velocity": velocity_spectral(mesh)}, 0.0)
+
+    results = Plan(requests, mesh, name="transfer").evaluate(values)
+
+    transfer, budget = results["transfer"], results["budget"]
+    assert transfer.shape == (len(bands) - 1, *budget.shape)
+    assert budget.abs().max() > 1e3 * TOLERANCE
+    assert_round_off(transfer.sum(0), budget, budget)
+
+
+@pytest.mark.parametrize(
+    ("dimension", "points", "edges"),
+    [
+        (2, POINTS, (1, 2, 3, 4, 6, 8, 9)),
+        (3, 64, (1, 2, 3, 4, 6, 8, 11, 16, 23, 32, 45, 56)),
+    ],
+)
+def test_the_band_to_band_transfer_is_antisymmetric(
+    dimension: int, points: int, edges: tuple[int, ...]
+) -> None:
+    mesh = Mesh(points, LENGTH, dimension)
+    bands = logarithmic_bands(RATIO, mesh)
+    velocity = Capture("velocity", velocity_spectral(mesh))
+
+    transfer = evaluate(ShellToShellTransfer(velocity, bands, TwoThirdsRule), mesh)
+
+    matrix = band_matrix(transfer, bands)
+    assert bands == edges
+    assert matrix.abs().max() > 1e3 * TOLERANCE
+    assert transfer[:, 0].abs().max() <= TOLERANCE * matrix.abs().max()
+    assert_round_off(matrix, -matrix.T, matrix)
+
+
+def triad_modes() -> dict[tuple[int, int], torch.Tensor]:
+    amplitudes = {(1, 0): 0.8 + 0.3j, (1, 2): -0.5 + 0.6j, (-2, -2): 0.4 - 0.7j}
+    modes: dict[tuple[int, int], torch.Tensor] = {}
+    for (n_x, n_y), amplitude in amplitudes.items():
+        direction = torch.tensor([-n_y, n_x], dtype=torch.complex128)
+        coefficients = amplitude * direction / math.hypot(n_x, n_y)
+        modes[(n_x, n_y)] = coefficients
+        modes[(-n_x, -n_y)] = coefficients.conj()
+    return modes
+
+
+def triad_velocity(
+    mesh: Mesh, modes: dict[tuple[int, int], torch.Tensor]
+) -> torch.Tensor:
+    x, y = mesh.coordinates() * shell_width(mesh)
+    velocity_physical = torch.zeros((2, *mesh.physical_shape), dtype=torch.complex128)
+    for (n_x, n_y), coefficients in modes.items():
+        wave = torch.exp(1j * (n_x * x + n_y * y))
+        velocity_physical += coefficients[:, None, None] * wave
+    return mesh.decomposition.to_spectral(velocity_physical.real.contiguous())
+
+
+def triad_transfer(
+    mesh: Mesh, modes: dict[tuple[int, int], torch.Tensor], bands: tuple[int, ...]
+) -> torch.Tensor:
+    def band(n: tuple[int, int]) -> int:
+        return bands.index(round(math.hypot(*n)))
+
+    count = len(bands) - 1
+    expected = torch.zeros((count, count), dtype=torch.float64)
+    for k, u_k in modes.items():
+        for q, u_q in modes.items():
+            p = (k[0] - q[0], k[1] - q[1])
+            if p not in modes:
+                continue
+            wavenumbers_q = torch.tensor(q, dtype=torch.complex128) * shell_width(mesh)
+            advecting = (modes[p] * 1j * wavenumbers_q).sum()
+            product = (u_k.conj() * advecting * u_q).sum()
+            expected[band(k), band(q)] -= product.real
+    return expected
+
+
+def test_the_transfer_of_one_triad_is_its_direct_sum_over_the_modes() -> None:
+    mesh = Mesh(POINTS, LENGTH, 2)
+    bands = (1, 2, 3, 4)
+    modes = triad_modes()
+    velocity = Capture("velocity", triad_velocity(mesh, modes))
+
+    transfer = evaluate(ShellToShellTransfer(velocity, bands, TwoThirdsRule), mesh)
+
+    matrix = band_matrix(transfer, bands) * shell_width(mesh)
+    expected = triad_transfer(mesh, modes, bands)
+    assert expected.abs().max() > 0.01
+    assert_round_off(matrix, expected, expected)

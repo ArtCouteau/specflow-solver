@@ -123,3 +123,30 @@ class ShellBroadcast(Operation):
     @override
     def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
         return spectrum[..., _indices(mesh)]
+
+
+@dataclass(frozen=True)
+class BandMask(Operation):
+    r"""The mask of the modes in the shells $\mathrm{lower} \le m < \mathrm{upper}$."""
+
+    lower: int
+    upper: int
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        indices = _indices(mesh)
+        return ((indices >= self.lower) & (indices < self.upper)).to(mesh.dtype)
+
+
+def logarithmic_bands(ratio: float, mesh: Mesh) -> tuple[int, ...]:
+    r"""Return the distinct $\mathrm{round}(r^k)$ below the shell count, then it."""
+    if ratio <= 1:
+        raise ValueError(f"ratio must be greater than 1, got {ratio}")
+    count = len(_centres(mesh))
+    edges: list[int] = []
+    power = 0
+    while (edge := round(ratio**power)) < count:
+        if edge not in edges:
+            edges.append(edge)
+        power += 1
+    return (*edges, count)
