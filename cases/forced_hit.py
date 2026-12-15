@@ -12,7 +12,7 @@ from case import Case
 from specflow.equation import Equation
 from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
-from specflow.graph.plan import evaluate
+from specflow.graph.plan import Plan, evaluate
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -54,8 +54,12 @@ from specflow.physics.spectra import (
     HelicitySpectrum,
     ReynoldsStressSpectrum,
 )
-from specflow.physics.triads import ShellToShellTransfer
-from specflow.processing.statistics import read_window_statistic, window_statistic
+from specflow.physics.triads import EdqnmShellToShellTransfer, ShellToShellTransfer
+from specflow.processing.statistics import (
+    read_window_statistic,
+    window_statistic,
+    write_window_group,
+)
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
@@ -281,7 +285,9 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        analyze_window(mesh, output, (*WINDOW, "shell_to_shell_transfer"), viscosity)
+        names = (*WINDOW, "shell_to_shell_transfer", "band_edges")
+        analyze_window(mesh, output, names, viscosity)
+        write_edqnm(mesh, output / TIME_STATISTICS_NAME, bands, viscosity)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
 
@@ -306,6 +312,20 @@ def analyze_window(
             block_length=BLOCK_LENGTH,
         )
     log_window(mesh, statistics, viscosity, closure_dissipation)
+
+
+def write_edqnm(
+    mesh: Mesh, path: Path, bands: tuple[int, ...], viscosity: float
+) -> None:
+    """Write the EDQNM estimates of a window's mean spectrum to its ``edqnm`` group."""
+    window = read_window_statistic(path)
+    spectrum = Capture(
+        "energy_spectrum", window["mean/energy_spectrum"].to(mesh.device)
+    )
+    estimates = {
+        "shell_to_shell_transfer": EdqnmShellToShellTransfer(spectrum, bands, viscosity)
+    }
+    write_window_group(path, "edqnm", Plan(estimates, mesh, name="edqnm").evaluate({}))
 
 
 def main() -> None:
