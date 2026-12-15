@@ -4,6 +4,7 @@ from pathlib import Path
 import h5py
 import torch
 
+import closures
 import taylor_green_3d
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
@@ -26,7 +27,7 @@ from specflow.physics.rheology import (
 
 A_PRIORI = "a_priori"
 LES_MESHES = (64, 128)
-COEFFICIENT = taylor_green_3d.Smagorinsky().coefficient
+COEFFICIENT = closures.Smagorinsky().coefficient
 MOMENTS = (
     "stress_exact_model",
     "stress_exact_exact",

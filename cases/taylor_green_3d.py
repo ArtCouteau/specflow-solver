@@ -4,7 +4,6 @@ import argparse
 import logging
 import math
 import tempfile
-from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +15,7 @@ import numpy.typing as npt
 import torch
 
 from case import Case, no_analysis
+from closures import Closure, Smagorinsky
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import TIME, State
@@ -62,7 +62,6 @@ from specflow.terms import (
     DiffusiveTerm,
     StressClosure,
     StressClosureCarreau,
-    StressClosureSmagorinsky,
     Term,
 )
 
@@ -114,44 +113,6 @@ LANDING_TOLERANCE = 1e-9
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
-class Closure(ABC):
-    """A stress closure of the case, with the dataset name of its dissipation rate."""
-
-    dissipation_name: ClassVar[str]
-
-    @abstractmethod
-    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
-        """Return the closure's term on ``mesh`` beside the molecular viscosity."""
-
-    @abstractmethod
-    def description(self) -> str:
-        """Return the closure's parameters, for the header of a benchmark."""
-
-
-@dataclass(frozen=True)
-class Smagorinsky(Closure):
-    r"""Smagorinsky's closure at the width $\Delta = L / N$, filtered by 2/3."""
-
-    dissipation_name: ClassVar[str] = "residual_dissipation_rate"
-    coefficient: float = 0.17
-
-    @override
-    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
-        return StressClosureSmagorinsky(
-            velocity=VELOCITY,
-            coefficient=self.coefficient,
-            width=mesh.length / mesh.points,
-            filter_spectral=SphericalMask(TwoThirdsRule.radius),
-        )
-
-    @override
-    def description(self) -> str:
-        return (
-            f"Smagorinsky coefficient {self.coefficient}, width L / N, "
-            "filter the 2/3 mask"
-        )
-
-
 @dataclass(frozen=True)
 class Carreau(Closure):
     r"""Carreau's law with the molecular viscosity as $\nu_\infty$, filtered by 2/3."""
@@ -162,9 +123,9 @@ class Carreau(Closure):
     power_index: float = 0.5
 
     @override
-    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
+    def term(self, mesh: Mesh, viscosity: float, velocity: str) -> StressClosure:
         return StressClosureCarreau(
-            velocity=VELOCITY,
+            velocity=velocity,
             zero_shear_viscosity=self.zero_shear_viscosity,
             infinite_shear_viscosity=viscosity,
             time_constant=self.time_constant,
@@ -206,7 +167,7 @@ def build(
         "diffusion": Diffusion(viscosity),
         "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
     }
-    closure_term = None if closure is None else closure.term(mesh, viscosity)
+    closure_term = None if closure is None else closure.term(mesh, viscosity, VELOCITY)
     if closure_term is not None:
         terms["closure"] = closure_term
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)

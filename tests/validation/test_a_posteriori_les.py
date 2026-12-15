@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import torch
 
+import closures
 import taylor_green_3d
 from dns_runs import REYNOLDS, DNSRuns, Runs
 
@@ -25,7 +26,7 @@ class LESRuns:
                 points,
                 REYNOLDS,
                 output,
-                taylor_green_3d.Smagorinsky(),
+                closures.Smagorinsky(),
                 device=self.device,
             ),
         )

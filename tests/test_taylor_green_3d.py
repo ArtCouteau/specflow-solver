@@ -4,6 +4,7 @@ import h5py
 import pytest
 import torch
 
+import closures
 import taylor_green_3d
 
 OWN_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32.dat"
@@ -83,7 +84,7 @@ def read_datasets(path: Path) -> dict[str, torch.Tensor]:
 
 
 def run_limited(
-    output: Path, closure: taylor_green_3d.Closure | None, device: torch.device
+    output: Path, closure: closures.Closure | None, device: torch.device
 ) -> None:
     case = taylor_green_3d.build(
         GPU_POINTS,
@@ -117,7 +118,7 @@ def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) ->
     output = tmp_path / SMAGORINSKY_BENCHMARK.name
 
     taylor_green_3d.write_benchmark(
-        output, BENCHMARK_POINTS, REYNOLDS, taylor_green_3d.Smagorinsky(), CPU
+        output, BENCHMARK_POINTS, REYNOLDS, closures.Smagorinsky(), CPU
     )
 
     rows = read_rows(output)
@@ -177,7 +178,7 @@ def test_a_short_coarse_run_matches_a_finer_spectrum_over_its_resolved_band(
     ("benchmark", "reynolds", "closure"),
     [
         (OWN_BENCHMARK, OWN_BENCHMARK_REYNOLDS, None),
-        (SMAGORINSKY_BENCHMARK, REYNOLDS, taylor_green_3d.Smagorinsky()),
+        (SMAGORINSKY_BENCHMARK, REYNOLDS, closures.Smagorinsky()),
         (CARREAU_BENCHMARK, REYNOLDS, taylor_green_3d.Carreau()),
     ],
     ids=["newtonian", "smagorinsky", "carreau"],
@@ -187,7 +188,7 @@ def test_the_32_runs_on_cuda_reproduce_the_cpu_benchmarks(
     cuda: torch.device,
     benchmark: Path,
     reynolds: float,
-    closure: taylor_green_3d.Closure | None,
+    closure: closures.Closure | None,
 ) -> None:
     output = tmp_path / benchmark.name
 
@@ -203,7 +204,7 @@ def test_smagorinsky_without_a_coefficient_is_the_newtonian_run(
     newtonian, closed = tmp_path / "newtonian", tmp_path / "closed"
 
     run_limited(newtonian, None, cuda)
-    run_limited(closed, taylor_green_3d.Smagorinsky(coefficient=0.0), cuda)
+    run_limited(closed, closures.Smagorinsky(coefficient=0.0), cuda)
 
     for path in sorted(newtonian.iterdir()):
         expected = read_datasets(path)
