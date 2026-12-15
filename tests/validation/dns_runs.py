@@ -15,28 +15,28 @@ REYNOLDS = 1250
 @dataclass
 class Runs:
     directory: Path
-    outputs: dict[int, Path] = field(default_factory=dict[int, Path])
-    failures: dict[int, str] = field(default_factory=dict[int, str])
+    outputs: dict[str, Path] = field(default_factory=dict[str, Path])
+    failures: dict[str, str] = field(default_factory=dict[str, str])
 
-    def output(self, points: int, build: Callable[[Path], Case]) -> Path:
-        if points in self.failures:
+    def output(self, name: str, build: Callable[[Path], Case]) -> Path:
+        if name in self.failures:
             pytest.fail(
-                f"the {points}^3 run failed earlier: {self.failures[points]}",
+                f"the {name} run failed earlier: {self.failures[name]}",
                 pytrace=False,
             )
-        if points not in self.outputs:
-            output = self.directory / str(points)
+        if name not in self.outputs:
+            output = self.directory / name
             try:
                 case = build(output)
                 case.run()
                 case.analyze()
             except Exception as error:
-                self.failures[points] = f"{type(error).__name__}: {error}"
+                self.failures[name] = f"{type(error).__name__}: {error}"
                 raise
             for snapshot in output.glob("snapshot_*.h5"):
                 snapshot.unlink()
-            self.outputs[points] = output
-        return self.outputs[points]
+            self.outputs[name] = output
+        return self.outputs[name]
 
 
 @dataclass
@@ -49,7 +49,7 @@ class DNSRuns:
         if points > self.largest_mesh:
             pytest.skip(f"the {points}^3 run is above --largest-mesh")
         return self.runs.output(
-            points,
+            str(points),
             lambda output: taylor_green_3d.build(
                 points,
                 REYNOLDS,

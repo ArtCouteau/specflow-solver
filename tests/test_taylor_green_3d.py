@@ -5,6 +5,7 @@ import pytest
 import torch
 
 import closures
+import spectra
 import taylor_green_3d
 
 OWN_BENCHMARK = taylor_green_3d.DATA / "taylor_green_3d_32.dat"
@@ -165,8 +166,8 @@ def test_a_short_coarse_run_matches_a_finer_spectrum_over_its_resolved_band(
     taylor_green_3d.build(SPECTRUM_FINE_POINTS, REYNOLDS, fine).run(SHORT_END)
 
     error = taylor_green_3d.spectrum_error(
-        taylor_green_3d.read_spectrum(coarse, SHORT_END),
-        taylor_green_3d.read_spectrum(fine, SHORT_END),
+        spectra.read_spectrum(coarse, SHORT_END),
+        spectra.read_spectrum(fine, SHORT_END),
         SHORT_POINTS,
     )
 

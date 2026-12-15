@@ -16,6 +16,7 @@ import torch
 
 from case import Case, no_analysis
 from closures import Closure, Smagorinsky
+from spectra import LANDING_TOLERANCE, TIME_SERIES, Spectrum, read_column
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import TIME, State
@@ -74,7 +75,6 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
 REQUESTS_INTERVAL = 0.02
-TIME_SERIES = "time_series"
 PLANES = "planes"
 PLANES_INTERVAL = 0.1
 END = 20.0
@@ -108,7 +108,6 @@ REFERENCE_COLUMNS = (
         for direction in DIRECTIONS
     ),
 )
-LANDING_TOLERANCE = 1e-9
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
@@ -340,14 +339,6 @@ def series_peak(path: Path, name: str) -> tuple[float, float]:
     return peak(time, values)
 
 
-def read_column(series: h5py.File, name: str) -> torch.Tensor:
-    """Return one dataset of a time series."""
-    dataset = series[name]
-    if not isinstance(dataset, h5py.Dataset):
-        raise ValueError(f"time series entry {name!r} is not a dataset")
-    return torch.from_numpy(dataset[()])
-
-
 def read_reference(reference: Path) -> dict[str, npt.NDArray[np.float64]]:
     """Return the columns of an Incompact3d reference, by name."""
     rows = np.loadtxt(reference, dtype=np.float64, comments="#")
@@ -410,27 +401,6 @@ def column_errors(
             difference / np.trapezoid(np.abs(expected), reference_time)
         )
     return errors
-
-
-@dataclass(frozen=True)
-class Spectrum:
-    r"""An energy spectrum $E(\kappa_m)$ at one time, with its shell centres."""
-
-    wavenumbers: npt.NDArray[np.float64]
-    values: npt.NDArray[np.float64]
-
-
-def read_spectrum(output: Path, time: float) -> Spectrum:
-    """Return the energy spectrum a run wrote at ``time``."""
-    with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
-        times, wavenumbers, values = (
-            read_column(series, name).numpy()
-            for name in ("time", "shell_wavenumbers", "energy_spectrum")
-        )
-    rows = np.flatnonzero(np.abs(times - time) <= LANDING_TOLERANCE * abs(time))
-    if len(rows) == 0:
-        raise ValueError(f"the run wrote no spectrum at t = {time}")
-    return Spectrum(wavenumbers[rows[0]], values[rows[0]])
 
 
 def spectrum_error(spectrum: Spectrum, reference: Spectrum, points: int) -> float:

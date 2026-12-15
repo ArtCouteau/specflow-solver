@@ -11,6 +11,7 @@ import torch
 
 from case import Case
 from closures import Closure, Smagorinsky
+from spectra import Spectrum
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLimiter
@@ -113,6 +114,25 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     spectrum = prescribed_spectrum(mesh, read_measured()[INITIAL_STATION])
     generator = torch.Generator().manual_seed(VELOCITY_SEED)
     return flows.random_velocity_spectral(mesh, spectrum, generator)
+
+
+def station_error(spectrum: Spectrum, measured: MeasuredSpectrum, points: int) -> float:
+    r"""Return the error of a run's $E$ against the measured one over its band."""
+    width = 2 * np.pi / LENGTH
+    edge = band_edge(TwoThirdsRule.radius, points, LENGTH)
+    band = (measured.wavenumbers >= width) & (measured.wavenumbers <= edge - width / 2)
+    kept = measured.wavenumbers[band]
+    shells = (spectrum.wavenumbers > 0) & (spectrum.values > 0)
+    values = np.exp(
+        np.interp(
+            np.log(kept),
+            np.log(spectrum.wavenumbers[shells]),
+            np.log(spectrum.values[shells]),
+        )
+    )
+    expected = measured.values[band]
+    difference = np.trapezoid(np.abs(values - expected), kept)
+    return float(difference / np.trapezoid(np.abs(expected), kept))
 
 
 def build(
