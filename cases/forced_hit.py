@@ -104,7 +104,6 @@ WINDOW = (
     "helicity_spectrum",
     "reynolds_stress",
     "reynolds_stress_spectrum",
-    "shell_to_shell_transfer",
     *(f"{term}_budget_spectrum" for term in BUDGET_TERMS),
     *(f"{term}_enstrophy_budget_spectrum" for term in BUDGET_TERMS),
     "longitudinal_derivative_moments",
@@ -282,7 +281,7 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        analyze_window(mesh, output, WINDOW, viscosity)
+        analyze_window(mesh, output, (*WINDOW, "shell_to_shell_transfer"), viscosity)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
 
