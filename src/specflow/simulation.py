@@ -71,13 +71,14 @@ class Simulation:
         initial: Mapping[str, torch.Tensor],
         end: float,
         outputs: Outputs | None = None,
+        start: float = 0.0,
     ) -> dict[str, torch.Tensor]:
-        """Integrate from time 0 to ``end``, holding no given tensor after a step."""
-        Simulation._check_end(0.0, end)
-        start = _StartingPoint(self.state.populate(initial, 0.0), 0.0, 0, None)
+        """Integrate from ``start`` to ``end``, holding no given tensor after a step."""
+        Simulation._check_end(start, end)
+        point = _StartingPoint(self.state.populate(initial, start), start, 0, None)
         del initial
-        self._check_values(start.values)
-        return self._integrate(start, end, outputs)
+        self._check_values(point.values)
+        return self._integrate(point, end, outputs)
 
     def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
         """Integrate from the latest snapshot of ``outputs`` to ``end``.

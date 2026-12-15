@@ -4,7 +4,6 @@ import argparse
 import logging
 import math
 import tempfile
-from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +15,8 @@ import numpy.typing as npt
 import torch
 
 from case import Case, no_analysis
+from closures import Closure, Smagorinsky
+from spectra import LANDING_TOLERANCE, TIME_SERIES, Spectrum, read_column
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.state import TIME, State
@@ -62,7 +63,6 @@ from specflow.terms import (
     DiffusiveTerm,
     StressClosure,
     StressClosureCarreau,
-    StressClosureSmagorinsky,
     Term,
 )
 
@@ -75,7 +75,6 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
 REQUESTS_INTERVAL = 0.02
-TIME_SERIES = "time_series"
 PLANES = "planes"
 PLANES_INTERVAL = 0.1
 END = 20.0
@@ -109,47 +108,8 @@ REFERENCE_COLUMNS = (
         for direction in DIRECTIONS
     ),
 )
-LANDING_TOLERANCE = 1e-9
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
-
-
-class Closure(ABC):
-    """A stress closure of the case, with the dataset name of its dissipation rate."""
-
-    dissipation_name: ClassVar[str]
-
-    @abstractmethod
-    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
-        """Return the closure's term on ``mesh`` beside the molecular viscosity."""
-
-    @abstractmethod
-    def description(self) -> str:
-        """Return the closure's parameters, for the header of a benchmark."""
-
-
-@dataclass(frozen=True)
-class Smagorinsky(Closure):
-    r"""Smagorinsky's closure at the width $\Delta = L / N$, filtered by 2/3."""
-
-    dissipation_name: ClassVar[str] = "residual_dissipation_rate"
-    coefficient: float = 0.17
-
-    @override
-    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
-        return StressClosureSmagorinsky(
-            velocity=VELOCITY,
-            coefficient=self.coefficient,
-            width=mesh.length / mesh.points,
-            filter_spectral=SphericalMask(TwoThirdsRule.radius),
-        )
-
-    @override
-    def description(self) -> str:
-        return (
-            f"Smagorinsky coefficient {self.coefficient}, width L / N, "
-            "filter the 2/3 mask"
-        )
 
 
 @dataclass(frozen=True)
@@ -162,9 +122,9 @@ class Carreau(Closure):
     power_index: float = 0.5
 
     @override
-    def term(self, mesh: Mesh, viscosity: float) -> StressClosure:
+    def term(self, mesh: Mesh, viscosity: float, velocity: str) -> StressClosure:
         return StressClosureCarreau(
-            velocity=VELOCITY,
+            velocity=velocity,
             zero_shear_viscosity=self.zero_shear_viscosity,
             infinite_shear_viscosity=viscosity,
             time_constant=self.time_constant,
@@ -206,7 +166,7 @@ def build(
         "diffusion": Diffusion(viscosity),
         "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
     }
-    closure_term = None if closure is None else closure.term(mesh, viscosity)
+    closure_term = None if closure is None else closure.term(mesh, viscosity, VELOCITY)
     if closure_term is not None:
         terms["closure"] = closure_term
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
@@ -379,14 +339,6 @@ def series_peak(path: Path, name: str) -> tuple[float, float]:
     return peak(time, values)
 
 
-def read_column(series: h5py.File, name: str) -> torch.Tensor:
-    """Return one dataset of a time series."""
-    dataset = series[name]
-    if not isinstance(dataset, h5py.Dataset):
-        raise ValueError(f"time series entry {name!r} is not a dataset")
-    return torch.from_numpy(dataset[()])
-
-
 def read_reference(reference: Path) -> dict[str, npt.NDArray[np.float64]]:
     """Return the columns of an Incompact3d reference, by name."""
     rows = np.loadtxt(reference, dtype=np.float64, comments="#")
@@ -449,27 +401,6 @@ def column_errors(
             difference / np.trapezoid(np.abs(expected), reference_time)
         )
     return errors
-
-
-@dataclass(frozen=True)
-class Spectrum:
-    r"""An energy spectrum $E(\kappa_m)$ at one time, with its shell centres."""
-
-    wavenumbers: npt.NDArray[np.float64]
-    values: npt.NDArray[np.float64]
-
-
-def read_spectrum(output: Path, time: float) -> Spectrum:
-    """Return the energy spectrum a run wrote at ``time``."""
-    with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
-        times, wavenumbers, values = (
-            read_column(series, name).numpy()
-            for name in ("time", "shell_wavenumbers", "energy_spectrum")
-        )
-    rows = np.flatnonzero(np.abs(times - time) <= LANDING_TOLERANCE * abs(time))
-    if len(rows) == 0:
-        raise ValueError(f"the run wrote no spectrum at t = {time}")
-    return Spectrum(wavenumbers[rows[0]], values[rows[0]])
 
 
 def spectrum_error(spectrum: Spectrum, reference: Spectrum, points: int) -> float:
