@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from dns_runs import DNSRuns
+from dns_runs import DNSRuns, Runs
 
 HERE = Path(__file__).resolve().parent
 
@@ -31,4 +31,4 @@ def dns(
 ) -> DNSRuns:
     largest_mesh = pytestconfig.getoption("--largest-mesh")
     assert isinstance(largest_mesh, int)
-    return DNSRuns(tmp_path_factory.mktemp("dns"), cuda, largest_mesh)
+    return DNSRuns(Runs(tmp_path_factory.mktemp("dns")), cuda, largest_mesh)

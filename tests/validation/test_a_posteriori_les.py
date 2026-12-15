@@ -1,12 +1,12 @@
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 import torch
 
 import taylor_green_3d
-from dns_runs import REYNOLDS, DNSRuns
+from dns_runs import REYNOLDS, DNSRuns, Runs
 
 MESHES = (64, 128)
 SPECTRUM_TIME = 9.0
@@ -15,31 +15,25 @@ COLUMNS = ("energy", "energy_decay_rate")
 
 @dataclass
 class LESRuns:
-    directory: Path
+    runs: Runs
     device: torch.device
-    outputs: dict[int, Path] = field(default_factory=dict[int, Path])
 
     def output(self, points: int) -> Path:
-        if points not in self.outputs:
-            output = self.directory / str(points)
-            case = taylor_green_3d.build(
+        return self.runs.output(
+            points,
+            lambda output: taylor_green_3d.build(
                 points,
                 REYNOLDS,
                 output,
                 taylor_green_3d.Smagorinsky(),
                 device=self.device,
-            )
-            case.run()
-            case.analyze()
-            for snapshot in output.glob("snapshot_*.h5"):
-                snapshot.unlink()
-            self.outputs[points] = output
-        return self.outputs[points]
+            ),
+        )
 
 
 @pytest.fixture(scope="module")
 def les(cuda: torch.device, tmp_path_factory: pytest.TempPathFactory) -> LESRuns:
-    return LESRuns(tmp_path_factory.mktemp("les"), cuda)
+    return LESRuns(Runs(tmp_path_factory.mktemp("les")), cuda)
 
 
 def errors(output: Path, dns: Path, points: int) -> dict[str, float]:
