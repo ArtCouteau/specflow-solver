@@ -1,7 +1,7 @@
 """Statistics over a window of a run's samples, written to a time-statistics file."""
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import h5py
@@ -12,7 +12,6 @@ from specflow.snapshots import (
     RESERVED_NAMES,
     code_commit,
     read_dataset,
-    read_group,
     read_number,
     snapshot_paths,
 )
@@ -78,14 +77,27 @@ def window_statistic(
             )
 
 
+def write_window_group(
+    path: Path | str, group: str, tensors: Mapping[str, torch.Tensor]
+) -> None:
+    """Write named tensors into a new group of a time-statistics file, or keep it."""
+    with h5py.File(path, "r+") as statistics:
+        if group in statistics:
+            return
+        for name, tensor in tensors.items():
+            statistics.create_dataset(f"{group}/{name}", data=tensor.cpu().numpy())
+
+
 def read_window_statistic(path: Path | str) -> dict[str, torch.Tensor]:
-    """Return every mean and standard error of a time-statistics file."""
+    """Return every dataset of a time-statistics file, by its path in the file."""
     window: dict[str, torch.Tensor] = {}
+
+    def read(name: str, entry: object) -> None:
+        if isinstance(entry, h5py.Dataset):
+            window[name] = torch.as_tensor(entry[()])
+
     with h5py.File(path, "r") as statistics:
-        for kind in ("mean", "standard_error"):
-            for name in read_group(statistics, kind):
-                dataset = read_dataset(statistics, f"{kind}/{name}")
-                window[f"{kind}/{name}"] = torch.as_tensor(dataset[()])
+        statistics.visititems(read)
     return window
 
 
