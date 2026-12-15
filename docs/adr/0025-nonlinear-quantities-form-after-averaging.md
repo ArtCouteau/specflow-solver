@@ -1,5 +1,5 @@
 ---
-Status: accepted, restates the rule of ADR-0008 and ADR-0015 under ADR-0018, amended by ADR-0029
+Status: accepted, restates the rule of ADR-0008 and ADR-0015 under ADR-0018, amended by ADR-0030
 ---
 
 # Nonlinear quantities are formed after averaging
