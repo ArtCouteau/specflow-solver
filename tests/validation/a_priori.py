@@ -5,6 +5,7 @@ import h5py
 import torch
 
 import closures
+import spectra
 import taylor_green_3d
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
@@ -110,14 +111,12 @@ def read(
     output: Path, points: int, meshes: tuple[int, ...] = LES_MESHES
 ) -> tuple[torch.Tensor, dict[int, dict[str, torch.Tensor]]]:
     with h5py.File(output / f"{A_PRIORI}.h5", "r") as file:
-        time = taylor_green_3d.read_column(file, "time")
+        time = spectra.read_column(file, "time")
         stored = {
             les_points: {
                 name: Capture(
                     f"{name}_{les_points}",
-                    taylor_green_3d.read_column(
-                        file, f"{A_PRIORI}_{name}_{les_points}"
-                    ),
+                    spectra.read_column(file, f"{A_PRIORI}_{name}_{les_points}"),
                 )
                 for name in MOMENTS
             }

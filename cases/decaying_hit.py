@@ -11,7 +11,7 @@ import torch
 
 from case import Case
 from closures import Closure, Smagorinsky
-from spectra import Spectrum
+from spectra import TIME_SERIES, Spectrum
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLimiter
@@ -52,7 +52,6 @@ CFL_TARGET = 0.5
 DIFFUSION_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 50 * TIME_UNIT
-TIME_SERIES = "time_series"
 TIME_SERIES_INTERVAL = TIME_UNIT
 
 CLOSURES: dict[str, Closure] = {"smagorinsky": Smagorinsky()}
@@ -122,13 +121,17 @@ def station_error(spectrum: Spectrum, measured: MeasuredSpectrum, points: int) -
     edge = band_edge(TwoThirdsRule.radius, points, LENGTH)
     band = (measured.wavenumbers >= width) & (measured.wavenumbers <= edge - width / 2)
     kept = measured.wavenumbers[band]
-    shells = (spectrum.wavenumbers > 0) & (spectrum.values > 0)
+    first = np.searchsorted(spectrum.wavenumbers, kept[0], side="right") - 1
+    last = np.searchsorted(spectrum.wavenumbers, kept[-1], side="left")
+    if first < 0 or last >= len(spectrum.wavenumbers):
+        raise ValueError("the run's shells do not bracket the compared band")
+    wavenumbers = spectrum.wavenumbers[first : last + 1]
+    spectral_values = spectrum.values[first : last + 1]
+    bracket = np.concatenate([wavenumbers, spectral_values])
+    if not (np.all(np.isfinite(bracket)) and np.all(bracket > 0)):
+        raise ValueError("the run's spectrum is not positive and finite over the band")
     values = np.exp(
-        np.interp(
-            np.log(kept),
-            np.log(spectrum.wavenumbers[shells]),
-            np.log(spectrum.values[shells]),
-        )
+        np.interp(np.log(kept), np.log(wavenumbers), np.log(spectral_values))
     )
     expected = measured.values[band]
     difference = np.trapezoid(np.abs(values - expected), kept)

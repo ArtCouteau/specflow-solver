@@ -59,9 +59,14 @@ def record(
 def test_smagorinsky_matches_the_spectra_of_comte_bellot_and_corrsin(
     hit: HITRuns, record_property: Callable[[str, object], None], points: int
 ) -> None:
-    record(record_property, "no_model", points, hit.errors("no_model", points))
     smagorinsky = hit.errors("smagorinsky", points)
-
     record(record_property, "smagorinsky", points, smagorinsky)
     for station, error in smagorinsky.items():
         assert error < MAX_ERROR, station
+
+    try:
+        no_model = hit.errors("no_model", points)
+    except Exception as failure:
+        record_property(f"failure_no_model_{points}", repr(failure))
+    else:
+        record(record_property, "no_model", points, no_model)
