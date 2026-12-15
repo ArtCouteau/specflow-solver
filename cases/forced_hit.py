@@ -6,6 +6,7 @@ import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import h5py
 import torch
 
 from case import Case
@@ -92,6 +93,7 @@ WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
 TIME_SERIES = "time_series"
+LABELS = ("band_edges", "sampled_wavenumbers")
 PLANES = "planes"
 PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
@@ -297,12 +299,19 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        extra = ("shell_to_shell_transfer", "band_edges", "sampled_wavenumbers")
+        labels = held_names(output / f"{TIME_SERIES}.h5", LABELS)
+        extra = ("shell_to_shell_transfer", *labels)
         analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
         path = output / TIME_STATISTICS_NAME
         write_edqnm(mesh, path, bands, SAMPLED_WAVENUMBERS, viscosity)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
+
+
+def held_names(path: Path, names: Sequence[str]) -> tuple[str, ...]:
+    """Return those of ``names`` the time-series file at ``path`` holds."""
+    with h5py.File(path, "r") as series:
+        return tuple(name for name in names if name in series)
 
 
 def analyze_window(
