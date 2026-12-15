@@ -80,12 +80,11 @@ def window_statistic(
 def write_window_group(
     path: Path | str, group: str, tensors: Mapping[str, torch.Tensor]
 ) -> None:
-    """Write named tensors into a new group of a time-statistics file, or keep it."""
+    """Write the named tensors a group of a time-statistics file still lacks."""
     with h5py.File(path, "r+") as statistics:
-        if group in statistics:
-            return
         for name, tensor in tensors.items():
-            statistics.create_dataset(f"{group}/{name}", data=tensor.cpu().numpy())
+            if f"{group}/{name}" not in statistics:
+                statistics.create_dataset(f"{group}/{name}", data=tensor.cpu().numpy())
 
 
 def read_window_statistic(path: Path | str) -> dict[str, torch.Tensor]:
