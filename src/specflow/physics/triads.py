@@ -10,7 +10,7 @@ from specflow.graph.expressions import Composite, Expression, Operation, Stack
 from specflow.mesh import Mesh
 from specflow.numerics.components import Inner, Outer, RealInner, SquaredNormVector
 from specflow.numerics.dealiasing import QuadraticDealiasing
-from specflow.numerics.elementwise import Conjugate, RealPart
+from specflow.numerics.elementwise import Conjugate, RealPart, SafeReciprocal
 from specflow.numerics.geometry import ParsevalWeights
 from specflow.numerics.shells import BandMask, ShellSum, ShellTotal
 from specflow.numerics.spectral import (
@@ -148,6 +148,18 @@ class ModeToShellPotential(Composite):
             beyond_plane = ParsevalWeights() - 1.0
             rows.append(ShellTotal(direct + mirrored * beyond_plane))
         return Stack(tuple(rows), axes_after=1)
+
+
+@dataclass(frozen=True)
+class Efficiency(Composite):
+    r"""The ratio $\overline{T} / \overline{\Phi}$, zero where $\overline{\Phi} = 0$."""
+
+    transfer: Expression
+    potential: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return self.transfer * SafeReciprocal(self.potential)
 
 
 def _rates(
