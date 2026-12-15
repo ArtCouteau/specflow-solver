@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Capture
+from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
@@ -174,31 +174,26 @@ def test_the_mode_to_mode_transfer_is_antisymmetric(
 
 
 @pytest.mark.parametrize(("dimension", "points"), [(2, POINTS), (3, 16)])
-def test_the_potential_bounds_the_mode_to_mode_transfer(
+def test_the_potentials_bound_the_maps_and_their_shell_sums(
     dimension: int, points: int
 ) -> None:
     mesh = Mesh(points, LENGTH, dimension)
     velocity = Capture("velocity", velocity_spectral(mesh))
     wavenumbers = SAMPLED[dimension]
+    requests: dict[str, Expression] = {
+        "mode_to_mode_transfer": ModeToModeTransfer(velocity, wavenumbers),
+        "mode_to_mode_potential": ModeToModePotential(velocity, wavenumbers),
+        "mode_to_shell_transfer": ModeToShellTransfer(velocity, wavenumbers),
+        "mode_to_shell_potential": ModeToShellPotential(velocity, wavenumbers),
+    }
 
-    transfer = evaluate(ModeToModeTransfer(velocity, wavenumbers), mesh)
-    potential = evaluate(ModeToModePotential(velocity, wavenumbers), mesh)
+    results = Plan(requests, mesh, name="bounds").evaluate({})
 
-    assert potential.abs().max() > 1e3 * TOLERANCE
-    assert (transfer.abs() - potential).max() <= TOLERANCE * potential.max()
-
-
-@pytest.mark.parametrize("dimension", [2, 3])
-def test_the_potential_bounds_the_mode_to_shell_transfer(dimension: int) -> None:
-    mesh = Mesh(POINTS, LENGTH, dimension)
-    velocity = Capture("velocity", velocity_spectral(mesh))
-    wavenumbers = SAMPLED[dimension]
-
-    transfer = evaluate(ModeToShellTransfer(velocity, wavenumbers), mesh)
-    potential = evaluate(ModeToShellPotential(velocity, wavenumbers), mesh)
-
-    assert potential.abs().max() > 1e3 * TOLERANCE
-    assert (transfer.abs() - potential).max() <= TOLERANCE * potential.max()
+    for kind in ("mode_to_mode", "mode_to_shell"):
+        transfer = results[f"{kind}_transfer"]
+        potential = results[f"{kind}_potential"]
+        assert potential.abs().max() > 1e3 * TOLERANCE
+        assert (transfer.abs() - potential).max() <= TOLERANCE * potential.max()
 
 
 def triad_modes() -> dict[tuple[int, int], torch.Tensor]:

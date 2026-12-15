@@ -292,17 +292,11 @@ def build(
     time_series["shell_to_shell_transfer"] = ShellToShellTransfer(
         state[VELOCITY], bands, DEALIASING
     )
-    velocity = state[VELOCITY]
-    time_series["mode_to_mode_transfer"] = ModeToModeTransfer(velocity, wavenumbers)
-    time_series["mode_to_mode_potential"] = ModeToModePotential(velocity, wavenumbers)
-    time_series["mode_to_shell_transfer"] = ModeToShellTransfer(velocity, wavenumbers)
-    time_series["mode_to_shell_potential"] = ModeToShellPotential(velocity, wavenumbers)
     time_series["band_edges"] = Capture(
         "band_edges", torch.tensor(bands, device=mesh.device)
     )
-    time_series["sampled_wavenumbers"] = Capture(
-        "sampled_wavenumbers", torch.tensor(wavenumbers, device=mesh.device)
-    )
+    if wavenumbers:
+        time_series |= mode_to_mode_requests(state, wavenumbers, mesh)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
@@ -316,14 +310,30 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        labels = held_names(output / f"{TIME_SERIES}.h5", LABELS)
-        extra = ("shell_to_shell_transfer", *MODE_TO_MODE_NAMES, *labels)
+        held = held_names(output / f"{TIME_SERIES}.h5", (*MODE_TO_MODE_NAMES, *LABELS))
+        extra = ("shell_to_shell_transfer", *held)
         analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
         path = output / TIME_STATISTICS_NAME
         write_edqnm(mesh, path, bands, wavenumbers, viscosity)
         write_efficiency(mesh, path)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
+
+
+def mode_to_mode_requests(
+    state: State, wavenumbers: tuple[tuple[int, int, int], ...], mesh: Mesh
+) -> dict[str, Expression]:
+    """Return the requests of the maps of ``wavenumbers``, by dataset name."""
+    velocity = state[VELOCITY]
+    return {
+        "mode_to_mode_transfer": ModeToModeTransfer(velocity, wavenumbers),
+        "mode_to_mode_potential": ModeToModePotential(velocity, wavenumbers),
+        "mode_to_shell_transfer": ModeToShellTransfer(velocity, wavenumbers),
+        "mode_to_shell_potential": ModeToShellPotential(velocity, wavenumbers),
+        "sampled_wavenumbers": Capture(
+            "sampled_wavenumbers", torch.tensor(wavenumbers, device=mesh.device)
+        ),
+    }
 
 
 def resolved_wavenumbers(points: int) -> tuple[tuple[int, int, int], ...]:
@@ -375,14 +385,13 @@ def write_edqnm(
     spectrum = Capture(
         "energy_spectrum", window["mean/energy_spectrum"].to(mesh.device)
     )
-    estimates = {
-        "shell_to_shell_transfer": EdqnmShellToShellTransfer(
-            spectrum, bands, viscosity
-        ),
-        "mode_to_mode_transfer": EdqnmModeToModeTransfer(
-            spectrum, wavenumbers, viscosity
-        ),
+    estimates: dict[str, Expression] = {
+        "shell_to_shell_transfer": EdqnmShellToShellTransfer(spectrum, bands, viscosity)
     }
+    if wavenumbers:
+        estimates["mode_to_mode_transfer"] = EdqnmModeToModeTransfer(
+            spectrum, wavenumbers, viscosity
+        )
     write_window_group(path, "edqnm", Plan(estimates, mesh, name="edqnm").evaluate({}))
 
 
