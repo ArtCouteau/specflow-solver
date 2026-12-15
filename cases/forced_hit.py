@@ -277,6 +277,7 @@ def build(
     state = simulation.state
     time_series = requests(state, equation, budget_terms, viscosity)
     bands = logarithmic_bands(BAND_RATIO, mesh)
+    wavenumbers = resolved_wavenumbers(mesh.points)
     time_series["shell_to_shell_transfer"] = ShellToShellTransfer(
         state[VELOCITY], bands, DEALIASING
     )
@@ -284,7 +285,7 @@ def build(
         "band_edges", torch.tensor(bands, device=mesh.device)
     )
     time_series["sampled_wavenumbers"] = Capture(
-        "sampled_wavenumbers", torch.tensor(SAMPLED_WAVENUMBERS, device=mesh.device)
+        "sampled_wavenumbers", torch.tensor(wavenumbers, device=mesh.device)
     )
     outputs = Outputs(
         output,
@@ -303,9 +304,18 @@ def build(
         extra = ("shell_to_shell_transfer", *labels)
         analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
         path = output / TIME_STATISTICS_NAME
-        write_edqnm(mesh, path, bands, SAMPLED_WAVENUMBERS, viscosity)
+        write_edqnm(mesh, path, bands, wavenumbers, viscosity)
 
     return Case(simulation, outputs, initial, END, analysis=analysis)
+
+
+def resolved_wavenumbers(points: int) -> tuple[tuple[int, int, int], ...]:
+    """Return the sampled wavenumbers below Nyquist on ``points`` points."""
+    return tuple(
+        wavenumber
+        for wavenumber in SAMPLED_WAVENUMBERS
+        if all(2 * abs(n) < points for n in wavenumber)
+    )
 
 
 def held_names(path: Path, names: Sequence[str]) -> tuple[str, ...]:
