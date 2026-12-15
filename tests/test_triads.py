@@ -12,7 +12,11 @@ from specflow.numerics.dealiasing import PhaseShift, QuadraticDealiasing, TwoThi
 from specflow.numerics.shells import ShellWavenumbers, logarithmic_bands
 from specflow.numerics.spectral import Project
 from specflow.physics.spectra import BudgetSpectrum
-from specflow.physics.triads import EdqnmShellToShellTransfer, ShellToShellTransfer
+from specflow.physics.triads import (
+    EdqnmModeToModeTransfer,
+    EdqnmShellToShellTransfer,
+    ShellToShellTransfer,
+)
 from specflow.terms import AdvectionDivergenceFormVector, AdvectionRotationalFormVector
 from specflow.terms.advection import Advection
 
@@ -233,3 +237,36 @@ def test_the_edqnm_transfer_from_one_shell_has_its_closed_form() -> None:
     assert (expected[1:shell] > 0).all()
     assert (expected[shell + 1 : 2 * shell] > 0).all()
     assert_round_off(transfer[shell - 1], expected, expected)
+
+
+def edqnm_planes(
+    mesh: Mesh, spectrum: torch.Tensor, wavenumbers: tuple[tuple[int, int, int], ...]
+) -> torch.Tensor:
+    estimate = EdqnmModeToModeTransfer(
+        Capture("spectrum", spectrum), wavenumbers, VISCOSITY
+    )
+    return Plan({"estimate": estimate}, mesh, name="edqnm").evaluate({})["estimate"]
+
+
+def test_the_edqnm_mode_to_mode_transfer_vanishes_at_equipartition() -> None:
+    mesh = Mesh(16, LENGTH, 3)
+    spectrum = evaluate(ShellWavenumbers(), mesh).square()
+
+    planes = edqnm_planes(mesh, spectrum, ((4, 0, 0), (3, -2, 0), (5, 5, 0)))
+
+    assert torch.equal(planes, torch.zeros_like(planes))
+
+
+def test_the_edqnm_mode_to_mode_transfer_is_antisymmetric() -> None:
+    mesh = Mesh(16, LENGTH, 3)
+    shells = evaluate(ShellWavenumbers(), mesh).numel()
+    generator = torch.Generator().manual_seed(0)
+    spectrum = torch.rand(shells, generator=generator, dtype=torch.float64) + 0.1
+    first, second = (3, 1, 0), (-2, 4, 0)
+
+    planes = edqnm_planes(mesh, spectrum, (first, second))
+
+    forward = planes[0, second[0] % mesh.points, second[1] % mesh.points]
+    backward = planes[1, first[0] % mesh.points, first[1] % mesh.points]
+    assert forward.abs() > 1e3 * TOLERANCE
+    assert_round_off(forward, -backward, forward)
