@@ -56,7 +56,7 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
     with h5py.File(path, "r") as file:
 
         def collect(name: str, item: object) -> None:
-            if isinstance(item, h5py.Dataset) and name != "commit":
+            if isinstance(item, h5py.Dataset):
                 if name.startswith("resumes/"):
                     return
                 entries[name] = torch.as_tensor(item[()])

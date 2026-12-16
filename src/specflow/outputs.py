@@ -124,7 +124,7 @@ class Outputs:
                 start = read_number(snapshot.attrs, "time")
             if mesh.decomposition.rank == 0:
                 check_run_info(info_path, self.run_info, mesh, commit, start)
-            return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1, commit)
+            return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1)
         if indices:
             raise FileExistsError(
                 f"{self.path} already holds snapshots; resume or choose another "
@@ -139,7 +139,7 @@ class Outputs:
         if mesh.decomposition.rank == 0:
             self.path.mkdir(parents=True, exist_ok=True)
             write_run_info(info_path, self.run_info, mesh, commit)
-        return OutputWriter(self.path, mesh, series, plans, 0, commit)
+        return OutputWriter(self.path, mesh, series, plans, 0)
 
     def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
         requests = {
@@ -185,14 +185,12 @@ class OutputWriter:
         series: "Mapping[str, _SeriesWriter]",
         plans: Mapping[frozenset[str], Plan],
         index: int,
-        commit: str,
     ) -> None:
         self._path = path
         self._mesh = mesh
         self._series = series
         self._plans = plans
         self._index = index
-        self._commit = commit
 
     @property
     def plans(self) -> tuple[Plan, ...]:
@@ -246,7 +244,7 @@ class OutputWriter:
         if mesh.decomposition.rank == 0:
             self._path.mkdir(parents=True, exist_ok=True)
             for series, series_columns in columns:
-                series.append(series_columns, self._commit)
+                series.append(series_columns)
             write_snapshot(
                 snapshot_path(self._path, self._index),
                 mesh,
@@ -255,7 +253,6 @@ class OutputWriter:
                 time,
                 step,
                 time_step,
-                self._commit,
             )
         self._index += 1
         for series in self._series.values():
@@ -336,19 +333,15 @@ class _SeriesWriter:
                     )
         return columns
 
-    def append(self, columns: Mapping[str, torch.Tensor], commit: str) -> None:
+    def append(self, columns: Mapping[str, torch.Tensor]) -> None:
         if not self._steps:
             return
-        commits = len(self._steps) * [commit]
         with h5py.File(self.path, "a") as series:
             series.attrs["interval"] = self._interval
             _SeriesWriter._append(
                 series, "time", np.array(self._times, dtype=np.float64)
             )
             _SeriesWriter._append(series, "step", np.array(self._steps, dtype=np.int64))
-            _SeriesWriter._append(
-                series, "commit", np.array(commits, dtype=h5py.string_dtype())
-            )
             for name, column in columns.items():
                 _SeriesWriter._append(series, name, column.numpy())
                 if name in self._labels:

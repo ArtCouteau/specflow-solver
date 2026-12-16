@@ -76,7 +76,7 @@ def read_datasets(path: Path) -> dict[str, torch.Tensor]:
     entries: dict[str, torch.Tensor] = {}
 
     def collect(name: str, item: object) -> None:
-        if isinstance(item, h5py.Dataset) and name != "commit":
+        if isinstance(item, h5py.Dataset):
             entries[name] = torch.from_numpy(item[()])
 
     with h5py.File(path, "r") as file:
