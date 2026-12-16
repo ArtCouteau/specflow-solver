@@ -15,6 +15,8 @@ import numpy as np
 import numpy.typing as npt
 
 from specflow.logs import configure_logging
+from specflow.numerics.dealiasing import TwoThirdsRule
+from specflow.numerics.spectral import band_edge
 from specflow.processing.time_series import (
     LANDING_TOLERANCE,
     TIME_SERIES,
@@ -60,6 +62,14 @@ A_PRIORI_MOMENTS = (
     "dissipation_model_model",
     "strain_rate_cube",
 )
+
+HIT_REFERENCE = DATA / "comte_bellot_corrsin.dat"
+HIT_MESHES = (32, 64)
+HIT_STATIONS = (98, 171)
+HIT_TIME_UNIT = 5.08 / 1000.0
+HIT_END = HIT_STATIONS[-1] * HIT_TIME_UNIT
+HIT_MAX_ERROR = 0.2
+HIT_MISSING = "-"
 A_PRIORI_NAME = re.compile(r"a_priori_stress_exact_model_(\d+)")
 
 type Columns = dict[str, npt.NDArray[np.float64]]
@@ -270,12 +280,113 @@ def taylor_green_checks(directories: Mapping[Run, Path]) -> dict[Run, list[Check
     return checks
 
 
+def read_measured(path: Path) -> dict[int, Columns]:
+    """Return the measured spectra of Table 3 as wavenumbers and values, by station."""
+    rows = [
+        line.split()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("#")
+    ]
+    stations = next(
+        [int(token) for token in row]
+        for row in rows
+        if row and all(token.isdigit() for token in row)
+    )
+    table = [row for row in rows if len(row) == len(stations) + 1]
+    measured: dict[int, Columns] = {}
+    for column, station in enumerate(stations, start=1):
+        kept = [row for row in table if row[column] != HIT_MISSING]
+        measured[station] = {
+            "wavenumbers": np.array([float(row[0]) for row in kept]),
+            "values": np.array([float(row[column]) for row in kept]),
+        }
+    return measured
+
+
+def read_spectrum(output: Path, time: float) -> Columns:
+    """Return the energy spectrum a run wrote at ``time``, with its shell centres."""
+    with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
+        times = read_column(series, "time").numpy()
+        values = read_column(series, "energy_spectrum").numpy()
+    with h5py.File(output / RUN_INFO_NAME, "r") as info:
+        length = np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64)
+    rows = np.flatnonzero(np.abs(times - time) <= LANDING_TOLERANCE * abs(time))
+    if len(rows) == 0:
+        raise ValueError(f"the run wrote no spectrum at t = {time}")
+    wavenumbers = 2 * np.pi * np.arange(values.shape[-1]) / length
+    return {"wavenumbers": wavenumbers, "values": values[rows[0]]}
+
+
+def station_error(
+    spectrum: Columns, measured: Columns, points: int, length: float
+) -> float:
+    r"""Return the error of ADR-0029 of a run's $E$ against the measured one."""
+    width = 2 * np.pi / length
+    edge = band_edge(TwoThirdsRule.radius, points, length)
+    band = (measured["wavenumbers"] >= width) & (
+        measured["wavenumbers"] <= edge - width / 2
+    )
+    kept = measured["wavenumbers"][band]
+    run_wavenumbers = spectrum["wavenumbers"]
+    first = np.searchsorted(run_wavenumbers, kept[0], side="right") - 1
+    last = np.searchsorted(run_wavenumbers, kept[-1], side="left")
+    if first < 0 or last >= len(run_wavenumbers):
+        raise ValueError("the run's shells do not bracket the compared band")
+    wavenumbers = run_wavenumbers[first : last + 1]
+    spectral_values = spectrum["values"][first : last + 1]
+    bracket = np.concatenate([wavenumbers, spectral_values])
+    if not (np.all(np.isfinite(bracket)) and np.all(bracket > 0)):
+        raise ValueError("the run's spectrum is not positive and finite over the band")
+    values = np.exp(
+        np.interp(np.log(kept), np.log(wavenumbers), np.log(spectral_values))
+    )
+    expected = measured["values"][band]
+    difference = np.trapezoid(np.abs(values - expected), kept)
+    return float(difference / np.trapezoid(np.abs(expected), kept))
+
+
+def decaying_hit_checks(directories: Mapping[Run, Path]) -> dict[Run, list[Check]]:
+    """Return each run's errors at the stations, asserted only with Smagorinsky."""
+    measured = read_measured(HIT_REFERENCE)
+    checks: dict[Run, list[Check]] = {}
+    for run, directory in directories.items():
+        with h5py.File(directory / RUN_INFO_NAME, "r") as info:
+            length = float(
+                np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64)
+            )
+        asserted = "smagorinsky" in run.script
+        checks[run] = []
+        for station in HIT_STATIONS:
+            error = station_error(
+                read_spectrum(directory, station * HIT_TIME_UNIT),
+                measured[station],
+                run.points,
+                length,
+            )
+            name = f"energy_spectrum_error_{station}"
+            value = np.asarray(error, dtype=np.float64)
+            if asserted:
+                verdict = Verdict.PASS if error < HIT_MAX_ERROR else Verdict.FAIL
+                checks[run].append(
+                    Check(name, value, f"e < {HIT_MAX_ERROR}", verdict, HIT_MAX_ERROR)
+                )
+            else:
+                checks[run].append(Check(name, value, "", Verdict.RECORDED))
+    return checks
+
+
 FLOWS: dict[str, Flow] = {
     "taylor_green": Flow(
         ("taylor_green_3d.py",),
         TAYLOR_GREEN_MESHES,
         TAYLOR_GREEN_END,
         taylor_green_checks,
+    ),
+    "decaying_hit": Flow(
+        ("decaying_hit.py", "decaying_hit_smagorinsky.py"),
+        HIT_MESHES,
+        HIT_END,
+        decaying_hit_checks,
     ),
 }
 
