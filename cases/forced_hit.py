@@ -177,6 +177,7 @@ def requests(
     }
     tendency = equation.tendency(state, state[TIME])
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
+    moments = RawMoments(derivatives_physical)
     return {
         "kinetic_energy": KineticEnergy(velocity),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
@@ -199,7 +200,8 @@ def requests(
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
-        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
+        "longitudinal_derivative_moments": moments,
+        "longitudinal_derivative_standardized_moments": StandardizedMoments(moments),
         "longitudinal_derivative_counts": Histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
@@ -242,14 +244,18 @@ def log_window(
     resolution = evaluate(
         Resolution(dissipation_rate, viscosity, DEALIASING.radius), mesh
     )
-    moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    skewness = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)[2]
+    moments = window["mean/longitudinal_derivative_moments"]
+    standardized = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)
+    skewness = evaluate(
+        StandardizedMoments(Capture("moments", moments.mean(dim=-1))), mesh
+    )[2]
     write_window_group(
         path,
         "scales",
         {
             "taylor_reynolds_number": reynolds,
             "resolution": resolution,
+            "longitudinal_derivative_standardized_moments": standardized,
             "longitudinal_derivative_skewness": skewness,
         },
     )
