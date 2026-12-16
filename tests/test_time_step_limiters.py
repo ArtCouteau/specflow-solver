@@ -17,6 +17,7 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Project, SphericalMask
 from specflow.outputs import Outputs, TimeSeries
+from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
 from specflow.graph.expressions import Capture
@@ -85,7 +86,7 @@ def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     integrator = make_integrator()
 
     make_simulation(mesh, integrator).run(
-        taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL)
+        taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL, RunInfo({}))
     )
 
     written = snapshots(mesh, tmp_path)
@@ -102,7 +103,9 @@ def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
     integrator = make_integrator()
     simulation = make_simulation(mesh, integrator)
     cfl = CFLNumber(simulation.state[VELOCITY], integrator.proposed_time_step)
-    outputs = Outputs(tmp_path, INTERVAL, {"cfl": TimeSeries({"cfl": cfl}, INTERVAL)})
+    outputs = Outputs(
+        tmp_path, INTERVAL, RunInfo({}), {"cfl": TimeSeries({"cfl": cfl}, INTERVAL)}
+    )
 
     simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
 
@@ -134,7 +137,7 @@ def test_each_time_series_lands_on_the_multiples_of_its_interval(
             {"enstrophy": Enstrophy(velocity)}, INTERVALS["enstrophies"]
         ),
     }
-    outputs = Outputs(tmp_path, INTERVAL, time_series)
+    outputs = Outputs(tmp_path, INTERVAL, RunInfo({}), time_series)
 
     simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
 
@@ -161,7 +164,9 @@ def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> No
     equation = Equation(VELOCITY, terms, projection=Project)
     simulation = Simulation(mesh, [equation], integrator)
 
-    simulation.run(taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL))
+    simulation.run(
+        taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL, RunInfo({}))
+    )
 
     written = snapshots(mesh, tmp_path)
     assert written[0].time_step == INITIAL
@@ -197,7 +202,9 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     simulation = Simulation(mesh, [equation], integrator)
 
     simulation.run(
-        taylor_green_with_mean_flow(mesh), INTERVAL, Outputs(tmp_path, INTERVAL)
+        taylor_green_with_mean_flow(mesh),
+        INTERVAL,
+        Outputs(tmp_path, INTERVAL, RunInfo({})),
     )
 
     written = snapshots(mesh, tmp_path)

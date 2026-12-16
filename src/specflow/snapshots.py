@@ -19,7 +19,7 @@ from specflow.physics.stochastic import (
 
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
-RESERVED_NAMES = ("time", "step", "commit")
+RESERVED_NAMES = ("time", "step")
 
 
 class Snapshot:
@@ -106,7 +106,7 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         stored: dict[str, float | str] = {
             name: read_number(attrs, name) for name in expected
         }
-        expected["dtype"] = _dtype_name(mesh)
+        expected["dtype"] = dtype_name(mesh)
         stored["dtype"] = str(attrs["dtype"])
         for name, value in expected.items():
             if stored[name] != value:
@@ -157,7 +157,6 @@ def write_snapshot(
     time: float,
     step: int,
     time_step: float,
-    commit: str,
 ) -> None:
     """Write a new snapshot of a gathered state, refusing an existing file."""
     with h5py.File(path, "w-") as snapshot:
@@ -169,8 +168,7 @@ def write_snapshot(
                 "points": mesh.points,
                 "length": mesh.length,
                 "dimension": mesh.dimension,
-                "dtype": _dtype_name(mesh),
-                "commit": commit,
+                "dtype": dtype_name(mesh),
             }
         )
         for key, tensor in state.items():
@@ -198,7 +196,7 @@ def snapshots(
 
 
 def check_name(kind: str, name: str) -> None:
-    """Refuse an output name ``time``, ``step``, ``commit`` or one with a ``/``."""
+    """Refuse an output name ``time``, ``step`` or one with a ``/``."""
     if name in RESERVED_NAMES:
         raise ValueError(f"{kind} name {name!r} is reserved")
     if "/" in name:
@@ -298,5 +296,6 @@ def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:
     return mesh.decomposition.scatter(full_spectral)
 
 
-def _dtype_name(mesh: Mesh) -> str:
+def dtype_name(mesh: Mesh) -> str:
+    """Return the name of the mesh's dtype, without its ``torch.`` prefix."""
     return str(mesh.dtype).removeprefix("torch.")

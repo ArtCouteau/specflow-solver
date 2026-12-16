@@ -101,6 +101,12 @@ SETUP = forced_hit_closure.ClosureSetup(
     description=__doc__ or "",
     viscosity=infinite_shear_viscosity,
     closure=closure,
+    constants={
+        "zero_shear_viscosity": ZERO_SHEAR_VISCOSITY,
+        "infinite_shear_viscosity": INFINITE_SHEAR_VISCOSITY,
+        "time_constant": TIME_CONSTANT,
+        "power_index": POWER_INDEX,
+    },
     dissipation_name="resolved_dissipation_rate",
     dissipation=resolved_dissipation_rate,
     viscosity_bound=VISCOSITY_BOUND,

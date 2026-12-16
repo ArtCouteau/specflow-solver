@@ -13,15 +13,15 @@ from case import Case
 from specflow.equation import Equation
 from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
+from specflow.graph.labelled import Labelled
 from specflow.graph.plan import Plan, evaluate
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
-from specflow.numerics.spectral import Plane, Project, ToPhysical, band_edge
+from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
+from specflow.numerics.spectral import Project, ToPhysical, band_edge, plane
 from specflow.numerics.shells import (
-    ShellCounts,
     ShellIntegral,
     ShellWavenumbers,
     SpectralFlux,
@@ -59,17 +59,18 @@ from specflow.physics.triads import (
     EdqnmModeToModeTransfer,
     EdqnmShellToShellTransfer,
     Efficiency,
-    ModeToModePotential,
-    ModeToModeTransfer,
-    ModeToShellPotential,
-    ModeToShellTransfer,
-    ShellToShellTransfer,
+    mode_to_mode_potential,
+    mode_to_mode_transfer,
+    mode_to_shell_potential,
+    mode_to_shell_transfer,
+    shell_to_shell_transfer,
 )
 from specflow.processing.statistics import (
     read_window_statistic,
     window_statistic,
     write_window_group,
 )
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
@@ -98,7 +99,6 @@ WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
 TIME_SERIES = "time_series"
-LABELS = ("band_edges", "sampled_wavenumbers")
 PLANES = "planes"
 PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
@@ -162,7 +162,7 @@ def requests(
     equation: Equation,
     budget_terms: Mapping[str, Term],
     viscosity: float,
-) -> dict[str, Expression]:
+) -> dict[str, Expression | Labelled]:
     """Return the requests of the scalars time series, by dataset name."""
     velocity = state[VELOCITY]
     budgets = {
@@ -177,6 +177,7 @@ def requests(
     }
     tendency = equation.tendency(state, state[TIME])
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
+    moments = RawMoments(derivatives_physical)
     return {
         "kinetic_energy": KineticEnergy(velocity),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
@@ -192,21 +193,59 @@ def requests(
         },
         "injection_rate": ShellIntegral(budgets["forcing"]),
         "flux": SpectralFlux(budgets["advection"]),
-        "shell_wavenumbers": ShellWavenumbers(),
-        "shell_counts": ShellCounts(),
         "energy_spectrum": EnergySpectrum(velocity),
         "enstrophy_spectrum": EnstrophySpectrum(velocity),
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
-        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
-        "longitudinal_derivative_counts": Histogram(
+        "longitudinal_derivative_moments": moments,
+        "longitudinal_derivative_standardized_moments": StandardizedMoments(moments),
+        "longitudinal_derivative_counts": histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
     }
 
 
-def planes(state: State, viscosity: float) -> dict[str, Expression]:
+def run_info(
+    viscosity: float,
+    closure: Mapping[str, float | int | str] | None = None,
+    diffusion_target: float | None = None,
+) -> RunInfo:
+    """Return the run info of forced HIT, with the family of a closure if given."""
+    parameters: dict[str, Mapping[str, float | int | str]] = {
+        "equation": {
+            "viscosity": viscosity,
+            "target_dissipation": TARGET_DISSIPATION,
+            "target_resolution": TARGET_RESOLUTION,
+            "dealiasing_radius": DEALIASING.radius,
+        },
+        "forcing": {
+            "correlation_time": CORRELATION_TIME,
+            "amplitude": AMPLITUDE,
+            "largest_forced_wavenumber": LARGEST_FORCED_WAVENUMBER,
+            "seed": FORCING_SEED,
+        },
+        "initial_state": {
+            "initial_energy": INITIAL_ENERGY,
+            "velocity_seed": VELOCITY_SEED,
+        },
+        "time_stepping": {
+            "integrator": "IFRK4",
+            "cfl_target": CFL_TARGET,
+            "initial_time_step": INITIAL_TIME_STEP,
+            **(
+                {}
+                if diffusion_target is None
+                else {"diffusion_target": diffusion_target}
+            ),
+        },
+    }
+    if closure is not None:
+        parameters["closure"] = closure
+    return RunInfo(parameters)
+
+
+def planes(state: State, viscosity: float) -> dict[str, Expression | Labelled]:
     """Return the requests of the planes time series, by dataset name."""
     velocity = state[VELOCITY]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
@@ -217,7 +256,7 @@ def planes(state: State, viscosity: float) -> dict[str, Expression]:
         "dissipation": DissipationPhysical(strain_physical, viscosity),
         "enstrophy": EnstrophyPhysical(vorticity_physical),
     }
-    return {f"{name}_plane": Plane(field) for name, field in fields.items()}
+    return {f"{name}_plane": plane(field) for name, field in fields.items()}
 
 
 def log_window(
@@ -242,14 +281,18 @@ def log_window(
     resolution = evaluate(
         Resolution(dissipation_rate, viscosity, DEALIASING.radius), mesh
     )
-    moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    skewness = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)[2]
+    moments = window["mean/longitudinal_derivative_moments"]
+    standardized = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)
+    skewness = evaluate(
+        StandardizedMoments(Capture("moments", moments.mean(dim=-1))), mesh
+    )[2]
     write_window_group(
         path,
         "scales",
         {
             "taylor_reynolds_number": reynolds,
             "resolution": resolution,
+            "longitudinal_derivative_standardized_moments": standardized,
             "longitudinal_derivative_skewness": skewness,
         },
     )
@@ -289,17 +332,15 @@ def build(
     time_series = requests(state, equation, budget_terms, viscosity)
     bands = logarithmic_bands(BAND_RATIO, mesh)
     wavenumbers = resolved_wavenumbers(mesh.points)
-    time_series["shell_to_shell_transfer"] = ShellToShellTransfer(
+    time_series["shell_to_shell_transfer"] = shell_to_shell_transfer(
         state[VELOCITY], bands, DEALIASING
-    )
-    time_series["band_edges"] = Capture(
-        "band_edges", torch.tensor(bands, device=mesh.device)
     )
     if wavenumbers:
         time_series |= mode_to_mode_requests(state, wavenumbers, mesh)
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
+        run_info(viscosity),
         {
             TIME_SERIES: TimeSeries(time_series, SNAPSHOT_INTERVAL),
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
@@ -310,7 +351,7 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        held = held_names(output / f"{TIME_SERIES}.h5", (*MODE_TO_MODE_NAMES, *LABELS))
+        held = held_names(output / f"{TIME_SERIES}.h5", MODE_TO_MODE_NAMES)
         extra = ("shell_to_shell_transfer", *held)
         analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
         path = output / TIME_STATISTICS_NAME
@@ -322,17 +363,14 @@ def build(
 
 def mode_to_mode_requests(
     state: State, wavenumbers: tuple[tuple[int, int, int], ...], mesh: Mesh
-) -> dict[str, Expression]:
+) -> dict[str, Expression | Labelled]:
     """Return the requests of the maps of ``wavenumbers``, by dataset name."""
     velocity = state[VELOCITY]
     return {
-        "mode_to_mode_transfer": ModeToModeTransfer(velocity, wavenumbers),
-        "mode_to_mode_potential": ModeToModePotential(velocity, wavenumbers),
-        "mode_to_shell_transfer": ModeToShellTransfer(velocity, wavenumbers),
-        "mode_to_shell_potential": ModeToShellPotential(velocity, wavenumbers),
-        "sampled_wavenumbers": Capture(
-            "sampled_wavenumbers", torch.tensor(wavenumbers, device=mesh.device)
-        ),
+        "mode_to_mode_transfer": mode_to_mode_transfer(velocity, wavenumbers),
+        "mode_to_mode_potential": mode_to_mode_potential(velocity, wavenumbers),
+        "mode_to_shell_transfer": mode_to_shell_transfer(velocity, wavenumbers),
+        "mode_to_shell_potential": mode_to_shell_potential(velocity, wavenumbers),
     }
 
 

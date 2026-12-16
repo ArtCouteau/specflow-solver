@@ -12,8 +12,16 @@ import numpy.typing as npt
 import torch
 
 from specflow.graph.expressions import Capture, Expression
+from specflow.graph.labelled import Labelled
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
+from specflow.run_info import (
+    RUN_INFO_NAME,
+    RunInfo,
+    append_resume,
+    check_run_info,
+    write_run_info,
+)
 from specflow.snapshots import (
     RESERVED_NAMES,
     SNAPSHOT_NAME,
@@ -38,7 +46,7 @@ TIME_STATISTICS_NAME = "time_statistics.h5"
 class TimeSeries:
     """The requests of one time series, by dataset name, and its interval in time."""
 
-    requests: Mapping[str, Expression]
+    requests: Mapping[str, Expression | Labelled]
     interval: float
 
 
@@ -49,17 +57,22 @@ class Outputs:
         self,
         path: Path | str,
         snapshot_interval: float,
+        run_info: RunInfo,
         time_series: Mapping[str, TimeSeries] | None = None,
     ) -> None:
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
+        self.run_info = run_info
         self.time_series = dict(time_series or {})
         Outputs._check_interval("snapshot", snapshot_interval)
         seen: set[str] = set()
         for name, series in self.time_series.items():
             check_name("time series", name)
             file_name = f"{name}.h5"
-            if file_name == TIME_STATISTICS_NAME or SNAPSHOT_NAME.fullmatch(file_name):
+            if file_name in (
+                TIME_STATISTICS_NAME,
+                RUN_INFO_NAME,
+            ) or SNAPSHOT_NAME.fullmatch(file_name):
                 raise ValueError(
                     f"time series name {name!r} clashes with another output file"
                 )
@@ -93,8 +106,9 @@ class Outputs:
         Besides the sets of time series due, the writer plans all of them at once.
         Their plans are timed if ``timed``.
         """
+        labels = self._labels(mesh)
         series = {
-            name: _SeriesWriter(self.path / f"{name}.h5", time_series)
+            name: _SeriesWriter(self.path / f"{name}.h5", time_series, labels)
             for name, time_series in self.time_series.items()
         }
         sets = {frozenset(names) for names in due if names}
@@ -109,9 +123,10 @@ class Outputs:
                     f"{', '.join(unknown)}"
                 )
         indices = snapshot_indices(self.path)
-        commit = code_commit()
+        info_path = self.path / RUN_INFO_NAME
         if resumed:
-            return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1, commit)
+            check_run_info(info_path, self.run_info, mesh)
+            return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1)
         if indices:
             raise FileExistsError(
                 f"{self.path} already holds snapshots; resume or choose another "
@@ -123,16 +138,36 @@ class Outputs:
                     f"{self.path} already holds the time series {writer.path.name}; "
                     f"resume or choose another directory"
                 )
-        return OutputWriter(self.path, mesh, series, plans, 0, commit)
+        if mesh.decomposition.rank == 0:
+            self.path.mkdir(parents=True, exist_ok=True)
+            write_run_info(info_path, self.run_info, mesh, code_commit())
+        return OutputWriter(self.path, mesh, series, plans, 0)
 
     def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
         requests = {
-            request: value
+            request: value.request if isinstance(value, Labelled) else value
             for name in sorted(names)
             for request, value in self.time_series[name].requests.items()
         }
         name = f"time series {', '.join(sorted(names))}"
         return Plan(requests, mesh, name=name, timed=timed)
+
+    def _labels(self, mesh: Mesh) -> dict[str, dict[str, npt.NDArray[Any]]]:
+        expressions = {
+            f"{request}/{label}": expression
+            for series in self.time_series.values()
+            for request, value in series.requests.items()
+            if isinstance(value, Labelled)
+            for label, expression in value.labels.items()
+        }
+        if not expressions:
+            return {}
+        results = Plan(expressions, mesh, name="labels").evaluate({})
+        labels: dict[str, dict[str, npt.NDArray[Any]]] = {}
+        for key, result in results.items():
+            request, label = key.split("/")
+            labels.setdefault(request, {})[label] = result.cpu().numpy()
+        return labels
 
     @staticmethod
     def _check_interval(kind: str, interval: float) -> None:
@@ -152,14 +187,12 @@ class OutputWriter:
         series: "Mapping[str, _SeriesWriter]",
         plans: Mapping[frozenset[str], Plan],
         index: int,
-        commit: str,
     ) -> None:
         self._path = path
         self._mesh = mesh
         self._series = series
         self._plans = plans
         self._index = index
-        self._commit = commit
 
     @property
     def plans(self) -> tuple[Plan, ...]:
@@ -178,6 +211,7 @@ class OutputWriter:
         """
         with h5py.File(latest_snapshot_path(self._path), "r") as snapshot:
             latest_step = int(read_number(snapshot.attrs, "step"))
+            start = read_number(snapshot.attrs, "time")
         if self._series:
             results = self._plans[frozenset(self._series)].evaluate(values)
             for writer in self._series.values():
@@ -185,6 +219,7 @@ class OutputWriter:
         if self._mesh.decomposition.rank == 0:
             for writer in self._series.values():
                 writer.cut_back(latest_step)
+            append_resume(self._path / RUN_INFO_NAME, code_commit(), start)
 
     def sample(
         self,
@@ -213,7 +248,7 @@ class OutputWriter:
         if mesh.decomposition.rank == 0:
             self._path.mkdir(parents=True, exist_ok=True)
             for series, series_columns in columns:
-                series.append(series_columns, self._commit)
+                series.append(series_columns)
             write_snapshot(
                 snapshot_path(self._path, self._index),
                 mesh,
@@ -222,7 +257,6 @@ class OutputWriter:
                 time,
                 step,
                 time_step,
-                self._commit,
             )
         self._index += 1
         for series in self._series.values():
@@ -232,8 +266,14 @@ class OutputWriter:
 class _SeriesWriter:
     """The file of one time series, its interval and its rows buffered on the CPU."""
 
-    def __init__(self, path: Path, series: TimeSeries) -> None:
+    def __init__(
+        self,
+        path: Path,
+        series: TimeSeries,
+        labels: Mapping[str, Mapping[str, npt.NDArray[Any]]],
+    ) -> None:
         self.path = path
+        self._labels = labels
         self._interval = series.interval
         self._times: list[float] = []
         self._steps: list[int] = []
@@ -276,6 +316,17 @@ class _SeriesWriter:
                     f"the time series {self.path.name} holds the request {name!r} "
                     f"in rows of shape {shapes[name]}, expected {tuple(result.shape)}"
                 )
+        with h5py.File(self.path, "r") as series:
+            for name in self._buffers:
+                stored: dict[str, Any] = dict(read_dataset(series, name).attrs)
+                expected = self._labels.get(name, {})
+                if stored.keys() != expected.keys() or not all(
+                    np.array_equal(stored[label], expected[label]) for label in stored
+                ):
+                    raise ValueError(
+                        f"the time series {self.path.name} labels the request "
+                        f"{name!r} differently from the run"
+                    )
 
     def cut_back(self, latest_step: int) -> None:
         with h5py.File(self.path, "r+") as series:
@@ -297,21 +348,20 @@ class _SeriesWriter:
                     )
         return columns
 
-    def append(self, columns: Mapping[str, torch.Tensor], commit: str) -> None:
+    def append(self, columns: Mapping[str, torch.Tensor]) -> None:
         if not self._steps:
             return
-        commits = len(self._steps) * [commit]
         with h5py.File(self.path, "a") as series:
             series.attrs["interval"] = self._interval
             _SeriesWriter._append(
                 series, "time", np.array(self._times, dtype=np.float64)
             )
             _SeriesWriter._append(series, "step", np.array(self._steps, dtype=np.int64))
-            _SeriesWriter._append(
-                series, "commit", np.array(commits, dtype=h5py.string_dtype())
-            )
             for name, column in columns.items():
+                created = name not in series
                 _SeriesWriter._append(series, name, column.numpy())
+                if created and name in self._labels:
+                    series[name].attrs.update(self._labels[name])
 
     def clear(self) -> None:
         self._times.clear()

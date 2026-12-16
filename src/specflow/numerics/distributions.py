@@ -10,6 +10,7 @@ from specflow.graph.expressions import (
     Expression,
     Operation,
 )
+from specflow.graph.labelled import Labelled
 from specflow.mesh import Mesh
 
 
@@ -71,9 +72,17 @@ class Histogram(ComponentwiseReduction):
         return 1
 
 
+def histogram(field_physical: Expression, bound: float, bins: int) -> Labelled:
+    """Return the counts of ``Histogram``, labelled with their ``edges``."""
+    return Labelled(
+        Histogram(field_physical, bound, bins),
+        {"edges": HistogramEdges(bound, bins)},
+    )
+
+
 @dataclass(frozen=True)
 class StandardizedMoments(Operation):
-    """The mean, variance, skewness and flatness from raw moments, on a leading axis."""
+    """The standardized moments of raw moments, zero where the variance is round-off."""
 
     moments: Expression
 
@@ -94,11 +103,11 @@ class StandardizedMoments(Operation):
             + 6 * mean_square * second
             - 3 * mean_square.square()
         )
-        constant = variance == 0
+        constant = variance <= torch.finfo(variance.dtype).eps * second
         skewness = third_central.div_(variance.pow(1.5))
         flatness = fourth_central.div_(variance.square())
-        skewness.masked_fill_(constant, torch.nan)
-        flatness.masked_fill_(constant, torch.nan)
+        skewness.masked_fill_(constant, 0)
+        flatness.masked_fill_(constant, 0)
         return torch.stack([first, variance, skewness, flatness])
 
 
