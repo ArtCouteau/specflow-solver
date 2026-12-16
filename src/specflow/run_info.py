@@ -26,8 +26,8 @@ class RunInfo:
 
 
 def write_run_info(path: Path, run_info: RunInfo, mesh: Mesh, commit: str) -> None:
-    """Write the run info of a fresh run, refusing an existing file."""
-    with h5py.File(path, "w-") as file:
+    """Write the run info of a fresh run, replacing any file left by a failed start."""
+    with h5py.File(path, "w") as file:
         file.attrs["commit"] = commit
         for name, attributes in _groups(run_info, mesh).items():
             file.create_group(name).attrs.update(attributes)
@@ -44,13 +44,11 @@ def write_run_info(path: Path, run_info: RunInfo, mesh: Mesh, commit: str) -> No
         )
 
 
-def check_run_info(
-    path: Path, run_info: RunInfo, mesh: Mesh, commit: str, time: float
-) -> None:
-    """Check a resumed run against the file, then append its start and commit."""
+def check_run_info(path: Path, run_info: RunInfo, mesh: Mesh) -> None:
+    """Check a resumed run against the file."""
     if not path.is_file():
         raise FileNotFoundError(f"{path} does not exist; the run cannot be resumed")
-    with h5py.File(path, "r+") as file:
+    with h5py.File(path, "r") as file:
         stored = {
             name: {key: _plain(value) for key, value in group.attrs.items()}
             for name, group in file.items()
@@ -65,6 +63,11 @@ def check_run_info(
                 f"the run cannot be resumed: {path.name} differs from the run in "
                 f"{_differences(stored, expected)}"
             )
+
+
+def append_resume(path: Path, commit: str, time: float) -> None:
+    """Append the start time and commit of a resumed run."""
+    with h5py.File(path, "r+") as file:
         resumes = file[RESUMES_GROUP]
         if not isinstance(resumes, h5py.Group):
             raise ValueError(f"{path.name} holds no group {RESUMES_GROUP!r}")

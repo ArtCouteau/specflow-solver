@@ -15,7 +15,13 @@ from specflow.graph.expressions import Capture, Expression
 from specflow.graph.labelled import Labelled
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
-from specflow.run_info import RUN_INFO_NAME, RunInfo, check_run_info, write_run_info
+from specflow.run_info import (
+    RUN_INFO_NAME,
+    RunInfo,
+    append_resume,
+    check_run_info,
+    write_run_info,
+)
 from specflow.snapshots import (
     RESERVED_NAMES,
     SNAPSHOT_NAME,
@@ -117,13 +123,9 @@ class Outputs:
                     f"{', '.join(unknown)}"
                 )
         indices = snapshot_indices(self.path)
-        commit = code_commit()
         info_path = self.path / RUN_INFO_NAME
         if resumed:
-            with h5py.File(latest_snapshot_path(self.path), "r") as snapshot:
-                start = read_number(snapshot.attrs, "time")
-            if mesh.decomposition.rank == 0:
-                check_run_info(info_path, self.run_info, mesh, commit, start)
+            check_run_info(info_path, self.run_info, mesh)
             return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1)
         if indices:
             raise FileExistsError(
@@ -138,7 +140,7 @@ class Outputs:
                 )
         if mesh.decomposition.rank == 0:
             self.path.mkdir(parents=True, exist_ok=True)
-            write_run_info(info_path, self.run_info, mesh, commit)
+            write_run_info(info_path, self.run_info, mesh, code_commit())
         return OutputWriter(self.path, mesh, series, plans, 0)
 
     def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
@@ -209,6 +211,7 @@ class OutputWriter:
         """
         with h5py.File(latest_snapshot_path(self._path), "r") as snapshot:
             latest_step = int(read_number(snapshot.attrs, "step"))
+            start = read_number(snapshot.attrs, "time")
         if self._series:
             results = self._plans[frozenset(self._series)].evaluate(values)
             for writer in self._series.values():
@@ -216,6 +219,7 @@ class OutputWriter:
         if self._mesh.decomposition.rank == 0:
             for writer in self._series.values():
                 writer.cut_back(latest_step)
+            append_resume(self._path / RUN_INFO_NAME, code_commit(), start)
 
     def sample(
         self,
@@ -312,6 +316,17 @@ class _SeriesWriter:
                     f"the time series {self.path.name} holds the request {name!r} "
                     f"in rows of shape {shapes[name]}, expected {tuple(result.shape)}"
                 )
+        with h5py.File(self.path, "r") as series:
+            for name in self._buffers:
+                stored: dict[str, Any] = dict(read_dataset(series, name).attrs)
+                expected = self._labels.get(name, {})
+                if stored.keys() != expected.keys() or not all(
+                    np.array_equal(stored[label], expected[label]) for label in stored
+                ):
+                    raise ValueError(
+                        f"the time series {self.path.name} labels the request "
+                        f"{name!r} differently from the run"
+                    )
 
     def cut_back(self, latest_step: int) -> None:
         with h5py.File(self.path, "r+") as series:
@@ -343,8 +358,9 @@ class _SeriesWriter:
             )
             _SeriesWriter._append(series, "step", np.array(self._steps, dtype=np.int64))
             for name, column in columns.items():
+                created = name not in series
                 _SeriesWriter._append(series, name, column.numpy())
-                if name in self._labels:
+                if created and name in self._labels:
                     series[name].attrs.update(self._labels[name])
 
     def clear(self) -> None:
