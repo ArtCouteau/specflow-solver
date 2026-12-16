@@ -25,7 +25,7 @@ from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLi
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import RawMoments, histogram
+from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
 from specflow.numerics.elementwise import SquaredNormScalar
 from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 from specflow.numerics.spectral import (
@@ -310,6 +310,7 @@ def requests(
     }
     tendency = equation.tendency(state, state[TIME])
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
+    moments = RawMoments(derivatives_physical)
     gradient = Gradient(velocity)
     return {
         "energy": KineticEnergy(velocity),
@@ -322,7 +323,8 @@ def requests(
         "velocity_gradient_mean_squares": ParsevalSum(SquaredNormScalar(gradient)),
         "energy_spectrum": EnergySpectrum(velocity),
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
-        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
+        "longitudinal_derivative_moments": moments,
+        "longitudinal_derivative_standardized_moments": StandardizedMoments(moments),
         "longitudinal_derivative_counts": histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
