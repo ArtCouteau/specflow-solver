@@ -16,7 +16,6 @@ from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import StandardizedMoments
 from specflow.numerics.shells import (
     ShellIntegral,
     ShellWavenumbers,
@@ -44,7 +43,6 @@ from specflow.processing.statistics import (
 )
 from specflow.request_sets import (
     Requests,
-    derivative_statistics,
     energetics,
     planes,
     spectra,
@@ -97,8 +95,6 @@ WINDOW = (
     "reynolds_stress_spectrum",
     *(f"{term}_budget_spectrum" for term in BUDGET_TERMS),
     *(f"{term}_enstrophy_budget_spectrum" for term in BUDGET_TERMS),
-    "longitudinal_derivative_moments",
-    "longitudinal_derivative_counts",
 )
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
@@ -139,26 +135,18 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
     resolution = evaluate(
         Resolution(dissipation_rate, viscosity, DEALIASING.radius), mesh
     )
-    moments = window["mean/longitudinal_derivative_moments"]
-    standardized = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)
-    skewness = evaluate(
-        StandardizedMoments(Capture("moments", moments.mean(dim=-1))), mesh
-    )[2]
     write_window_group(
         path,
         "scales",
         {
             "taylor_reynolds_number": reynolds,
             "resolution": resolution,
-            "longitudinal_derivative_standardized_moments": standardized,
-            "longitudinal_derivative_skewness": skewness,
         },
     )
     logger.info(
         f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
         f"dissipation {dissipation[0].item():.5g} +- {dissipation[1].item():.2g}, "
-        f"Re_lambda {reynolds.item():.4g}, kappa_max eta {resolution.item():.4g}, "
-        f"longitudinal derivative skewness {skewness.item():.4g}"
+        f"Re_lambda {reynolds.item():.4g}, kappa_max eta {resolution.item():.4g}"
     )
 
 
@@ -208,7 +196,6 @@ def main() -> None:
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
-        **derivative_statistics(velocity),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
         **{
             f"{name}_enstrophy_budget_spectrum": EnstrophyBudgetSpectrum(

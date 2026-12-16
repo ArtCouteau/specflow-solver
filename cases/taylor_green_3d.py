@@ -29,7 +29,6 @@ from specflow.physics.rheology import (
 )
 from specflow.request_sets import (
     Requests,
-    derivative_statistics,
     energetics,
     planes,
     scales,
@@ -143,7 +142,6 @@ def main() -> None:
         **scales(velocity, viscosity, TwoThirdsRule.radius),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
-        **derivative_statistics(velocity),
         "velocity_mean_squares": ParsevalSum(SquaredNormScalar(velocity)),
         "velocity_gradient_mean_squares": ParsevalSum(
             SquaredNormScalar(Gradient(velocity))
