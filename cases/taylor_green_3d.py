@@ -1,74 +1,45 @@
-"""The 3D Taylor-Green vortex, compared with the Incompact3d reference at its Re."""
+"""The 3D Taylor-Green vortex at Re 1250 without a model, as one script."""
 
 import argparse
 import logging
 import math
-import tempfile
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
-from typing import ClassVar, override
 
-import h5py
-import numpy as np
-import numpy.typing as npt
 import torch
 
-from case import Case, no_analysis
-from closures import Closure, Smagorinsky
-from spectra import LANDING_TOLERANCE, TIME_SERIES, Spectrum, read_column
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression
-from specflow.graph.labelled import Labelled
-from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLimiter
+from specflow.graph.expressions import Expression, total
+from specflow.graph.state import TIME
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
+from specflow.numerics.components import Contraction
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
 from specflow.numerics.elementwise import SquaredNormScalar
 from specflow.numerics.reductions import ParsevalSum, VolumeAverage
-from specflow.numerics.spectral import (
-    Gradient,
-    Project,
-    SphericalMask,
-    ToPhysical,
-    band_edge,
-    plane,
-)
+from specflow.numerics.spectral import Gradient, Project, SphericalMask
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
-from specflow.physics.energetics import (
-    DissipationPhysical,
-    DissipationRate,
-    Enstrophy,
-    EnstrophyPhysical,
-    EnstrophyRate,
-    Helicity,
-    KineticEnergy,
-    KineticEnergyRate,
+from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
+from specflow.physics.rheology import (
+    ResidualDissipationPhysical,
+    ResidualStressPhysical,
+    SmagorinskyStressPhysical,
 )
-from specflow.physics.kinematics import (
-    LongitudinalDerivativesPhysical,
-    StrainRateTensorPhysical,
-    VorticitySpectral,
+from specflow.request_sets import (
+    Requests,
+    derivative_statistics,
+    energetics,
+    planes,
+    scales,
+    spectra,
+    time_stepping,
 )
-from specflow.physics.rheology import ResolvedDissipationPhysical
-from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
-from specflow.snapshots import code_commit
-from specflow.terms import (
-    AdvectionRotationalFormVector,
-    Diffusion,
-    DiffusiveTerm,
-    StressClosure,
-    StressClosureCarreau,
-    Term,
-)
+from specflow.terms import AdvectionRotationalFormVector, Diffusion, DiffusiveTerm, Term
 
-DATA = Path(__file__).resolve().parents[1] / "data"
-REFERENCES: dict[float, Path] = {1250: DATA / "TGV_Re1250.dat"}
 VELOCITY = "velocity"
 LENGTH = 2 * math.pi
 REYNOLDS = 1250
@@ -76,415 +47,137 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 SNAPSHOT_INTERVAL = 5.0
 REQUESTS_INTERVAL = 0.02
-PLANES = "planes"
 PLANES_INTERVAL = 0.1
 END = 20.0
-DERIVATIVE_BOUND = 20.0
-DERIVATIVE_BINS = 200
-BENCHMARK_END = 1.0
-BENCHMARK_INTERVAL = 0.05
-BENCHMARK_COLUMNS = (
-    "step",
-    "time",
-    "energy",
-    "enstrophy",
-    "dissipation_rate",
-    "kinetic_energy_rate",
-    "enstrophy_rate",
-    "helicity",
-)
-
-COMPONENTS = ("u", "v", "w")
-DIRECTIONS = ("x", "y", "z")
-REFERENCE_COLUMNS = (
-    "time",
-    "energy",
-    "energy_decay_rate",
-    "dissipation_rate",
-    "enstrophy",
-    *(f"{component}_mean_square" for component in COMPONENTS),
-    *(
-        f"d{component}_d{direction}_mean_square"
-        for component in COMPONENTS
-        for direction in DIRECTIONS
-    ),
+A_PRIORI_MESHES = (64, 128)
+A_PRIORI_COEFFICIENT = 0.17
+A_PRIORI_MOMENTS = (
+    "stress_exact_model",
+    "stress_exact_exact",
+    "stress_model_model",
+    "dissipation_exact",
+    "dissipation_model",
+    "dissipation_exact_exact",
+    "dissipation_exact_model",
+    "dissipation_model_model",
+    "strain_rate_cube",
 )
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
-@dataclass(frozen=True)
-class Carreau(Closure):
-    r"""Carreau's law with the molecular viscosity as $\nu_\infty$, filtered by 2/3."""
-
-    dissipation_name: ClassVar[str] = "resolved_dissipation_rate"
-    zero_shear_viscosity: float = 1 / 100
-    time_constant: float = 1.0
-    power_index: float = 0.5
-
-    @override
-    def term(self, mesh: Mesh, viscosity: float, velocity: str) -> StressClosure:
-        return StressClosureCarreau(
-            velocity=velocity,
-            zero_shear_viscosity=self.zero_shear_viscosity,
-            infinite_shear_viscosity=viscosity,
-            time_constant=self.time_constant,
-            power_index=self.power_index,
-            filter_spectral=SphericalMask(TwoThirdsRule.radius),
-        )
-
-    @override
-    def parameters(self) -> dict[str, float | int | str]:
-        return {
-            "name": "carreau",
-            "zero_shear_viscosity": self.zero_shear_viscosity,
-            "time_constant": self.time_constant,
-            "power_index": self.power_index,
-        }
-
-    @override
-    def description(self) -> str:
-        return (
-            f"Carreau zero-shear viscosity {self.zero_shear_viscosity}, "
-            f"time constant {self.time_constant}, power index {self.power_index}, "
-            "filter the 2/3 mask"
-        )
-
-
-CLOSURES: dict[str, Closure] = {"smagorinsky": Smagorinsky(), "carreau": Carreau()}
-
-
-def build(
-    points: int,
-    reynolds: float,
-    output: Path,
-    closure: Closure | None = None,
-    device: torch.device = torch.device("cpu"),
-    interval: float = REQUESTS_INTERVAL,
-    diffusion_target: float | None = None,
-    extra_series: Callable[[State], Mapping[str, TimeSeries]] | None = None,
-) -> Case:
-    r"""Return the case on $N^3$ points at $Re = 1 / \nu$, writing to ``output``.
-
-    It limits the time step by the CFL number, and by the diffusion number of
-    its diffusive terms when ``diffusion_target`` is given. ``extra_series``,
-    given the state, returns more time series for the outputs.
-    """
-    viscosity = 1 / reynolds
-    mesh = Mesh(points, LENGTH, 3, device=device)
-    terms: dict[str, Term] = {
-        "diffusion": Diffusion(viscosity),
-        "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
-    }
-    closure_term = None if closure is None else closure.term(mesh, viscosity, VELOCITY)
-    if closure_term is not None:
-        terms["closure"] = closure_term
-    equation = Equation(VELOCITY, list(terms.values()), projection=Project)
-    limiters: list[TimeStepLimiter] = [CFLLimiter(VELOCITY, CFL_TARGET)]
-    if diffusion_target is not None:
-        diffusive = [term for term in terms.values() if isinstance(term, DiffusiveTerm)]
-        limiters.append(DiffusionLimiter(diffusive, diffusion_target))
-    integrator = IFRK4(INITIAL_TIME_STEP, limiters)
-    simulation = Simulation(mesh, [equation], integrator)
-    state = simulation.state
-    time_series = requests(state, equation, viscosity, terms)
-    if closure is not None and closure_term is not None:
-        time_series[closure.dissipation_name] = closure_dissipation_rate(
-            state, closure_term
-        )
-    parameters: dict[str, Mapping[str, float | int | str]] = {
-        "equation": {
-            "reynolds_number": reynolds,
-            "dealiasing_radius": TwoThirdsRule.radius,
-        },
-        "initial_state": {"flow": "taylor_green_3d"},
-        "time_stepping": {
-            "integrator": "IFRK4",
-            "cfl_target": CFL_TARGET,
-            "initial_time_step": INITIAL_TIME_STEP,
-            **(
-                {}
-                if diffusion_target is None
-                else {"diffusion_target": diffusion_target}
-            ),
-        },
-    }
-    if closure is not None:
-        parameters["closure"] = closure.parameters()
-    outputs = Outputs(
-        output,
-        SNAPSHOT_INTERVAL,
-        RunInfo(parameters),
-        {
-            TIME_SERIES: TimeSeries(time_series, interval),
-            PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
-            **({} if extra_series is None else extra_series(state)),
-        },
+def a_priori_moments(
+    velocity: Expression, points: int, les_points: int
+) -> dict[str, Expression]:
+    """Return the fields averaged for the a priori measures at ``les_points``."""
+    mask = SphericalMask(TwoThirdsRule.radius * les_points / points)
+    width = LENGTH / les_points
+    strain_physical = StrainRateTensorPhysical(velocity * mask)
+    exact_physical = ResidualStressPhysical(velocity, mask)
+    model_physical = SmagorinskyStressPhysical(
+        strain_physical, A_PRIORI_COEFFICIENT, width
     )
-
-    def initial() -> dict[str, torch.Tensor]:
-        velocity_physical = flows.taylor_green_3d_physical(mesh)
-        return {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
-
-    reference = REFERENCES.get(reynolds)
-    analysis = no_analysis if reference is None else reference_errors(output, reference)
-    return Case(simulation, outputs, initial, END, reference, analysis)
-
-
-def reference_errors(output: Path, reference: Path) -> Callable[[], None]:
-    r"""Return the analysis writing the relative errors to ``reference``.
-
-    It adds ``energy_error`` and ``dissipation_rate_error``, $|q - q_\text{ref}| /
-    |q_\text{ref}|$ at each output time, to the time series in ``output``.
-    """
-
-    def analysis() -> None:
-        expected = read_reference(reference)
-        columns = read_columns(output)
-        with h5py.File(output / f"{TIME_SERIES}.h5", "r+") as series:
-            for name in ("energy", "dissipation_rate"):
-                values = np.interp(columns["time"], expected["time"], expected[name])
-                key = f"{name}_error"
-                if key in series:
-                    del series[key]
-                series[key] = np.abs(columns[name] - values) / np.abs(values)
-
-    return analysis
-
-
-def write_benchmark(
-    path: Path,
-    points: int,
-    reynolds: float,
-    closure: Closure | None,
-    device: torch.device,
-) -> None:
-    """Run the case up to the benchmark's end and write its scalar rows to ``path``."""
-    columns: list[str] = list(BENCHMARK_COLUMNS)
-    if closure is not None:
-        columns.insert(columns.index("dissipation_rate") + 1, closure.dissipation_name)
-    with tempfile.TemporaryDirectory() as directory:
-        output = Path(directory)
-        case = build(points, reynolds, output, closure, device, BENCHMARK_INTERVAL)
-        case.run(BENCHMARK_END)
-        with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
-            rows = np.stack(
-                [np.asarray(series[name], dtype=np.float64) for name in columns],
-                axis=1,
-            )
-    closure_text = "no closure" if closure is None else closure.description()
-    header = "\n".join(
-        [
-            "3D Taylor-Green vortex, our own benchmark",
-            f"points {points}, length 2 pi, Reynolds number {reynolds}, "
-            f"{closure_text}, IFRK4, CFL target {CFL_TARGET}, "
-            f"initial time step {INITIAL_TIME_STEP}, end {BENCHMARK_END}, "
-            f"requests interval {BENCHMARK_INTERVAL}",
-            f"commit {code_commit() or 'unknown'}",
-            " ".join(columns),
-        ]
+    exact_dissipation = ResidualDissipationPhysical(exact_physical, strain_physical)
+    model_dissipation = ResidualDissipationPhysical(model_physical, strain_physical)
+    strain_rate = StrainRatePhysical(strain_physical)
+    fields = (
+        Contraction(exact_physical, model_physical),
+        Contraction(exact_physical, exact_physical),
+        Contraction(model_physical, model_physical),
+        exact_dissipation,
+        model_dissipation,
+        exact_dissipation * exact_dissipation,
+        exact_dissipation * model_dissipation,
+        model_dissipation * model_dissipation,
+        strain_rate**3,
     )
-    formats = ["%d"] + (len(columns) - 1) * ["%.17e"]
-    np.savetxt(path, rows, fmt=formats, header=header)
+    return dict(zip(A_PRIORI_MOMENTS, fields, strict=True))
 
 
-def closure_dissipation_rate(state: State, closure: StressClosure) -> Expression:
-    r"""Return the rate $\langle \sigma_{ij} S_{ij} \rangle$ the closure dissipates."""
-    strain_physical = StrainRateTensorPhysical(state[VELOCITY])
-    return VolumeAverage(
-        ResolvedDissipationPhysical(closure.stress_physical(state), strain_physical)
-    )
-
-
-def requests(
-    state: State,
-    equation: Equation,
-    viscosity: float,
-    budget_terms: Mapping[str, Term],
-) -> dict[str, Expression | Labelled]:
-    """Return the requests of the scalars time series, by dataset name."""
-    velocity = state[VELOCITY]
-    budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
-        for name, term in budget_terms.items()
-    }
-    tendency = equation.tendency(state, state[TIME])
-    derivatives_physical = LongitudinalDerivativesPhysical(velocity)
-    moments = RawMoments(derivatives_physical)
-    gradient = Gradient(velocity)
+def a_priori_requests(velocity: Expression, points: int) -> Requests:
+    """Return the volume averages of the a priori moments on each coarser mesh."""
     return {
-        "energy": KineticEnergy(velocity),
-        "dissipation_rate": DissipationRate(velocity, viscosity),
-        "enstrophy": Enstrophy(velocity),
-        "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
-        "enstrophy_rate": EnstrophyRate(velocity, tendency),
-        "helicity": Helicity(velocity),
-        "velocity_mean_squares": ParsevalSum(SquaredNormScalar(velocity)),
-        "velocity_gradient_mean_squares": ParsevalSum(SquaredNormScalar(gradient)),
-        "energy_spectrum": EnergySpectrum(velocity),
-        **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
-        "longitudinal_derivative_moments": moments,
-        "longitudinal_derivative_standardized_moments": StandardizedMoments(moments),
-        "longitudinal_derivative_counts": histogram(
-            derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
-        ),
+        f"a_priori_{name}_{les_points}": VolumeAverage(moment)
+        for les_points in A_PRIORI_MESHES
+        if les_points < points
+        for name, moment in a_priori_moments(velocity, points, les_points).items()
     }
-
-
-def planes(state: State, viscosity: float) -> dict[str, Expression | Labelled]:
-    """Return the requests of the planes time series, by dataset name."""
-    velocity = state[VELOCITY]
-    vorticity_physical = ToPhysical(VorticitySpectral(velocity))
-    strain_physical = StrainRateTensorPhysical(velocity)
-    fields: dict[str, Expression] = {
-        "velocity": ToPhysical(velocity),
-        "vorticity": vorticity_physical,
-        "dissipation": DissipationPhysical(strain_physical, viscosity),
-        "enstrophy": EnstrophyPhysical(vorticity_physical),
-    }
-    return {f"{name}_plane": plane(field) for name, field in fields.items()}
-
-
-def reference_peak(reference: Path) -> tuple[float, float]:
-    """Return the time and value of the reference's peak dissipation."""
-    rows = [
-        [float(value) for value in line.split()]
-        for line in reference.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
-    columns = torch.tensor(rows, dtype=torch.float64).T
-    return peak(columns[0], columns[3])
-
-
-def peak(time: torch.Tensor, values: torch.Tensor) -> tuple[float, float]:
-    """Return the time and value of the largest of a series of values."""
-    index = int(values.argmax().item())
-    return time[index].item(), values[index].item()
-
-
-def series_peak(path: Path, name: str) -> tuple[float, float]:
-    """Return the time and value of the peak of a diagnostic of a time series."""
-    with h5py.File(path / f"{TIME_SERIES}.h5", "r") as series:
-        time, values = (read_column(series, key) for key in ("time", name))
-    return peak(time, values)
-
-
-def read_reference(reference: Path) -> dict[str, npt.NDArray[np.float64]]:
-    """Return the columns of an Incompact3d reference, by name."""
-    rows = np.loadtxt(reference, dtype=np.float64, comments="#")
-    return {name: rows[:, index] for index, name in enumerate(REFERENCE_COLUMNS)}
-
-
-def read_columns(output: Path) -> dict[str, npt.NDArray[np.float64]]:
-    """Return the Incompact3d columns formed from a run's time series, by name."""
-    with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
-        names = (
-            "time",
-            "energy",
-            "kinetic_energy_rate",
-            "dissipation_rate",
-            "enstrophy",
-            "velocity_mean_squares",
-            "velocity_gradient_mean_squares",
-        )
-        values = {name: read_column(series, name).numpy() for name in names}
-    rows = len(values["time"])
-    mean_squares = np.concatenate(
-        [
-            values["velocity_mean_squares"].reshape(rows, -1),
-            values["velocity_gradient_mean_squares"].reshape(rows, -1),
-        ],
-        axis=1,
-    )
-    scalars = [
-        values["time"],
-        values["energy"],
-        -values["kinetic_energy_rate"],
-        values["dissipation_rate"],
-        values["enstrophy"],
-    ]
-    columns = np.concatenate([np.stack(scalars, axis=1), mean_squares], axis=1)
-    return {name: columns[:, index] for index, name in enumerate(REFERENCE_COLUMNS)}
-
-
-def column_errors(
-    columns: Mapping[str, npt.NDArray[np.float64]],
-    reference: Mapping[str, npt.NDArray[np.float64]],
-    end: float = END,
-) -> dict[str, float]:
-    r"""Return the error of each column over $[0, t_\text{end}]$.
-
-    The error is $\int |q - q_\text{ref}| \, \mathrm{d}t / \int |q_\text{ref}| \,
-    \mathrm{d}t$, with the run interpolated onto the reference's output times.
-    """
-    time = columns["time"]
-    if time[-1] < end * (1 - LANDING_TOLERANCE):
-        raise ValueError(f"the run ends at {time[-1]}, before {end}")
-    kept = reference["time"] <= end * (1 + LANDING_TOLERANCE)
-    reference_time = reference["time"][kept]
-    errors: dict[str, float] = {}
-    for name in REFERENCE_COLUMNS[1:]:
-        expected = reference[name][kept]
-        values = np.interp(reference_time, time, columns[name])
-        difference = np.trapezoid(np.abs(values - expected), reference_time)
-        errors[name] = float(
-            difference / np.trapezoid(np.abs(expected), reference_time)
-        )
-    return errors
-
-
-def spectrum_error(spectrum: Spectrum, reference: Spectrum, points: int) -> float:
-    r"""Return the error of a spectrum over the resolved band of a run on $N^3$ points.
-
-    The band holds the shells $m \ge 1$ whose every mode lies in the 2/3 band of
-    $N$ points, $\kappa_m + \Delta\kappa / 2 \le \kappa_\text{max}$; the error is
-    $\int |E - E_\text{ref}| \, \mathrm{d}\kappa / \int |E_\text{ref}| \,
-    \mathrm{d}\kappa$ over it.
-    """
-    wavenumbers = spectrum.wavenumbers
-    width = wavenumbers[1] - wavenumbers[0]
-    edge = band_edge(TwoThirdsRule.radius, points, LENGTH)
-    band = (wavenumbers >= width / 2) & (wavenumbers + width / 2 <= edge)
-    kept = wavenumbers[band]
-    expected = reference.values[: len(wavenumbers)][band]
-    difference = np.trapezoid(np.abs(spectrum.values[band] - expected), kept)
-    return float(difference / np.trapezoid(np.abs(expected), kept))
 
 
 def main() -> None:
-    """Run the case, resume it or write its benchmark, and log its peak dissipation."""
+    """Run the vortex on $N^3$ points, or resume it from its latest snapshot."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
-    parser.add_argument("--reynolds", type=float, default=REYNOLDS)
-    parser.add_argument("--closure", choices=sorted(CLOSURES))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--benchmark", type=Path, help="write the benchmark there")
     arguments = parser.parse_args()
     points: int = arguments.points
-    reynolds: float = arguments.reynolds
-    closure = None if arguments.closure is None else CLOSURES[arguments.closure]
     output: Path = arguments.output or Path(f"taylor_green_3d_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if arguments.benchmark is not None:
-        write_benchmark(arguments.benchmark, points, reynolds, closure, device)
-        return
-    case = build(points, reynolds, output, closure, device)
+    viscosity = 1 / REYNOLDS
+    mesh = Mesh(points, LENGTH, 3, device=device)
+    terms: Mapping[str, Term] = {
+        "diffusion": Diffusion(viscosity),
+        "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
+    }
+    equation = Equation(VELOCITY, list(terms.values()), projection=Project)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator)
+    state = simulation.state
+    velocity = state[VELOCITY]
+    contributions = {
+        name: equation.contribution(term, state, state[TIME])
+        for name, term in terms.items()
+    }
+    diffusivity = total(
+        [
+            term.diffusivity(state)
+            for term in terms.values()
+            if isinstance(term, DiffusiveTerm)
+        ]
+    )
+    series: Requests = {
+        **energetics(velocity, viscosity, equation.tendency(state, state[TIME])),
+        **scales(velocity, viscosity, TwoThirdsRule.radius),
+        **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
+        **spectra(velocity, contributions),
+        **derivative_statistics(velocity),
+        "velocity_mean_squares": ParsevalSum(SquaredNormScalar(velocity)),
+        "velocity_gradient_mean_squares": ParsevalSum(
+            SquaredNormScalar(Gradient(velocity))
+        ),
+        **a_priori_requests(velocity, points),
+    }
+    outputs = Outputs(
+        output,
+        SNAPSHOT_INTERVAL,
+        RunInfo(
+            {
+                "equation": {
+                    "reynolds_number": REYNOLDS,
+                    "dealiasing_radius": TwoThirdsRule.radius,
+                },
+                "initial_state": {"flow": "taylor_green_3d"},
+                "time_stepping": {
+                    "integrator": "IFRK4",
+                    "cfl_target": CFL_TARGET,
+                    "initial_time_step": INITIAL_TIME_STEP,
+                },
+            }
+        ),
+        {
+            "time_series": TimeSeries(series, REQUESTS_INTERVAL),
+            "planes": TimeSeries(planes(velocity, viscosity), PLANES_INTERVAL),
+        },
+    )
     if arguments.resume:
-        case.resume()
+        simulation.resume(END, outputs)
     else:
-        case.run()
-    case.analyze()
-
-    peak_time, peak_dissipation = series_peak(output, "dissipation_rate")
-    logger.info(f"peak dissipation {peak_dissipation:.5g} at t = {peak_time:.4g}")
-    if case.reference is not None:
-        reference_time, reference_dissipation = reference_peak(case.reference)
-        logger.info(
-            f"reference {reference_dissipation:.5g} at t = {reference_time:.4g}"
-        )
+        initial = mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
+        simulation.run({VELOCITY: initial}, END, outputs)
+    logger.info(f"finished at t = {END}")
 
 
 if __name__ == "__main__":
