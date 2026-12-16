@@ -121,6 +121,7 @@ WINDOW = (
     "helicity",
     "kinetic_energy_rate",
     "injection_rate",
+    "flux",
     "energy_spectrum",
     "enstrophy_spectrum",
     "helicity_spectrum",
