@@ -13,6 +13,7 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
+from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum
@@ -74,7 +75,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral),
     }
     time_series = {"time_series": TimeSeries(requests, 0.05)}
-    outputs = Outputs(tmp_path, 0.1, time_series)
+    outputs = Outputs(tmp_path, 0.1, RunInfo({}), time_series)
     simulation.run({"velocity": initial_velocity_spectral(mesh)}, 0.3, outputs)
     online = read_time_series(tmp_path)
     plan = Plan(requests, mesh, name="offline")

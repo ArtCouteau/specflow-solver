@@ -19,22 +19,23 @@ from closures import Closure, Smagorinsky
 from spectra import LANDING_TOLERANCE, TIME_SERIES, Spectrum, read_column
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
+from specflow.graph.labelled import Labelled
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
+from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
 from specflow.numerics.elementwise import SquaredNormScalar
 from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 from specflow.numerics.shells import ShellCounts, ShellWavenumbers
 from specflow.numerics.spectral import (
     Gradient,
-    Plane,
     Project,
     SphericalMask,
     ToPhysical,
     band_edge,
+    plane,
 )
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
@@ -55,6 +56,7 @@ from specflow.physics.kinematics import (
 )
 from specflow.physics.rheology import ResolvedDissipationPhysical
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import code_commit
 from specflow.terms import (
@@ -133,6 +135,15 @@ class Carreau(Closure):
         )
 
     @override
+    def parameters(self) -> dict[str, float | int | str]:
+        return {
+            "name": "carreau",
+            "zero_shear_viscosity": self.zero_shear_viscosity,
+            "time_constant": self.time_constant,
+            "power_index": self.power_index,
+        }
+
+    @override
     def description(self) -> str:
         return (
             f"Carreau zero-shear viscosity {self.zero_shear_viscosity}, "
@@ -182,9 +193,29 @@ def build(
         time_series[closure.dissipation_name] = closure_dissipation_rate(
             state, closure_term
         )
+    parameters: dict[str, Mapping[str, float | int | str]] = {
+        "equation": {
+            "reynolds_number": reynolds,
+            "dealiasing_radius": TwoThirdsRule.radius,
+        },
+        "initial_state": {"flow": "taylor_green_3d"},
+        "time_stepping": {
+            "integrator": "IFRK4",
+            "cfl_target": CFL_TARGET,
+            "initial_time_step": INITIAL_TIME_STEP,
+            **(
+                {}
+                if diffusion_target is None
+                else {"diffusion_target": diffusion_target}
+            ),
+        },
+    }
+    if closure is not None:
+        parameters["closure"] = closure.parameters()
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
+        RunInfo(parameters),
         {
             TIME_SERIES: TimeSeries(time_series, interval),
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),
@@ -271,7 +302,7 @@ def requests(
     equation: Equation,
     viscosity: float,
     budget_terms: Mapping[str, Term],
-) -> dict[str, Expression]:
+) -> dict[str, Expression | Labelled]:
     """Return the requests of the scalars time series, by dataset name."""
     velocity = state[VELOCITY]
     budgets = {
@@ -295,7 +326,7 @@ def requests(
         **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
         "longitudinal_derivative_moments": moments,
         "longitudinal_derivative_standardized_moments": StandardizedMoments(moments),
-        "longitudinal_derivative_counts": Histogram(
+        "longitudinal_derivative_counts": histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
         "shell_wavenumbers": ShellWavenumbers(),
@@ -303,7 +334,7 @@ def requests(
     }
 
 
-def planes(state: State, viscosity: float) -> dict[str, Expression]:
+def planes(state: State, viscosity: float) -> dict[str, Expression | Labelled]:
     """Return the requests of the planes time series, by dataset name."""
     velocity = state[VELOCITY]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
@@ -314,7 +345,7 @@ def planes(state: State, viscosity: float) -> dict[str, Expression]:
         "dissipation": DissipationPhysical(strain_physical, viscosity),
         "enstrophy": EnstrophyPhysical(vorticity_physical),
     }
-    return {f"{name}_plane": Plane(field) for name, field in fields.items()}
+    return {f"{name}_plane": plane(field) for name, field in fields.items()}
 
 
 def reference_peak(reference: Path) -> tuple[float, float]:

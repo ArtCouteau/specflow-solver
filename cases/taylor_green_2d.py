@@ -26,6 +26,7 @@ from specflow.physics.energetics import (
     KineticEnergyRate,
 )
 from specflow.physics.kinematics import DivergenceRms
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import snapshots
 from specflow.terms import AdvectionRotationalFormVector, Diffusion
@@ -70,9 +71,24 @@ def build(output: Path) -> Case:
             velocity, equation.tendency(state, state[TIME])
         ),
     }
+    run_info = RunInfo(
+        {
+            "equation": {
+                "viscosity": VISCOSITY,
+                "dealiasing_radius": TwoThirdsRule.radius,
+            },
+            "initial_state": {"flow": "taylor_green_2d"},
+            "time_stepping": {
+                "integrator": "IFRK4",
+                "cfl_target": CFL_TARGET,
+                "initial_time_step": INITIAL_TIME_STEP,
+            },
+        }
+    )
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
+        run_info,
         {"time_series": TimeSeries(requests, REQUESTS_INTERVAL)},
     )
 

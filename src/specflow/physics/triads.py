@@ -6,7 +6,14 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Composite, Expression, Operation, Stack
+from specflow.graph.expressions import (
+    Capture,
+    Composite,
+    Expression,
+    Operation,
+    Stack,
+)
+from specflow.graph.labelled import Labelled
 from specflow.mesh import Mesh
 from specflow.numerics.components import Inner, Outer, RealInner, SquaredNormVector
 from specflow.numerics.dealiasing import QuadraticDealiasing
@@ -44,6 +51,18 @@ class ShellToShellTransfer(Composite):
         return Stack(tuple(rows), axes_after=1)
 
 
+def shell_to_shell_transfer(
+    velocity_spectral: Expression,
+    bands: tuple[int, ...],
+    dealiasing: type[QuadraticDealiasing],
+) -> Labelled:
+    """Return the ``ShellToShellTransfer``, labelled with its ``band_edges``."""
+    return Labelled(
+        ShellToShellTransfer(velocity_spectral, bands, dealiasing),
+        {"band_edges": Capture("band_edges", torch.tensor(bands))},
+    )
+
+
 def _transfer_halves(
     velocity_spectral: Expression, wavenumber: tuple[int, ...]
 ) -> tuple[Expression, Expression]:
@@ -78,6 +97,20 @@ class ModeToModeTransfer(Composite):
         return Stack(tuple(rows), axes_after=2)
 
 
+def mode_to_mode_transfer(
+    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
+) -> Labelled:
+    """Return the ``ModeToModeTransfer``, labelled with its sampled wavenumbers."""
+    return Labelled(
+        ModeToModeTransfer(velocity_spectral, wavenumbers),
+        {
+            "sampled_wavenumbers": Capture(
+                "sampled_wavenumbers", torch.tensor(wavenumbers)
+            )
+        },
+    )
+
+
 @dataclass(frozen=True)
 class ModeToShellTransfer(Composite):
     r"""The transfer $T(\kappa|m)$, the sum of $T(\kappa|\kappa')$ over shell $m$."""
@@ -93,6 +126,20 @@ class ModeToShellTransfer(Composite):
             beyond_plane = ParsevalWeights() - 1.0
             rows.append(ShellTotal(direct + mirrored * beyond_plane))
         return Stack(tuple(rows), axes_after=1)
+
+
+def mode_to_shell_transfer(
+    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
+) -> Labelled:
+    """Return the ``ModeToShellTransfer``, labelled with its sampled wavenumbers."""
+    return Labelled(
+        ModeToShellTransfer(velocity_spectral, wavenumbers),
+        {
+            "sampled_wavenumbers": Capture(
+                "sampled_wavenumbers", torch.tensor(wavenumbers)
+            )
+        },
+    )
 
 
 def _potential_halves(
@@ -130,6 +177,20 @@ class ModeToModePotential(Composite):
         return Stack(tuple(rows), axes_after=2)
 
 
+def mode_to_mode_potential(
+    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
+) -> Labelled:
+    """Return the ``ModeToModePotential``, labelled with its sampled wavenumbers."""
+    return Labelled(
+        ModeToModePotential(velocity_spectral, wavenumbers),
+        {
+            "sampled_wavenumbers": Capture(
+                "sampled_wavenumbers", torch.tensor(wavenumbers)
+            )
+        },
+    )
+
+
 @dataclass(frozen=True)
 class ModeToShellPotential(Composite):
     r"""The potential $\Phi(\kappa|m)$, summed over shell $m$."""
@@ -148,6 +209,20 @@ class ModeToShellPotential(Composite):
             beyond_plane = ParsevalWeights() - 1.0
             rows.append(ShellTotal(direct + mirrored * beyond_plane))
         return Stack(tuple(rows), axes_after=1)
+
+
+def mode_to_shell_potential(
+    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
+) -> Labelled:
+    """Return the ``ModeToShellPotential``, labelled with its sampled wavenumbers."""
+    return Labelled(
+        ModeToShellPotential(velocity_spectral, wavenumbers),
+        {
+            "sampled_wavenumbers": Capture(
+                "sampled_wavenumbers", torch.tensor(wavenumbers)
+            )
+        },
+    )
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,7 @@
 """Decaying grid turbulence from the spectrum of Comte-Bellot and Corrsin (1971)."""
 
 import argparse
+from collections.abc import Mapping
 import logging
 from dataclasses import dataclass
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from specflow.outputs import Outputs, TimeSeries
 from specflow.physics import flows
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import EnergySpectrum
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
@@ -184,9 +186,32 @@ def build(
         "energy_spectrum": EnergySpectrum(velocity),
         "shell_wavenumbers": ShellWavenumbers(),
     }
+    parameters: dict[str, Mapping[str, float | int | str]] = {
+        "equation": {
+            "viscosity": VISCOSITY,
+            "grid_mesh": GRID_MESH,
+            "mesh_reynolds_number": MESH_REYNOLDS,
+            "speed": SPEED,
+            "dealiasing_radius": TwoThirdsRule.radius,
+        },
+        "initial_state": {
+            "initial_station": INITIAL_STATION,
+            "low_wavenumber_power": LOW_WAVENUMBER_POWER,
+            "velocity_seed": VELOCITY_SEED,
+        },
+        "time_stepping": {
+            "integrator": "IFRK4",
+            "cfl_target": CFL_TARGET,
+            "initial_time_step": INITIAL_TIME_STEP,
+            **({} if closure is None else {"diffusion_target": DIFFUSION_TARGET}),
+        },
+    }
+    if closure is not None:
+        parameters["closure"] = closure.parameters()
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
+        RunInfo(parameters),
         {TIME_SERIES: TimeSeries(requests, TIME_SERIES_INTERVAL)},
     )
 

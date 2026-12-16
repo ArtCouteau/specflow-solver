@@ -15,7 +15,7 @@ from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.distributions import Histogram, RawMoments
+from specflow.numerics.distributions import RawMoments, histogram
 from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics.kinematics import CFLNumber, DiffusionNumber
@@ -47,6 +47,7 @@ class ClosureSetup:
     description: str
     viscosity: Callable[[Mesh], float]
     closure: Callable[[Mesh], StressClosure]
+    constants: Mapping[str, float | int | str]
     dissipation_name: str
     dissipation: Callable[[State, Mesh], Expression]
     viscosity_bound: float
@@ -112,7 +113,7 @@ def build(
         **viscous,
         setup.dissipation_name: setup.dissipation(state, mesh),
         "viscosity_moments": RawMoments(viscosity_physical),
-        "viscosity_counts": Histogram(
+        "viscosity_counts": histogram(
             viscosity_physical, setup.viscosity_bound, VISCOSITY_BINS
         ),
     }
@@ -120,6 +121,11 @@ def build(
     outputs = Outputs(
         output,
         interval,
+        forced_hit.run_info(
+            molecular_viscosity,
+            {"name": name, **setup.constants},
+            DIFFUSION_TARGET,
+        ),
         {
             forced_hit.TIME_SERIES: TimeSeries(time_series, interval),
             forced_hit.PLANES: TimeSeries(

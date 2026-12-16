@@ -12,8 +12,10 @@ import numpy.typing as npt
 import torch
 
 from specflow.graph.expressions import Capture, Expression
+from specflow.graph.labelled import Labelled
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
+from specflow.run_info import RUN_INFO_NAME, RunInfo, check_run_info, write_run_info
 from specflow.snapshots import (
     RESERVED_NAMES,
     SNAPSHOT_NAME,
@@ -38,7 +40,7 @@ TIME_STATISTICS_NAME = "time_statistics.h5"
 class TimeSeries:
     """The requests of one time series, by dataset name, and its interval in time."""
 
-    requests: Mapping[str, Expression]
+    requests: Mapping[str, Expression | Labelled]
     interval: float
 
 
@@ -49,17 +51,22 @@ class Outputs:
         self,
         path: Path | str,
         snapshot_interval: float,
+        run_info: RunInfo,
         time_series: Mapping[str, TimeSeries] | None = None,
     ) -> None:
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
+        self.run_info = run_info
         self.time_series = dict(time_series or {})
         Outputs._check_interval("snapshot", snapshot_interval)
         seen: set[str] = set()
         for name, series in self.time_series.items():
             check_name("time series", name)
             file_name = f"{name}.h5"
-            if file_name == TIME_STATISTICS_NAME or SNAPSHOT_NAME.fullmatch(file_name):
+            if file_name in (
+                TIME_STATISTICS_NAME,
+                RUN_INFO_NAME,
+            ) or SNAPSHOT_NAME.fullmatch(file_name):
                 raise ValueError(
                     f"time series name {name!r} clashes with another output file"
                 )
@@ -93,8 +100,9 @@ class Outputs:
         Besides the sets of time series due, the writer plans all of them at once.
         Their plans are timed if ``timed``.
         """
+        labels = self._labels(mesh)
         series = {
-            name: _SeriesWriter(self.path / f"{name}.h5", time_series)
+            name: _SeriesWriter(self.path / f"{name}.h5", time_series, labels)
             for name, time_series in self.time_series.items()
         }
         sets = {frozenset(names) for names in due if names}
@@ -110,7 +118,12 @@ class Outputs:
                 )
         indices = snapshot_indices(self.path)
         commit = code_commit()
+        info_path = self.path / RUN_INFO_NAME
         if resumed:
+            with h5py.File(latest_snapshot_path(self.path), "r") as snapshot:
+                start = read_number(snapshot.attrs, "time")
+            if mesh.decomposition.rank == 0:
+                check_run_info(info_path, self.run_info, mesh, commit, start)
             return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1, commit)
         if indices:
             raise FileExistsError(
@@ -123,16 +136,36 @@ class Outputs:
                     f"{self.path} already holds the time series {writer.path.name}; "
                     f"resume or choose another directory"
                 )
+        if mesh.decomposition.rank == 0:
+            self.path.mkdir(parents=True, exist_ok=True)
+            write_run_info(info_path, self.run_info, mesh, commit)
         return OutputWriter(self.path, mesh, series, plans, 0, commit)
 
     def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
         requests = {
-            request: value
+            request: value.request if isinstance(value, Labelled) else value
             for name in sorted(names)
             for request, value in self.time_series[name].requests.items()
         }
         name = f"time series {', '.join(sorted(names))}"
         return Plan(requests, mesh, name=name, timed=timed)
+
+    def _labels(self, mesh: Mesh) -> dict[str, dict[str, npt.NDArray[Any]]]:
+        expressions = {
+            f"{request}/{label}": expression
+            for series in self.time_series.values()
+            for request, value in series.requests.items()
+            if isinstance(value, Labelled)
+            for label, expression in value.labels.items()
+        }
+        if not expressions:
+            return {}
+        results = Plan(expressions, mesh, name="labels").evaluate({})
+        labels: dict[str, dict[str, npt.NDArray[Any]]] = {}
+        for key, result in results.items():
+            request, label = key.split("/")
+            labels.setdefault(request, {})[label] = result.cpu().numpy()
+        return labels
 
     @staticmethod
     def _check_interval(kind: str, interval: float) -> None:
@@ -232,8 +265,14 @@ class OutputWriter:
 class _SeriesWriter:
     """The file of one time series, its interval and its rows buffered on the CPU."""
 
-    def __init__(self, path: Path, series: TimeSeries) -> None:
+    def __init__(
+        self,
+        path: Path,
+        series: TimeSeries,
+        labels: Mapping[str, Mapping[str, npt.NDArray[Any]]],
+    ) -> None:
         self.path = path
+        self._labels = labels
         self._interval = series.interval
         self._times: list[float] = []
         self._steps: list[int] = []
@@ -312,6 +351,8 @@ class _SeriesWriter:
             )
             for name, column in columns.items():
                 _SeriesWriter._append(series, name, column.numpy())
+                if name in self._labels:
+                    series[name].attrs.update(self._labels[name])
 
     def clear(self) -> None:
         self._times.clear()

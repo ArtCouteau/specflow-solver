@@ -17,6 +17,7 @@ from specflow.mesh import Mesh
 from specflow.numerics.norms import RelativeErrorScalar
 from specflow.outputs import Outputs
 from specflow.physics import flows
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import snapshots
 from specflow.terms import Diffusion
@@ -44,7 +45,14 @@ def build(output: Path) -> Case:
     """Return the case, writing to ``output``."""
     mesh = Mesh(POINTS, LENGTH, 1)
     equation = Equation(SCALAR, [Diffusion(DIFFUSIVITY)])
-    outputs = Outputs(output, SNAPSHOT_INTERVAL)
+    run_info = RunInfo(
+        {
+            "equation": {"diffusivity": DIFFUSIVITY},
+            "initial_state": {"flow": "diffusion_1d"},
+            "time_stepping": {"integrator": "IFRK4", "time_step": TIME_STEP},
+        }
+    )
+    outputs = Outputs(output, SNAPSHOT_INTERVAL, run_info)
     simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
 
     def initial() -> dict[str, torch.Tensor]:

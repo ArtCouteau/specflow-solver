@@ -13,6 +13,7 @@ from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.numerics.spectral import ToSpectral
 from specflow.outputs import Outputs
+from specflow.run_info import RunInfo
 from specflow.physics.stochastic import StochasticProcess
 from specflow.simulation import Simulation
 from specflow.terms import (
@@ -98,7 +99,7 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
     simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
     zeros = torch.zeros(mesh.spectral_shape, dtype=mesh.complex_dtype)
 
-    outputs = Outputs(tmp_path, 1.0)
+    outputs = Outputs(tmp_path, 1.0, RunInfo({}))
 
     simulation.run({"scalar": zeros}, 1.0, outputs)
 

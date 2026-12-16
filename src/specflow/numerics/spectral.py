@@ -7,6 +7,7 @@ from typing import override
 import torch
 
 from specflow.graph.expressions import (
+    Capture,
     Component,
     ComponentwiseOperation,
     ComponentwiseReduction,
@@ -20,6 +21,7 @@ from specflow.graph.expressions import (
     StructuralOperation,
     total,
 )
+from specflow.graph.labelled import Labelled
 from specflow.mesh import Mesh
 from specflow.numerics.components import (
     Cross2D,
@@ -226,6 +228,17 @@ class Plane(ComponentwiseReduction):
     @override
     def axes_after(self, mesh: Mesh) -> int:
         return mesh.dimension - 1
+
+
+def plane(field_physical: Expression, axis: int = -1, index: int = 0) -> Labelled:
+    """Return the ``Plane`` of a field, labelled with its ``axis`` and ``index``."""
+    return Labelled(
+        Plane(field_physical, axis, index),
+        {
+            "axis": Capture("axis", torch.tensor(axis)),
+            "index": Capture("index", torch.tensor(index)),
+        },
+    )
 
 
 @dataclass(frozen=True)

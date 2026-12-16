@@ -12,6 +12,7 @@ from specflow.graph.state import State
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs, TimeSeries
+from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, KineticEnergy
 from specflow.physics.spectra import EnergySpectrum
@@ -87,7 +88,7 @@ def run(
     time_series = None
     if source is not None:
         time_series = {source: TimeSeries(energy_requests(velocity), INTERVAL)}
-    outputs = Outputs(directory, INTERVAL, time_series)
+    outputs = Outputs(directory, INTERVAL, RunInfo({}), time_series)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end, outputs)
 
 

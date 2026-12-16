@@ -8,6 +8,7 @@ from specflow.equation import Equation
 from specflow.integrators import IFRK4, RK4, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Outputs
+from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
@@ -37,7 +38,7 @@ def run(
     mesh = make_mesh()
     equation = Equation(SCALAR, [Diffusion(DIFFUSIVITY)])
     simulation = Simulation(mesh, [equation], scheme(time_step))
-    outputs = Outputs(directory, end)
+    outputs = Outputs(directory, end, RunInfo({}))
 
     simulation.run({SCALAR: exact_spectral(mesh, 0.0)}, end, outputs)
 
