@@ -10,6 +10,7 @@ from specflow.graph.expressions import (
     Expression,
     Operation,
 )
+from specflow.graph.labelled import Labelled
 from specflow.mesh import Mesh
 
 
@@ -69,6 +70,14 @@ class Histogram(ComponentwiseReduction):
     @override
     def axes_after(self, mesh: Mesh) -> int:
         return 1
+
+
+def histogram(field_physical: Expression, bound: float, bins: int) -> Labelled:
+    """Return the counts of ``Histogram``, labelled with their ``edges``."""
+    return Labelled(
+        Histogram(field_physical, bound, bins),
+        {"edges": HistogramEdges(bound, bins)},
+    )
 
 
 @dataclass(frozen=True)

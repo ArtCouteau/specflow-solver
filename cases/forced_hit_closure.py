@@ -15,7 +15,7 @@ from specflow.graph.state import State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.distributions import Histogram, RawMoments
+from specflow.numerics.distributions import RawMoments, histogram
 from specflow.numerics.spectral import Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.physics.kinematics import CFLNumber, DiffusionNumber
@@ -112,7 +112,7 @@ def build(
         **viscous,
         setup.dissipation_name: setup.dissipation(state, mesh),
         "viscosity_moments": RawMoments(viscosity_physical),
-        "viscosity_counts": Histogram(
+        "viscosity_counts": histogram(
             viscosity_physical, setup.viscosity_bound, VISCOSITY_BINS
         ),
     }
