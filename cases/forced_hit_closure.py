@@ -47,6 +47,7 @@ class ClosureSetup:
     description: str
     viscosity: Callable[[Mesh], float]
     closure: Callable[[Mesh], StressClosure]
+    constants: Mapping[str, float | int | str]
     dissipation_name: str
     dissipation: Callable[[State, Mesh], Expression]
     viscosity_bound: float
@@ -120,6 +121,11 @@ def build(
     outputs = Outputs(
         output,
         interval,
+        forced_hit.run_info(
+            molecular_viscosity,
+            {"name": name, **setup.constants},
+            DIFFUSION_TARGET,
+        ),
         {
             forced_hit.TIME_SERIES: TimeSeries(time_series, interval),
             forced_hit.PLANES: TimeSeries(

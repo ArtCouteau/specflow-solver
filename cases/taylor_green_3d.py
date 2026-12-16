@@ -56,6 +56,7 @@ from specflow.physics.kinematics import (
 )
 from specflow.physics.rheology import ResolvedDissipationPhysical
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import code_commit
 from specflow.terms import (
@@ -134,6 +135,15 @@ class Carreau(Closure):
         )
 
     @override
+    def parameters(self) -> dict[str, float | int | str]:
+        return {
+            "name": "carreau",
+            "zero_shear_viscosity": self.zero_shear_viscosity,
+            "time_constant": self.time_constant,
+            "power_index": self.power_index,
+        }
+
+    @override
     def description(self) -> str:
         return (
             f"Carreau zero-shear viscosity {self.zero_shear_viscosity}, "
@@ -183,9 +193,29 @@ def build(
         time_series[closure.dissipation_name] = closure_dissipation_rate(
             state, closure_term
         )
+    parameters: dict[str, Mapping[str, float | int | str]] = {
+        "equation": {
+            "reynolds_number": reynolds,
+            "dealiasing_radius": TwoThirdsRule.radius,
+        },
+        "initial_state": {"flow": "taylor_green_3d"},
+        "time_stepping": {
+            "integrator": "IFRK4",
+            "cfl_target": CFL_TARGET,
+            "initial_time_step": INITIAL_TIME_STEP,
+            **(
+                {}
+                if diffusion_target is None
+                else {"diffusion_target": diffusion_target}
+            ),
+        },
+    }
+    if closure is not None:
+        parameters["closure"] = closure.parameters()
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
+        RunInfo(parameters),
         {
             TIME_SERIES: TimeSeries(time_series, interval),
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),

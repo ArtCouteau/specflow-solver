@@ -18,13 +18,14 @@ from specflow.mesh import Mesh
 from specflow.numerics.distributions import StandardizedMoments
 from specflow.outputs import TIME_STATISTICS_NAME
 from specflow.processing.statistics import read_window_statistic
+from specflow.snapshots import read_dataset
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT / "cases" / "forced_hit.py"
 CPU_POINTS = 16
 GPU_POINTS = 64
 INTERRUPTED_SNAPSHOT = 30
-TIME_SERIES_FILES = ("time_series.h5", "planes.h5")
+TIME_SERIES_FILES = ("time_series.h5", "planes.h5", "run_info.h5")
 SKEWNESS_RANGE = (-0.6, -0.4)
 
 
@@ -56,6 +57,8 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
 
         def collect(name: str, item: object) -> None:
             if isinstance(item, h5py.Dataset) and name != "commit":
+                if name.startswith("resumes/"):
+                    return
                 entries[name] = torch.as_tensor(item[()])
 
         file.visititems(collect)
@@ -100,6 +103,8 @@ def test_resume_continues_an_interrupted_run_to_the_same_output(
     run_case(CPU_POINTS, interrupted, "--resume")
 
     assert_same_output(interrupted, cpu_output)
+    with h5py.File(interrupted / "run_info.h5", "r") as run_info:
+        assert read_dataset(run_info, "resumes/time").shape == (1,)
 
 
 @pytest.mark.gpu

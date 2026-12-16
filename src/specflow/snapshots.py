@@ -106,7 +106,7 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         stored: dict[str, float | str] = {
             name: read_number(attrs, name) for name in expected
         }
-        expected["dtype"] = _dtype_name(mesh)
+        expected["dtype"] = dtype_name(mesh)
         stored["dtype"] = str(attrs["dtype"])
         for name, value in expected.items():
             if stored[name] != value:
@@ -169,7 +169,7 @@ def write_snapshot(
                 "points": mesh.points,
                 "length": mesh.length,
                 "dimension": mesh.dimension,
-                "dtype": _dtype_name(mesh),
+                "dtype": dtype_name(mesh),
                 "commit": commit,
             }
         )
@@ -298,5 +298,6 @@ def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:
     return mesh.decomposition.scatter(full_spectral)
 
 
-def _dtype_name(mesh: Mesh) -> str:
+def dtype_name(mesh: Mesh) -> str:
+    """Return the name of the mesh's dtype, without its ``torch.`` prefix."""
     return str(mesh.dtype).removeprefix("torch.")

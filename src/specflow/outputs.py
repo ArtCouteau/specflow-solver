@@ -15,6 +15,7 @@ from specflow.graph.expressions import Capture, Expression
 from specflow.graph.labelled import Labelled
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
+from specflow.run_info import RUN_INFO_NAME, RunInfo, check_run_info, write_run_info
 from specflow.snapshots import (
     RESERVED_NAMES,
     SNAPSHOT_NAME,
@@ -50,17 +51,22 @@ class Outputs:
         self,
         path: Path | str,
         snapshot_interval: float,
+        run_info: RunInfo,
         time_series: Mapping[str, TimeSeries] | None = None,
     ) -> None:
         self.path = Path(path)
         self.snapshot_interval = snapshot_interval
+        self.run_info = run_info
         self.time_series = dict(time_series or {})
         Outputs._check_interval("snapshot", snapshot_interval)
         seen: set[str] = set()
         for name, series in self.time_series.items():
             check_name("time series", name)
             file_name = f"{name}.h5"
-            if file_name == TIME_STATISTICS_NAME or SNAPSHOT_NAME.fullmatch(file_name):
+            if file_name in (
+                TIME_STATISTICS_NAME,
+                RUN_INFO_NAME,
+            ) or SNAPSHOT_NAME.fullmatch(file_name):
                 raise ValueError(
                     f"time series name {name!r} clashes with another output file"
                 )
@@ -112,7 +118,12 @@ class Outputs:
                 )
         indices = snapshot_indices(self.path)
         commit = code_commit()
+        info_path = self.path / RUN_INFO_NAME
         if resumed:
+            with h5py.File(latest_snapshot_path(self.path), "r") as snapshot:
+                start = read_number(snapshot.attrs, "time")
+            if mesh.decomposition.rank == 0:
+                check_run_info(info_path, self.run_info, mesh, commit, start)
             return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1, commit)
         if indices:
             raise FileExistsError(
@@ -125,6 +136,9 @@ class Outputs:
                     f"{self.path} already holds the time series {writer.path.name}; "
                     f"resume or choose another directory"
                 )
+        if mesh.decomposition.rank == 0:
+            self.path.mkdir(parents=True, exist_ok=True)
+            write_run_info(info_path, self.run_info, mesh, commit)
         return OutputWriter(self.path, mesh, series, plans, 0, commit)
 
     def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:

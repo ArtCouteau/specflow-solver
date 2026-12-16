@@ -20,6 +20,10 @@ class Closure(ABC):
         """Return the closure's term on ``mesh`` beside the molecular viscosity."""
 
     @abstractmethod
+    def parameters(self) -> dict[str, float | int | str]:
+        """Return the closure's name and constants, as one family of the run info."""
+
+    @abstractmethod
     def description(self) -> str:
         """Return the closure's parameters, for the header of a benchmark."""
 
@@ -39,6 +43,10 @@ class Smagorinsky(Closure):
             width=mesh.length / (TwoThirdsRule.radius * mesh.points),
             filter_spectral=SphericalMask(TwoThirdsRule.radius),
         )
+
+    @override
+    def parameters(self) -> dict[str, float | int | str]:
+        return {"name": "smagorinsky", "coefficient": self.coefficient}
 
     @override
     def description(self) -> str:
