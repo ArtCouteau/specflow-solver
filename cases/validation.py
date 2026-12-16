@@ -116,18 +116,19 @@ class Run:
         return f"{Path(self.script).stem}_{self.points}"
 
 
-type Checks = Callable[[Mapping[Run, Path]], dict[Run, list[Check]]]
+type Checks = Callable[[Run, Mapping[Run, Path]], list[Check]]
 
 
 @dataclass(frozen=True)
 class Flow:
-    """The case scripts of a flow, its meshes, its end and the checks of its runs."""
+    """The case scripts of a flow, its meshes, its end and the checks of a run."""
 
     scripts: tuple[str, ...]
     meshes: tuple[int, ...]
     end: float
     checks: Checks
     files: tuple[str, ...] = ()
+    recorded: tuple[str, ...] = ()
 
     def runs(self, largest_mesh: int) -> tuple[Run, ...]:
         """Return the runs on the meshes up to ``largest_mesh``."""
@@ -268,23 +269,29 @@ def convergence_check(
     )
 
 
-def taylor_green_checks(directories: Mapping[Run, Path]) -> dict[Run, list[Check]]:
-    """Return each run's column errors against Incompact3d and a priori measures."""
+def taylor_green_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+    """Return a run's column errors against Incompact3d and its a priori measures."""
     reference = read_reference(TAYLOR_GREEN_REFERENCE)
-    checks: dict[Run, list[Check]] = {}
+    errors = column_errors(read_columns(directories[run]), reference, TAYLOR_GREEN_END)
     coarser: dict[str, tuple[int, float]] = {}
-    for run in sorted(directories, key=lambda run: run.points):
-        directory = directories[run]
-        errors = column_errors(read_columns(directory), reference, TAYLOR_GREEN_END)
-        checks[run] = [
-            convergence_check(f"{name}_error", error, run.points, coarser.get(name))
-            for name, error in errors.items()
-        ] + [
-            Check(name, values, "", Verdict.RECORDED)
-            for name, values in a_priori_measures(directory).items()
-        ]
-        coarser = {name: (run.points, error) for name, error in errors.items()}
-    return checks
+    meshes = [points for points in TAYLOR_GREEN_MESHES if points < run.points]
+    if meshes:
+        coarser_run = Run(run.script, meshes[-1])
+        if coarser_run not in directories:
+            raise ValueError(f"{coarser_run.name} did not finish")
+        coarser_errors = column_errors(
+            read_columns(directories[coarser_run]), reference, TAYLOR_GREEN_END
+        )
+        coarser = {
+            name: (coarser_run.points, error) for name, error in coarser_errors.items()
+        }
+    return [
+        convergence_check(f"{name}_error", error, run.points, coarser.get(name))
+        for name, error in errors.items()
+    ] + [
+        Check(name, values, "", Verdict.RECORDED)
+        for name, values in a_priori_measures(directories[run]).items()
+    ]
 
 
 def read_measured(path: Path) -> dict[int, Columns]:
@@ -352,62 +359,54 @@ def station_error(
     return float(difference / np.trapezoid(np.abs(expected), kept))
 
 
-def decaying_hit_checks(directories: Mapping[Run, Path]) -> dict[Run, list[Check]]:
-    """Return each run's errors at the stations, asserted only with Smagorinsky."""
+def decaying_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+    """Return a run's errors against the measured spectra at the stations."""
     measured = read_measured(HIT_REFERENCE)
-    checks: dict[Run, list[Check]] = {}
-    for run, directory in directories.items():
-        with h5py.File(directory / RUN_INFO_NAME, "r") as info:
-            length = float(
-                np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64)
-            )
-        asserted = "smagorinsky" in run.script
-        checks[run] = []
-        for station in HIT_STATIONS:
-            error = station_error(
-                read_spectrum(directory, station * HIT_TIME_UNIT),
-                measured[station],
-                run.points,
-                length,
-            )
-            name = f"energy_spectrum_error_{station}"
-            value = np.asarray(error, dtype=np.float64)
-            if asserted:
-                verdict = Verdict.PASS if error < HIT_MAX_ERROR else Verdict.FAIL
-                checks[run].append(
-                    Check(name, value, f"e < {HIT_MAX_ERROR}", verdict, HIT_MAX_ERROR)
-                )
-            else:
-                checks[run].append(Check(name, value, "", Verdict.RECORDED))
-    return checks
-
-
-def forced_hit_checks(directories: Mapping[Run, Path]) -> dict[Run, list[Check]]:
-    """Return each run's balance of injection and dissipation over its window."""
-    checks: dict[Run, list[Check]] = {}
-    for run, directory in directories.items():
-        window = read_window_statistic(directory / TIME_STATISTICS_NAME)
-        injection, dissipation = (
-            window[f"mean/{name}"].item()
-            for name in ("injection_rate", "dissipation_rate")
+    directory = directories[run]
+    with h5py.File(directory / RUN_INFO_NAME, "r") as info:
+        length = float(np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64))
+    checks: list[Check] = []
+    for station in HIT_STATIONS:
+        error = station_error(
+            read_spectrum(directory, station * HIT_TIME_UNIT),
+            measured[station],
+            run.points,
+            length,
         )
-        errors = sum(
-            window[f"standard_error/{name}"].item()
-            for name in ("injection_rate", "dissipation_rate")
-        )
-        bound = FORCED_HIT_STANDARD_ERRORS * errors + FORCED_HIT_TOLERANCE * dissipation
-        difference = abs(injection - dissipation)
-        checks[run] = [
+        checks.append(
             Check(
-                "injection_dissipation_imbalance",
-                np.asarray(difference, dtype=np.float64),
-                f"|injection - dissipation| <= {FORCED_HIT_STANDARD_ERRORS} "
-                f"(se_injection + se_dissipation) + {FORCED_HIT_TOLERANCE} dissipation",
-                Verdict.PASS if difference <= bound else Verdict.FAIL,
-                bound,
+                f"energy_spectrum_error_{station}",
+                np.asarray(error, dtype=np.float64),
+                f"e < {HIT_MAX_ERROR}",
+                Verdict.PASS if error < HIT_MAX_ERROR else Verdict.FAIL,
+                HIT_MAX_ERROR,
             )
-        ]
+        )
     return checks
+
+
+def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+    """Return a run's balance of injection and dissipation over its window."""
+    window = read_window_statistic(directories[run] / TIME_STATISTICS_NAME)
+    injection, dissipation = (
+        window[f"mean/{name}"].item() for name in ("injection_rate", "dissipation_rate")
+    )
+    errors = sum(
+        window[f"standard_error/{name}"].item()
+        for name in ("injection_rate", "dissipation_rate")
+    )
+    bound = FORCED_HIT_STANDARD_ERRORS * errors + FORCED_HIT_TOLERANCE * dissipation
+    difference = abs(injection - dissipation)
+    return [
+        Check(
+            "injection_dissipation_imbalance",
+            np.asarray(difference, dtype=np.float64),
+            f"|injection - dissipation| <= {FORCED_HIT_STANDARD_ERRORS} "
+            f"(se_injection + se_dissipation) + {FORCED_HIT_TOLERANCE} dissipation",
+            Verdict.PASS if difference <= bound else Verdict.FAIL,
+            bound,
+        )
+    ]
 
 
 FLOWS: dict[str, Flow] = {
@@ -422,6 +421,7 @@ FLOWS: dict[str, Flow] = {
         HIT_MESHES,
         HIT_END,
         decaying_hit_checks,
+        recorded=("decaying_hit.py",),
     ),
     "forced_hit": Flow(
         ("forced_hit.py",),
@@ -458,9 +458,13 @@ def launch(run: Run, directory: Path, flow: Flow) -> bool:
     return completed.returncode == 0 and finished(directory, flow.end, flow.files)
 
 
-def write_validation(directory: Path, checks: Sequence[Check]) -> None:
+def write_validation(
+    directory: Path, checks: Sequence[Check], error: str | None = None
+) -> None:
     """Write each check of a run as a dataset with its criterion and verdict."""
     with h5py.File(directory / VALIDATION_NAME, "w") as file:
+        if error is not None:
+            file.attrs["error"] = error
         for check in checks:
             dataset = file.create_dataset(check.name, data=check.value)
             dataset.attrs["criterion"] = check.criterion
@@ -486,30 +490,42 @@ def table(rows: Sequence[Row]) -> str:
     )
 
 
-def validate(flow: Flow, output: Path, largest_mesh: int) -> list[Row]:
-    """Launch a flow's runs, check them, and return the rows of the table."""
-    runs = flow.runs(largest_mesh)
-    directories = {run: output / run.name for run in runs}
-    failed = [run for run in runs if not launch(run, directories[run], flow)]
-    if failed:
-        return [
-            (run.name, "run", "", f"reaches t = {flow.end}", "fail") for run in failed
+def check_run(flow: Flow, run: Run, finished: Mapping[Run, Path]) -> list[Row]:
+    """Check a finished run, write its checks, and return its rows of the table."""
+    directory = finished[run]
+    recorded = run.script in flow.recorded
+    try:
+        checks = flow.checks(run, finished)
+    except (ArithmeticError, LookupError, OSError, ValueError) as error:
+        verdict = Verdict.RECORDED if recorded else Verdict.FAIL
+        write_validation(directory, [], str(error))
+        return [(run.name, "checks", "", f"raised: {error}", verdict)]
+    if recorded:
+        checks = [
+            Check(check.name, check.value, "", Verdict.RECORDED) for check in checks
         ]
-    rows: list[Row] = []
-    for run, checks in flow.checks(directories).items():
-        write_validation(directories[run], checks)
-        for snapshot in snapshot_paths(directories[run]):
+    write_validation(directory, checks)
+    if all(check.verdict != Verdict.FAIL for check in checks):
+        for snapshot in snapshot_paths(directory):
             snapshot.unlink()
-        rows += [
-            (
-                run.name,
-                check.name,
-                describe(check.value),
-                check.criterion,
-                check.verdict,
-            )
-            for check in checks
-        ]
+    return [
+        (run.name, check.name, describe(check.value), check.criterion, check.verdict)
+        for check in checks
+    ]
+
+
+def validate(flow: Flow, output: Path, largest_mesh: int) -> list[Row]:
+    """Launch a flow's runs, check each one that finished, and return the rows."""
+    runs = flow.runs(largest_mesh)
+    finished = {
+        run: output / run.name for run in runs if launch(run, output / run.name, flow)
+    }
+    rows: list[Row] = []
+    for run in runs:
+        if run in finished:
+            rows += check_run(flow, run, finished)
+        else:
+            rows.append((run.name, "run", "", f"reaches t = {flow.end}", Verdict.FAIL))
     return rows
 
 
@@ -523,11 +539,12 @@ def main() -> None:
     parser.add_argument("--only", choices=sorted(FLOWS))
     arguments = parser.parse_args()
     configure_logging()
+    output = arguments.output.resolve()
     names = sorted(FLOWS) if arguments.only is None else [arguments.only]
     rows = [
         row
         for name in names
-        for row in validate(FLOWS[name], arguments.output, arguments.largest_mesh)
+        for row in validate(FLOWS[name], output, arguments.largest_mesh)
     ]
     print(table(rows))
     if any(row[-1] == Verdict.FAIL for row in rows):
