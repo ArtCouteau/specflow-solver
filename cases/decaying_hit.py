@@ -4,15 +4,17 @@ import argparse
 from collections.abc import Mapping
 import logging
 from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
+import h5py
 import numpy as np
 import numpy.typing as npt
 import torch
 
 from case import Case
 from closures import Closure, Smagorinsky
-from spectra import TIME_SERIES, Spectrum
+from spectra import TIME_SERIES, Spectrum, read_spectrum
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter, TimeStepLimiter
@@ -140,6 +142,25 @@ def station_error(spectrum: Spectrum, measured: MeasuredSpectrum, points: int) -
     return float(difference / np.trapezoid(np.abs(expected), kept))
 
 
+def station_errors(output: Path, points: int) -> Callable[[], None]:
+    """Return the analysis writing the errors against the measured stations."""
+
+    def analysis() -> None:
+        measured = read_measured()
+        errors = [
+            station_error(
+                read_spectrum(output, station * TIME_UNIT), measured[station], points
+            )
+            for station in STATIONS
+        ]
+        with h5py.File(output / f"{TIME_SERIES}.h5", "r+") as series:
+            attributes = series["energy_spectrum"].attrs
+            attributes["station_times"] = [station * TIME_UNIT for station in STATIONS]
+            attributes["station_errors"] = errors
+
+    return analysis
+
+
 def build(
     points: int,
     output: Path,
@@ -197,7 +218,15 @@ def build(
     def initial() -> dict[str, torch.Tensor]:
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
-    return Case(simulation, outputs, initial, END, REFERENCE, start=START)
+    return Case(
+        simulation,
+        outputs,
+        initial,
+        END,
+        REFERENCE,
+        station_errors(output, points),
+        START,
+    )
 
 
 def main() -> None:
@@ -219,6 +248,7 @@ def main() -> None:
         case.resume()
     else:
         case.run()
+    case.analyze()
     logger.info(f"ran to t = {END:.6g} s, outputs in {output}")
 
 
