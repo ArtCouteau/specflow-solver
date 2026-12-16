@@ -59,7 +59,7 @@ def assert_reproduces(output: Path, benchmark: Path, rtol: float = 1e-10) -> Non
     assert torch.equal(columns["step"], expected["step"])
     for name in columns.keys() - {"step", "helicity"}:
         torch.testing.assert_close(columns[name], expected[name], rtol=rtol, atol=0)
-    bound = 2 * torch.sqrt(columns["energy"] * columns["enstrophy"])
+    bound = 2 * torch.sqrt(columns["kinetic_energy"] * columns["enstrophy"])
     assert torch.all(columns["helicity"].abs() <= HELICITY_ROUND_OFF * bound)
 
 

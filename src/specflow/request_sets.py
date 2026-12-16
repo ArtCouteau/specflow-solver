@@ -44,7 +44,7 @@ def energetics(
 ) -> Requests:
     """Return the energy, enstrophy, their rates, and the helicity in 3D."""
     requests: Requests = {
-        "energy": KineticEnergy(velocity),
+        "kinetic_energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, viscosity),
         "enstrophy": Enstrophy(velocity),
         "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),

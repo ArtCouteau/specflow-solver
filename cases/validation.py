@@ -144,7 +144,7 @@ def read_columns(output: Path) -> Columns:
     """Return the Incompact3d columns formed from a run's time series, by name."""
     names = (
         "time",
-        "energy",
+        "kinetic_energy",
         "kinetic_energy_rate",
         "dissipation_rate",
         "enstrophy",
@@ -157,7 +157,7 @@ def read_columns(output: Path) -> Columns:
     scalars = np.stack(
         [
             values["time"],
-            values["energy"],
+            values["kinetic_energy"],
             -values["kinetic_energy_rate"],
             values["dissipation_rate"],
             values["enstrophy"],

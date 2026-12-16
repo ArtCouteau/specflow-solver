@@ -117,7 +117,7 @@ def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_t
     with h5py.File(tmp_path / f"{TIME_SERIES}.h5", "r") as file:
         energy, dissipation, rate = (
             read_column(file, name)
-            for name in ("energy", "dissipation_rate", "kinetic_energy_rate")
+            for name in ("kinetic_energy", "dissipation_rate", "kinetic_energy_rate")
         )
     closed_form = -2 * CASE_VISCOSITY * WAVENUMBER_SQUARED * energy
     assert len(rate) > 10

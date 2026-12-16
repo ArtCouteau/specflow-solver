@@ -79,7 +79,7 @@ END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
-    "energy",
+    "kinetic_energy",
     "fluctuation_kinetic_energy",
     "dissipation_rate",
     "enstrophy",

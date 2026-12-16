@@ -84,7 +84,7 @@ VISCOSITY_BOUND = 0.05
 VISCOSITY_BINS = 400
 BUDGET_TERMS = ("advection", "diffusion", "forcing", "smagorinsky")
 WINDOW = (
-    "energy",
+    "kinetic_energy",
     "fluctuation_kinetic_energy",
     "dissipation_rate",
     "residual_dissipation_rate",

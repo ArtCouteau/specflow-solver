@@ -57,7 +57,7 @@ PLANES_INTERVAL = 0.1
 COLUMNS = (
     "step",
     "time",
-    "energy",
+    "kinetic_energy",
     "enstrophy",
     "dissipation_rate",
     "kinetic_energy_rate",
