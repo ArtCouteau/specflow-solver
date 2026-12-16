@@ -3,15 +3,14 @@
 import argparse
 import logging
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
-import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Capture, Expression, total
-from specflow.graph.plan import Plan, evaluate
+from specflow.graph.expressions import Capture, total
+from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
@@ -22,7 +21,6 @@ from specflow.numerics.shells import (
     ShellIntegral,
     ShellWavenumbers,
     SpectralFlux,
-    logarithmic_bands,
 )
 from specflow.numerics.spectral import Project, band_edge
 from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
@@ -38,16 +36,6 @@ from specflow.physics.spectra import (
     EnstrophySpectrum,
     HelicitySpectrum,
     ReynoldsStressSpectrum,
-)
-from specflow.physics.triads import (
-    EdqnmModeToModeTransfer,
-    EdqnmShellToShellTransfer,
-    Efficiency,
-    mode_to_mode_potential,
-    mode_to_mode_transfer,
-    mode_to_shell_potential,
-    mode_to_shell_transfer,
-    shell_to_shell_transfer,
 )
 from specflow.processing.statistics import (
     read_window_statistic,
@@ -91,14 +79,6 @@ PLANES_INTERVAL = LARGE_EDDY_TIME
 WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
-BAND_RATIO = 2**0.5
-SAMPLED_WAVENUMBERS = ((4, 0, 0), (8, 0, 0), (16, 0, 0))
-MODE_TO_MODE_NAMES = (
-    "mode_to_mode_transfer",
-    "mode_to_mode_potential",
-    "mode_to_shell_transfer",
-    "mode_to_shell_potential",
-)
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
     "energy",
@@ -143,21 +123,6 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     return flows.random_velocity_spectral(mesh, spectrum, generator)
 
 
-def resolved_wavenumbers(points: int) -> tuple[tuple[int, int, int], ...]:
-    """Return the sampled wavenumbers below Nyquist on ``points`` points."""
-    return tuple(
-        wavenumber
-        for wavenumber in SAMPLED_WAVENUMBERS
-        if all(2 * abs(n) < points for n in wavenumber)
-    )
-
-
-def held_names(path: Path, names: Sequence[str]) -> tuple[str, ...]:
-    """Return those of ``names`` the time-series file at ``path`` holds."""
-    with h5py.File(path, "r") as series:
-        return tuple(name for name in names if name in series)
-
-
 def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
     """Write the scales of a window to its ``scales`` group and log the window."""
     window = {
@@ -194,50 +159,6 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
         f"dissipation {dissipation[0].item():.5g} +- {dissipation[1].item():.2g}, "
         f"Re_lambda {reynolds.item():.4g}, kappa_max eta {resolution.item():.4g}, "
         f"longitudinal derivative skewness {skewness.item():.4g}"
-    )
-
-
-def write_edqnm(
-    mesh: Mesh,
-    path: Path,
-    bands: tuple[int, ...],
-    wavenumbers: tuple[tuple[int, int, int], ...],
-    viscosity: float,
-) -> None:
-    """Write the EDQNM estimates of a window's mean spectrum to its ``edqnm`` group."""
-    window = read_window_statistic(path)
-    spectrum = Capture(
-        "energy_spectrum", window["mean/energy_spectrum"].to(mesh.device)
-    )
-    estimates: dict[str, Expression] = {
-        "shell_to_shell_transfer": EdqnmShellToShellTransfer(spectrum, bands, viscosity)
-    }
-    if wavenumbers:
-        estimates["mode_to_mode_transfer"] = EdqnmModeToModeTransfer(
-            spectrum, wavenumbers, viscosity
-        )
-    write_window_group(path, "edqnm", Plan(estimates, mesh, name="edqnm").evaluate({}))
-
-
-def write_efficiency(mesh: Mesh, path: Path) -> None:
-    """Write the efficiencies of a window's means to its ``efficiency`` group."""
-    window = read_window_statistic(path)
-    if not all(f"mean/{name}" in window for name in MODE_TO_MODE_NAMES):
-        return
-
-    def mean(name: str) -> Capture:
-        return Capture(name, window[f"mean/{name}"].to(mesh.device))
-
-    efficiencies = {
-        "mode_to_mode": Efficiency(
-            mean("mode_to_mode_transfer"), mean("mode_to_mode_potential")
-        ),
-        "mode_to_shell": Efficiency(
-            mean("mode_to_shell_transfer"), mean("mode_to_shell_potential")
-        ),
-    }
-    write_window_group(
-        path, "efficiency", Plan(efficiencies, mesh, name="efficiency").evaluate({})
     )
 
 
@@ -283,8 +204,6 @@ def main() -> None:
         name: BudgetSpectrum(velocity, contribution)
         for name, contribution in contributions.items()
     }
-    bands = logarithmic_bands(BAND_RATIO, mesh)
-    wavenumbers = resolved_wavenumbers(points)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
@@ -303,15 +222,7 @@ def main() -> None:
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
-        "shell_to_shell_transfer": shell_to_shell_transfer(velocity, bands, DEALIASING),
     }
-    if wavenumbers:
-        series |= {
-            "mode_to_mode_transfer": mode_to_mode_transfer(velocity, wavenumbers),
-            "mode_to_mode_potential": mode_to_mode_potential(velocity, wavenumbers),
-            "mode_to_shell_transfer": mode_to_shell_transfer(velocity, wavenumbers),
-            "mode_to_shell_potential": mode_to_shell_potential(velocity, wavenumbers),
-        }
     parameters: Mapping[str, Mapping[str, float | int | str]] = {
         "equation": {
             "viscosity": viscosity,
@@ -351,25 +262,16 @@ def main() -> None:
 
     statistics = output / TIME_STATISTICS_NAME
     if not statistics.exists():
-        names = (
-            *WINDOW,
-            *held_names(
-                output / "time_series.h5",
-                ("shell_to_shell_transfer", *MODE_TO_MODE_NAMES),
-            ),
-        )
         window_statistic(
             output,
             time_series="time_series",
             path=statistics,
-            names=names,
+            names=WINDOW,
             start=WINDOW_START,
             end=END,
             block_length=BLOCK_LENGTH,
         )
     write_scales(mesh, statistics, viscosity)
-    write_edqnm(mesh, statistics, bands, wavenumbers, viscosity)
-    write_efficiency(mesh, statistics)
     logger.info(f"finished at t = {END:.6g}")
 
 
