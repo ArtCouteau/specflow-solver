@@ -22,6 +22,8 @@ from specflow.processing.time_series import (
     TIME_SERIES,
     read_column,
 )
+from specflow.outputs import TIME_STATISTICS_NAME
+from specflow.processing.statistics import read_window_statistic
 from specflow.run_info import MESH_GROUP, RUN_INFO_NAME
 from specflow.snapshots import snapshot_paths
 
@@ -70,6 +72,10 @@ HIT_TIME_UNIT = 5.08 / 1000.0
 HIT_END = HIT_STATIONS[-1] * HIT_TIME_UNIT
 HIT_MAX_ERROR = 0.2
 HIT_MISSING = "-"
+FORCED_HIT_MESHES = (64, 128)
+FORCED_HIT_END = 67.5
+FORCED_HIT_STANDARD_ERRORS = 2.0
+FORCED_HIT_TOLERANCE = 0.05
 A_PRIORI_NAME = re.compile(r"a_priori_stress_exact_model_(\d+)")
 
 type Columns = dict[str, npt.NDArray[np.float64]]
@@ -121,6 +127,7 @@ class Flow:
     meshes: tuple[int, ...]
     end: float
     checks: Checks
+    files: tuple[str, ...] = ()
 
     def runs(self, largest_mesh: int) -> tuple[Run, ...]:
         """Return the runs on the meshes up to ``largest_mesh``."""
@@ -375,6 +382,34 @@ def decaying_hit_checks(directories: Mapping[Run, Path]) -> dict[Run, list[Check
     return checks
 
 
+def forced_hit_checks(directories: Mapping[Run, Path]) -> dict[Run, list[Check]]:
+    """Return each run's balance of injection and dissipation over its window."""
+    checks: dict[Run, list[Check]] = {}
+    for run, directory in directories.items():
+        window = read_window_statistic(directory / TIME_STATISTICS_NAME)
+        injection, dissipation = (
+            window[f"mean/{name}"].item()
+            for name in ("injection_rate", "dissipation_rate")
+        )
+        errors = sum(
+            window[f"standard_error/{name}"].item()
+            for name in ("injection_rate", "dissipation_rate")
+        )
+        bound = FORCED_HIT_STANDARD_ERRORS * errors + FORCED_HIT_TOLERANCE * dissipation
+        difference = abs(injection - dissipation)
+        checks[run] = [
+            Check(
+                "injection_dissipation_imbalance",
+                np.asarray(difference, dtype=np.float64),
+                f"|injection - dissipation| <= {FORCED_HIT_STANDARD_ERRORS} "
+                f"(se_injection + se_dissipation) + {FORCED_HIT_TOLERANCE} dissipation",
+                Verdict.PASS if difference <= bound else Verdict.FAIL,
+                bound,
+            )
+        ]
+    return checks
+
+
 FLOWS: dict[str, Flow] = {
     "taylor_green": Flow(
         ("taylor_green_3d.py",),
@@ -388,11 +423,20 @@ FLOWS: dict[str, Flow] = {
         HIT_END,
         decaying_hit_checks,
     ),
+    "forced_hit": Flow(
+        ("forced_hit.py",),
+        FORCED_HIT_MESHES,
+        FORCED_HIT_END,
+        forced_hit_checks,
+        (TIME_STATISTICS_NAME,),
+    ),
 }
 
 
-def finished(directory: Path, end: float) -> bool:
-    """Return whether the run in ``directory`` wrote its time series up to ``end``."""
+def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
+    """Return whether a run wrote its time series up to ``end`` and the ``files``."""
+    if not all((directory / name).is_file() for name in files):
+        return False
     path = directory / f"{TIME_SERIES}.h5"
     if not path.is_file():
         return False
@@ -401,9 +445,9 @@ def finished(directory: Path, end: float) -> bool:
     return len(time) > 0 and time[-1] >= end * (1 - LANDING_TOLERANCE)
 
 
-def launch(run: Run, directory: Path, end: float) -> bool:
-    """Run, resume or skip a run, and return whether it reached ``end``."""
-    if finished(directory, end):
+def launch(run: Run, directory: Path, flow: Flow) -> bool:
+    """Run, resume or skip a run, and return whether it finished."""
+    if finished(directory, flow.end, flow.files):
         logger.info(f"{run.name} is finished, skipped")
         return True
     resume = directory.is_dir() and bool(snapshot_paths(directory))
@@ -411,7 +455,7 @@ def launch(run: Run, directory: Path, end: float) -> bool:
     command += ["--output", str(directory)] + (["--resume"] if resume else [])
     logger.info(f"{'resuming' if resume else 'launching'} {run.name}")
     completed = subprocess.run(command, cwd=HERE, check=False)
-    return completed.returncode == 0 and finished(directory, end)
+    return completed.returncode == 0 and finished(directory, flow.end, flow.files)
 
 
 def write_validation(directory: Path, checks: Sequence[Check]) -> None:
@@ -446,7 +490,7 @@ def validate(flow: Flow, output: Path, largest_mesh: int) -> list[Row]:
     """Launch a flow's runs, check them, and return the rows of the table."""
     runs = flow.runs(largest_mesh)
     directories = {run: output / run.name for run in runs}
-    failed = [run for run in runs if not launch(run, directories[run], flow.end)]
+    failed = [run for run in runs if not launch(run, directories[run], flow)]
     if failed:
         return [
             (run.name, "run", "", f"reaches t = {flow.end}", "fail") for run in failed
