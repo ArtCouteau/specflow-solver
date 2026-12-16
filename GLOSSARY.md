@@ -90,7 +90,7 @@ The time integration of a set of equations from an initial state over a time int
 _Avoid_: solver
 
 **Case**:
-A self-contained setup of one flow that builds its simulation from a few parameters, the mesh size above all, for tests and users alike.
+A self-contained script of one flow whose parameters are fixed for its validation, but for the mesh size; another configuration is a copy of the script with other parameters.
 _Avoid_: setup, example, configuration
 
 **Reference**:
@@ -98,7 +98,7 @@ Published data of a flow, from another code or an experiment, such as the Incomp
 _Avoid_: benchmark, ground truth
 
 **Benchmark**:
-The stored output of one of our own runs of a case, which later runs of that case must reproduce.
+The stored output of one of our own runs, which later runs with the same parameters must reproduce.
 _Avoid_: reference, golden file, baseline
 
 **Validation**:

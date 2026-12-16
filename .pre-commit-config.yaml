@@ -48,7 +48,7 @@ repos:
 
       - id: pytest
         name: pytest
-        entry: uv run pytest -m "not gpu" -q
+        entry: uv run pytest -q
         language: system
         types: [python]
         pass_filenames: false

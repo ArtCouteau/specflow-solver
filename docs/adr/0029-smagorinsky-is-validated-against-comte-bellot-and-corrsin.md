@@ -1,5 +1,5 @@
 ---
-Status: accepted, amends ADR-0026
+Status: accepted, amends ADR-0026, amended by ADR-0035
 ---
 
 # Smagorinsky's closure is validated against Comte-Bellot and Corrsin
