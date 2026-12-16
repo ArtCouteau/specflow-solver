@@ -13,13 +13,14 @@ from case import Case
 from specflow.equation import Equation
 from specflow.graph import TIME, State
 from specflow.graph.expressions import Expression, Capture
+from specflow.graph.labelled import Labelled
 from specflow.graph.plan import Plan, evaluate
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import Histogram, RawMoments, StandardizedMoments
-from specflow.numerics.spectral import Plane, Project, ToPhysical, band_edge
+from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
+from specflow.numerics.spectral import Project, ToPhysical, band_edge, plane
 from specflow.numerics.shells import (
     ShellCounts,
     ShellIntegral,
@@ -59,11 +60,11 @@ from specflow.physics.triads import (
     EdqnmModeToModeTransfer,
     EdqnmShellToShellTransfer,
     Efficiency,
-    ModeToModePotential,
-    ModeToModeTransfer,
-    ModeToShellPotential,
-    ModeToShellTransfer,
-    ShellToShellTransfer,
+    mode_to_mode_potential,
+    mode_to_mode_transfer,
+    mode_to_shell_potential,
+    mode_to_shell_transfer,
+    shell_to_shell_transfer,
 )
 from specflow.processing.statistics import (
     read_window_statistic,
@@ -162,7 +163,7 @@ def requests(
     equation: Equation,
     budget_terms: Mapping[str, Term],
     viscosity: float,
-) -> dict[str, Expression]:
+) -> dict[str, Expression | Labelled]:
     """Return the requests of the scalars time series, by dataset name."""
     velocity = state[VELOCITY]
     budgets = {
@@ -200,13 +201,13 @@ def requests(
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
         "longitudinal_derivative_moments": RawMoments(derivatives_physical),
-        "longitudinal_derivative_counts": Histogram(
+        "longitudinal_derivative_counts": histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
     }
 
 
-def planes(state: State, viscosity: float) -> dict[str, Expression]:
+def planes(state: State, viscosity: float) -> dict[str, Expression | Labelled]:
     """Return the requests of the planes time series, by dataset name."""
     velocity = state[VELOCITY]
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
@@ -217,7 +218,7 @@ def planes(state: State, viscosity: float) -> dict[str, Expression]:
         "dissipation": DissipationPhysical(strain_physical, viscosity),
         "enstrophy": EnstrophyPhysical(vorticity_physical),
     }
-    return {f"{name}_plane": Plane(field) for name, field in fields.items()}
+    return {f"{name}_plane": plane(field) for name, field in fields.items()}
 
 
 def log_window(
@@ -289,7 +290,7 @@ def build(
     time_series = requests(state, equation, budget_terms, viscosity)
     bands = logarithmic_bands(BAND_RATIO, mesh)
     wavenumbers = resolved_wavenumbers(mesh.points)
-    time_series["shell_to_shell_transfer"] = ShellToShellTransfer(
+    time_series["shell_to_shell_transfer"] = shell_to_shell_transfer(
         state[VELOCITY], bands, DEALIASING
     )
     time_series["band_edges"] = Capture(
@@ -322,14 +323,14 @@ def build(
 
 def mode_to_mode_requests(
     state: State, wavenumbers: tuple[tuple[int, int, int], ...], mesh: Mesh
-) -> dict[str, Expression]:
+) -> dict[str, Expression | Labelled]:
     """Return the requests of the maps of ``wavenumbers``, by dataset name."""
     velocity = state[VELOCITY]
     return {
-        "mode_to_mode_transfer": ModeToModeTransfer(velocity, wavenumbers),
-        "mode_to_mode_potential": ModeToModePotential(velocity, wavenumbers),
-        "mode_to_shell_transfer": ModeToShellTransfer(velocity, wavenumbers),
-        "mode_to_shell_potential": ModeToShellPotential(velocity, wavenumbers),
+        "mode_to_mode_transfer": mode_to_mode_transfer(velocity, wavenumbers),
+        "mode_to_mode_potential": mode_to_mode_potential(velocity, wavenumbers),
+        "mode_to_shell_transfer": mode_to_shell_transfer(velocity, wavenumbers),
+        "mode_to_shell_potential": mode_to_shell_potential(velocity, wavenumbers),
         "sampled_wavenumbers": Capture(
             "sampled_wavenumbers", torch.tensor(wavenumbers, device=mesh.device)
         ),

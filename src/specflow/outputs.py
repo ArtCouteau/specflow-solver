@@ -12,6 +12,7 @@ import numpy.typing as npt
 import torch
 
 from specflow.graph.expressions import Capture, Expression
+from specflow.graph.labelled import Labelled
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 from specflow.snapshots import (
@@ -38,7 +39,7 @@ TIME_STATISTICS_NAME = "time_statistics.h5"
 class TimeSeries:
     """The requests of one time series, by dataset name, and its interval in time."""
 
-    requests: Mapping[str, Expression]
+    requests: Mapping[str, Expression | Labelled]
     interval: float
 
 
@@ -93,8 +94,9 @@ class Outputs:
         Besides the sets of time series due, the writer plans all of them at once.
         Their plans are timed if ``timed``.
         """
+        labels = self._labels(mesh)
         series = {
-            name: _SeriesWriter(self.path / f"{name}.h5", time_series)
+            name: _SeriesWriter(self.path / f"{name}.h5", time_series, labels)
             for name, time_series in self.time_series.items()
         }
         sets = {frozenset(names) for names in due if names}
@@ -127,12 +129,29 @@ class Outputs:
 
     def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
         requests = {
-            request: value
+            request: value.request if isinstance(value, Labelled) else value
             for name in sorted(names)
             for request, value in self.time_series[name].requests.items()
         }
         name = f"time series {', '.join(sorted(names))}"
         return Plan(requests, mesh, name=name, timed=timed)
+
+    def _labels(self, mesh: Mesh) -> dict[str, dict[str, npt.NDArray[Any]]]:
+        expressions = {
+            f"{request}/{label}": expression
+            for series in self.time_series.values()
+            for request, value in series.requests.items()
+            if isinstance(value, Labelled)
+            for label, expression in value.labels.items()
+        }
+        if not expressions:
+            return {}
+        results = Plan(expressions, mesh, name="labels").evaluate({})
+        labels: dict[str, dict[str, npt.NDArray[Any]]] = {}
+        for key, result in results.items():
+            request, label = key.split("/")
+            labels.setdefault(request, {})[label] = result.cpu().numpy()
+        return labels
 
     @staticmethod
     def _check_interval(kind: str, interval: float) -> None:
@@ -232,8 +251,14 @@ class OutputWriter:
 class _SeriesWriter:
     """The file of one time series, its interval and its rows buffered on the CPU."""
 
-    def __init__(self, path: Path, series: TimeSeries) -> None:
+    def __init__(
+        self,
+        path: Path,
+        series: TimeSeries,
+        labels: Mapping[str, Mapping[str, npt.NDArray[Any]]],
+    ) -> None:
         self.path = path
+        self._labels = labels
         self._interval = series.interval
         self._times: list[float] = []
         self._steps: list[int] = []
@@ -312,6 +337,8 @@ class _SeriesWriter:
             )
             for name, column in columns.items():
                 _SeriesWriter._append(series, name, column.numpy())
+                if name in self._labels:
+                    series[name].attrs.update(self._labels[name])
 
     def clear(self) -> None:
         self._times.clear()

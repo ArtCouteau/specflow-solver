@@ -3,6 +3,7 @@
 import math
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 import h5py
 import numpy as np
@@ -43,12 +44,15 @@ def window_statistic(
         raise FileNotFoundError(f"{directory} holds no snapshot")
     with h5py.File(paths[0], "r") as first:
         mesh = {name: first.attrs[name] for name in MESH_ATTRIBUTES}
+    labels: dict[str, dict[str, Any]] = {name: {} for name in names}
     if time_series is None:
         samples = _snapshot_samples(paths, names, start, end)
     else:
-        samples = _time_series_samples(
-            directory / f"{time_series}.h5", names, start, end
-        )
+        series_path = directory / f"{time_series}.h5"
+        samples = _time_series_samples(series_path, names, start, end)
+        with h5py.File(series_path, "r") as series:
+            for name in names:
+                labels[name] = dict(series[name].attrs)
     count = len(next(iter(samples.values())))
     if count // block_length < 2:
         raise ValueError(
@@ -71,10 +75,12 @@ def window_statistic(
             mean, standard_error = _mean_and_standard_error(
                 torch.stack(values), block_length
             )
-            statistics.create_dataset(f"mean/{name}", data=mean.numpy())
-            statistics.create_dataset(
+            mean_dataset = statistics.create_dataset(f"mean/{name}", data=mean.numpy())
+            error_dataset = statistics.create_dataset(
                 f"standard_error/{name}", data=standard_error.numpy()
             )
+            mean_dataset.attrs.update(labels[name])
+            error_dataset.attrs.update(labels[name])
 
 
 def write_window_group(
