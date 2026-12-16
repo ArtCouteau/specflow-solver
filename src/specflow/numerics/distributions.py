@@ -82,7 +82,7 @@ def histogram(field_physical: Expression, bound: float, bins: int) -> Labelled:
 
 @dataclass(frozen=True)
 class StandardizedMoments(Operation):
-    """The standardized moments of raw moments, zero where the variance is zero."""
+    """The standardized moments of raw moments, zero where the variance is round-off."""
 
     moments: Expression
 
@@ -103,7 +103,7 @@ class StandardizedMoments(Operation):
             + 6 * mean_square * second
             - 3 * mean_square.square()
         )
-        constant = variance == 0
+        constant = variance <= torch.finfo(variance.dtype).eps * second
         skewness = third_central.div_(variance.pow(1.5))
         flatness = fourth_central.div_(variance.square())
         skewness.masked_fill_(constant, 0)
