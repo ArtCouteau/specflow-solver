@@ -143,8 +143,8 @@ def closure_dissipation_rate(state: State, closure: StressClosure) -> Expression
     )
 
 
-def run(benchmark: Benchmark, output: Path) -> None:
-    """Run the benchmark on $32^3$ points up to its end, writing to ``output``."""
+def run(benchmark: Benchmark, output: Path, end: float = END) -> None:
+    """Run the benchmark on $32^3$ points up to ``end``, writing to ``output``."""
     viscosity = 1 / benchmark.reynolds
     mesh = Mesh(POINTS, LENGTH, 3)
     terms: dict[str, Term] = {
@@ -190,7 +190,7 @@ def run(benchmark: Benchmark, output: Path) -> None:
         },
     )
     initial = mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
-    simulation.run({VELOCITY: initial}, END, outputs)
+    simulation.run({VELOCITY: initial}, end, outputs)
 
 
 def columns(benchmark: Benchmark) -> tuple[str, ...]:

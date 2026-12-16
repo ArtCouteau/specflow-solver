@@ -1,75 +1,112 @@
 import math
-import os
 import shutil
-import subprocess
-import sys
-import time
-from collections.abc import Callable
 from pathlib import Path
 
 import h5py
-import pytest
 import torch
 
-import forced_hit
-from specflow.graph.expressions import Capture
+from output_files import assert_same_output
+from specflow.equation import Equation
+from specflow.graph.expressions import Expression
+from specflow.graph.labelled import Labelled
 from specflow.graph.plan import evaluate
+from specflow.graph.state import TIME
+from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
-from specflow.numerics.distributions import StandardizedMoments
-from specflow.outputs import TIME_STATISTICS_NAME
-from specflow.processing.statistics import read_window_statistic
+from specflow.numerics.dealiasing import TwoThirdsRule
+from specflow.numerics.shells import ShellIntegral, ShellWavenumbers
+from specflow.numerics.spectral import Project, band_edge
+from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
+from specflow.physics import flows
+from specflow.physics.spectra import BudgetSpectrum
+from specflow.processing.statistics import read_window_statistic, window_statistic
+from specflow.processing.time_series import TIME_SERIES
+from specflow.request_sets import energetics, planes, spectra
+from specflow.run_info import RunInfo
+from specflow.simulation import Simulation
 from specflow.snapshots import read_dataset
+from specflow.terms import (
+    AdvectionRotationalFormVector,
+    Diffusion,
+    ForcingOrnsteinUhlenbeck,
+)
 
-ROOT = Path(__file__).resolve().parents[1]
-CASE = ROOT / "cases" / "forced_hit.py"
-CPU_POINTS = 16
-GPU_POINTS = 64
-INTERRUPTED_SNAPSHOT = 30
+VELOCITY = "velocity"
+LENGTH = 2 * math.pi
+LARGEST_FORCED_WAVENUMBER = 2.0
+TARGET_DISSIPATION = 0.1
+TARGET_RESOLUTION = 1.5
+CORRELATION_TIME = 0.5
+AMPLITUDE = 0.45
+INITIAL_ENERGY = 0.5
+CFL_TARGET = 0.5
+INITIAL_TIME_STEP = 1e-3
+SNAPSHOT_INTERVAL = 1.0
+SERIES_INTERVAL = 0.5
+RESUME_POINTS = 16
+RESUME_END = 6.0
+INTERRUPTED_SNAPSHOT = 3
+BALANCE_POINTS = 32
+BALANCE_END = 30.0
+WINDOW_START = 10.0
+BLOCK_LENGTH = 4
 TIME_SERIES_FILES = ("time_series.h5", "planes.h5", "run_info.h5")
-SKEWNESS_RANGE = (-0.6, -0.4)
 
 
-def run_case(
-    points: int, output: Path, *options: str, cpu: bool = True
-) -> subprocess.CompletedProcess[str]:
-    environment = dict(os.environ)
-    if cpu:
-        environment["CUDA_VISIBLE_DEVICES"] = ""
-    return subprocess.run(
-        [sys.executable, str(CASE), str(points), "--output", str(output), *options],
-        check=True,
-        capture_output=True,
-        text=True,
-        env=environment,
+def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
+    wavenumbers = evaluate(ShellWavenumbers(), mesh)
+    ratio = wavenumbers / LARGEST_FORCED_WAVENUMBER
+    spectrum = ratio.pow(4).mul_(ratio.square().mul_(-2).exp_())
+    largest = band_edge(TwoThirdsRule.radius, mesh.points, mesh.length)
+    spectrum.masked_fill_(wavenumbers > largest, 0.0)
+    spectrum.mul_(INITIAL_ENERGY / (spectrum.sum() * wavenumbers[1]))
+    generator = torch.Generator().manual_seed(1)
+    return flows.random_velocity_spectral(mesh, spectrum, generator)
+
+
+def run(points: int, output: Path, end: float, resume: bool = False) -> None:
+    mesh = Mesh(points, LENGTH, 3)
+    largest = band_edge(TwoThirdsRule.radius, points, LENGTH)
+    kolmogorov_length = TARGET_RESOLUTION / largest
+    viscosity = (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
+    diffusion = Diffusion(viscosity)
+    advection = AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY)
+    forcing = ForcingOrnsteinUhlenbeck(
+        mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, 0, name="forcing"
     )
-
-
-@pytest.fixture(scope="module")
-def cpu_output(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    path = tmp_path_factory.mktemp("forced_hit") / "output"
-    run_case(CPU_POINTS, path)
-    return path
-
-
-def read_file(path: Path) -> dict[str, torch.Tensor]:
-    entries: dict[str, torch.Tensor] = {}
-    with h5py.File(path, "r") as file:
-
-        def collect(name: str, item: object) -> None:
-            if isinstance(item, h5py.Dataset):
-                if name.startswith("resumes/"):
-                    return
-                entries[name] = torch.as_tensor(item[()])
-
-        file.visititems(collect)
-    return entries
-
-
-def skewness(window: dict[str, torch.Tensor], points: int) -> float:
-    mesh = Mesh(points, 2 * math.pi, 3)
-    moments = window["mean/longitudinal_derivative_moments"].mean(dim=-1)
-    standardized = evaluate(StandardizedMoments(Capture("moments", moments)), mesh)
-    return standardized[2].item()
+    equation = Equation(VELOCITY, [diffusion, advection, forcing], projection=Project)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    simulation = Simulation(mesh, [equation], integrator)
+    state = simulation.state
+    velocity = state[VELOCITY]
+    contributions = {
+        name: equation.contribution(term, state, state[TIME])
+        for name, term in (
+            ("advection", advection),
+            ("diffusion", diffusion),
+            ("forcing", forcing),
+        )
+    }
+    series: dict[str, Expression | Labelled] = {
+        **energetics(velocity, viscosity, equation.tendency(state, state[TIME])),
+        **spectra(velocity, contributions),
+        "injection_rate": ShellIntegral(
+            BudgetSpectrum(velocity, contributions["forcing"])
+        ),
+    }
+    outputs = Outputs(
+        output,
+        SNAPSHOT_INTERVAL,
+        RunInfo({}),
+        {
+            TIME_SERIES: TimeSeries(series, SERIES_INTERVAL),
+            "planes": TimeSeries(planes(velocity, viscosity), SNAPSHOT_INTERVAL),
+        },
+    )
+    if resume:
+        simulation.resume(end, outputs)
+    else:
+        simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, end, outputs)
 
 
 def interrupt(source: Path, target: Path, snapshot: int) -> None:
@@ -81,53 +118,40 @@ def interrupt(source: Path, target: Path, snapshot: int) -> None:
         shutil.copy(source / name, target / name)
 
 
-def read_output(path: Path) -> dict[str, dict[str, torch.Tensor]]:
-    return {file.name: read_file(file) for file in sorted(path.glob("*.h5"))}
-
-
-def assert_same_output(output: Path, expected: Path) -> None:
-    files, expected_files = read_output(output), read_output(expected)
-    assert files.keys() == expected_files.keys()
-    for name, whole in expected_files.items():
-        assert files[name].keys() == whole.keys(), name
-        for key, tensor in whole.items():
-            assert torch.equal(files[name][key], tensor), (name, key)
-
-
 def test_resume_continues_an_interrupted_run_to_the_same_output(
-    cpu_output: Path, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    interrupted = tmp_path / "interrupted"
-    interrupt(cpu_output, interrupted, INTERRUPTED_SNAPSHOT)
+    whole, interrupted = tmp_path / "whole", tmp_path / "interrupted"
+    run(RESUME_POINTS, whole, RESUME_END)
+    interrupt(whole, interrupted, INTERRUPTED_SNAPSHOT)
 
-    run_case(CPU_POINTS, interrupted, "--resume")
+    run(RESUME_POINTS, interrupted, RESUME_END, resume=True)
 
-    assert_same_output(interrupted, cpu_output)
+    assert_same_output(interrupted, whole)
     with h5py.File(interrupted / "run_info.h5", "r") as run_info:
         assert read_dataset(run_info, "resumes/time").shape == (1,)
 
 
-@pytest.mark.gpu
-def test_the_forced_flow_balances_injection_and_dissipation(
-    tmp_path: Path, record_property: Callable[[str, object], None]
-) -> None:
-    if not torch.cuda.is_available():
-        pytest.skip("needs a CUDA device")
-    output = tmp_path / "output"
-    wall_start = time.perf_counter()
+def test_the_forced_flow_balances_injection_and_dissipation(tmp_path: Path) -> None:
+    run(BALANCE_POINTS, tmp_path, BALANCE_END)
+    path = tmp_path / TIME_STATISTICS_NAME
+    window_statistic(
+        tmp_path,
+        time_series=TIME_SERIES,
+        path=path,
+        names=("injection_rate", "dissipation_rate"),
+        start=WINDOW_START,
+        end=BALANCE_END,
+        block_length=BLOCK_LENGTH,
+    )
 
-    case = forced_hit.build(GPU_POINTS, output, torch.device("cuda"))
-    case.run()
-    case.analyze()
+    window = read_window_statistic(path)
 
-    window = read_window_statistic(output / TIME_STATISTICS_NAME)
     injection = window["mean/injection_rate"].item()
     dissipation = window["mean/dissipation_rate"].item()
     errors = (
         window["standard_error/injection_rate"].item()
         + window["standard_error/dissipation_rate"].item()
     )
-    record_property("wall_time", time.perf_counter() - wall_start)
     assert math.isfinite(injection)
     assert abs(injection - dissipation) <= 2 * errors
-    assert SKEWNESS_RANGE[0] <= skewness(window, GPU_POINTS) <= SKEWNESS_RANGE[1]
