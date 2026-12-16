@@ -34,8 +34,7 @@ def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
         for name in map(str, series):
             dataset = series[name]
             assert isinstance(dataset, h5py.Dataset)
-            if name != "commit":
-                values[name] = torch.as_tensor(dataset[()])
+            values[name] = torch.as_tensor(dataset[()])
         return values
 
 

@@ -19,7 +19,7 @@ from specflow.physics.stochastic import (
 
 SNAPSHOT_PREFIX = "snapshot_"
 SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
-RESERVED_NAMES = ("time", "step", "commit")
+RESERVED_NAMES = ("time", "step")
 
 
 class Snapshot:
@@ -157,7 +157,6 @@ def write_snapshot(
     time: float,
     step: int,
     time_step: float,
-    commit: str,
 ) -> None:
     """Write a new snapshot of a gathered state, refusing an existing file."""
     with h5py.File(path, "w-") as snapshot:
@@ -170,7 +169,6 @@ def write_snapshot(
                 "length": mesh.length,
                 "dimension": mesh.dimension,
                 "dtype": dtype_name(mesh),
-                "commit": commit,
             }
         )
         for key, tensor in state.items():
@@ -198,7 +196,7 @@ def snapshots(
 
 
 def check_name(kind: str, name: str) -> None:
-    """Refuse an output name ``time``, ``step``, ``commit`` or one with a ``/``."""
+    """Refuse an output name ``time``, ``step`` or one with a ``/``."""
     if name in RESERVED_NAMES:
         raise ValueError(f"{kind} name {name!r} is reserved")
     if "/" in name:

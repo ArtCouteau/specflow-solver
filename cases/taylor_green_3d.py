@@ -28,7 +28,6 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import RawMoments, histogram
 from specflow.numerics.elementwise import SquaredNormScalar
 from specflow.numerics.reductions import ParsevalSum, VolumeAverage
-from specflow.numerics.shells import ShellCounts, ShellWavenumbers
 from specflow.numerics.spectral import (
     Gradient,
     Project,
@@ -327,8 +326,6 @@ def requests(
         "longitudinal_derivative_counts": histogram(
             derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
         ),
-        "shell_wavenumbers": ShellWavenumbers(),
-        "shell_counts": ShellCounts(),
     }
 
 

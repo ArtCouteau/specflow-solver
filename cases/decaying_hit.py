@@ -184,7 +184,6 @@ def build(
     requests = {
         "kinetic_energy": KineticEnergy(velocity),
         "energy_spectrum": EnergySpectrum(velocity),
-        "shell_wavenumbers": ShellWavenumbers(),
     }
     parameters: dict[str, Mapping[str, float | int | str]] = {
         "equation": {

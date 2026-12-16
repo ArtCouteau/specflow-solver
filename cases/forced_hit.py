@@ -22,7 +22,6 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
 from specflow.numerics.spectral import Project, ToPhysical, band_edge, plane
 from specflow.numerics.shells import (
-    ShellCounts,
     ShellIntegral,
     ShellWavenumbers,
     SpectralFlux,
@@ -100,7 +99,6 @@ WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
 BLOCK_LENGTH = 4
 TIME_SERIES = "time_series"
-LABELS = ("band_edges", "sampled_wavenumbers")
 PLANES = "planes"
 PLANES_INTERVAL = LARGE_EDDY_TIME
 DERIVATIVE_BOUND = 20.0
@@ -194,8 +192,6 @@ def requests(
         },
         "injection_rate": ShellIntegral(budgets["forcing"]),
         "flux": SpectralFlux(budgets["advection"]),
-        "shell_wavenumbers": ShellWavenumbers(),
-        "shell_counts": ShellCounts(),
         "energy_spectrum": EnergySpectrum(velocity),
         "enstrophy_spectrum": EnstrophySpectrum(velocity),
         "helicity_spectrum": HelicitySpectrum(velocity),
@@ -333,9 +329,6 @@ def build(
     time_series["shell_to_shell_transfer"] = shell_to_shell_transfer(
         state[VELOCITY], bands, DEALIASING
     )
-    time_series["band_edges"] = Capture(
-        "band_edges", torch.tensor(bands, device=mesh.device)
-    )
     if wavenumbers:
         time_series |= mode_to_mode_requests(state, wavenumbers, mesh)
     outputs = Outputs(
@@ -352,7 +345,7 @@ def build(
         return {VELOCITY: initial_velocity_spectral(mesh)}
 
     def analysis() -> None:
-        held = held_names(output / f"{TIME_SERIES}.h5", (*MODE_TO_MODE_NAMES, *LABELS))
+        held = held_names(output / f"{TIME_SERIES}.h5", MODE_TO_MODE_NAMES)
         extra = ("shell_to_shell_transfer", *held)
         analyze_window(mesh, output, (*WINDOW, *extra), viscosity)
         path = output / TIME_STATISTICS_NAME
@@ -372,9 +365,6 @@ def mode_to_mode_requests(
         "mode_to_mode_potential": mode_to_mode_potential(velocity, wavenumbers),
         "mode_to_shell_transfer": mode_to_shell_transfer(velocity, wavenumbers),
         "mode_to_shell_potential": mode_to_shell_potential(velocity, wavenumbers),
-        "sampled_wavenumbers": Capture(
-            "sampled_wavenumbers", torch.tensor(wavenumbers, device=mesh.device)
-        ),
     }
 
 
