@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import h5py
+import numpy as np
 import pytest
 import torch
 
@@ -29,15 +31,10 @@ class HITRuns:
                 points, output, MODELS[model], self.device
             ),
         )
-        measured = decaying_hit.read_measured()
-        return {
-            station: decaying_hit.station_error(
-                spectra.read_spectrum(output, station * decaying_hit.TIME_UNIT),
-                measured[station],
-                points,
-            )
-            for station in decaying_hit.STATIONS
-        }
+        with h5py.File(output / f"{spectra.TIME_SERIES}.h5", "r") as series:
+            attributes = series["energy_spectrum"].attrs
+            errors = np.asarray(attributes["station_errors"], dtype=np.float64).tolist()
+        return dict(zip(decaying_hit.STATIONS, errors, strict=True))
 
 
 @pytest.fixture(scope="module")
