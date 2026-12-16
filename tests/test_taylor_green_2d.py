@@ -12,6 +12,7 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.graph.plan import evaluate
 from specflow.numerics.spectral import Divergence, Project
 from specflow.outputs import Outputs
+from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import AdvectionDivergenceFormVector, Diffusion
@@ -50,7 +51,7 @@ def run(
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
     simulation = Simulation(mesh, [equation], scheme(time_step))
-    outputs = Outputs(directory, end)
+    outputs = Outputs(directory, end, RunInfo({}))
 
     simulation.run({VELOCITY: exact_spectral(mesh, 0.0)}, end, outputs)
 

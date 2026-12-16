@@ -70,6 +70,7 @@ from specflow.processing.statistics import (
     window_statistic,
     write_window_group,
 )
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
@@ -206,6 +207,45 @@ def requests(
     }
 
 
+def run_info(
+    viscosity: float,
+    closure: Mapping[str, float | int | str] | None = None,
+    diffusion_target: float | None = None,
+) -> RunInfo:
+    """Return the run info of forced HIT, with the family of a closure if given."""
+    parameters: dict[str, Mapping[str, float | int | str]] = {
+        "equation": {
+            "viscosity": viscosity,
+            "target_dissipation": TARGET_DISSIPATION,
+            "target_resolution": TARGET_RESOLUTION,
+            "dealiasing_radius": DEALIASING.radius,
+        },
+        "forcing": {
+            "correlation_time": CORRELATION_TIME,
+            "amplitude": AMPLITUDE,
+            "largest_forced_wavenumber": LARGEST_FORCED_WAVENUMBER,
+            "seed": FORCING_SEED,
+        },
+        "initial_state": {
+            "initial_energy": INITIAL_ENERGY,
+            "velocity_seed": VELOCITY_SEED,
+        },
+        "time_stepping": {
+            "integrator": "IFRK4",
+            "cfl_target": CFL_TARGET,
+            "initial_time_step": INITIAL_TIME_STEP,
+            **(
+                {}
+                if diffusion_target is None
+                else {"diffusion_target": diffusion_target}
+            ),
+        },
+    }
+    if closure is not None:
+        parameters["closure"] = closure
+    return RunInfo(parameters)
+
+
 def planes(state: State, viscosity: float) -> dict[str, Expression]:
     """Return the requests of the planes time series, by dataset name."""
     velocity = state[VELOCITY]
@@ -300,6 +340,7 @@ def build(
     outputs = Outputs(
         output,
         SNAPSHOT_INTERVAL,
+        run_info(viscosity),
         {
             TIME_SERIES: TimeSeries(time_series, SNAPSHOT_INTERVAL),
             PLANES: TimeSeries(planes(state, viscosity), PLANES_INTERVAL),

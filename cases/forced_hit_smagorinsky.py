@@ -58,6 +58,7 @@ SETUP = forced_hit_closure.ClosureSetup(
     description=__doc__ or "",
     viscosity=dns_viscosity,
     closure=closure,
+    constants={"coefficient": COEFFICIENT},
     dissipation_name="residual_dissipation_rate",
     dissipation=residual_dissipation_rate,
     viscosity_bound=VISCOSITY_BOUND,
