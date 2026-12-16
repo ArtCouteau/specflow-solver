@@ -155,7 +155,7 @@ def main() -> None:
     }
     diffusivity = total([term.diffusivity(state) for term in diffusive])
     series: Requests = {
-        **energetics(velocity, VISCOSITY, equation.tendency(state, state[TIME])),
+        **energetics(mesh, velocity, VISCOSITY, equation.tendency(state, state[TIME])),
         **scales(velocity, VISCOSITY, TwoThirdsRule.radius),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),

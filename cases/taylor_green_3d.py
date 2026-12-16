@@ -139,7 +139,7 @@ def main() -> None:
         ]
     )
     series: Requests = {
-        **energetics(velocity, viscosity, equation.tendency(state, state[TIME])),
+        **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **scales(velocity, viscosity, TwoThirdsRule.radius),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),

@@ -13,11 +13,7 @@ from specflow.graph.plan import evaluate
 from specflow.numerics.spectral import Divergence, Project
 from specflow.outputs import Outputs, TimeSeries
 from specflow.processing.time_series import TIME_SERIES, read_column
-from specflow.physics.energetics import (
-    DissipationRate,
-    KineticEnergy,
-    KineticEnergyRate,
-)
+from specflow.request_sets import energetics
 from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.simulation import Simulation
@@ -108,11 +104,7 @@ def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_t
     state = simulation.state
     tendency = equation.tendency(state, state[TIME])
     velocity = state[VELOCITY]
-    series = {
-        "energy": KineticEnergy(velocity),
-        "dissipation_rate": DissipationRate(velocity, CASE_VISCOSITY),
-        "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
-    }
+    series = energetics(mesh, velocity, CASE_VISCOSITY, tendency)
     outputs = Outputs(
         tmp_path, CASE_END, RunInfo({}), {TIME_SERIES: TimeSeries(series, 0.05)}
     )

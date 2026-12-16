@@ -88,7 +88,7 @@ def run(points: int, output: Path, end: float, resume: bool = False) -> None:
         )
     }
     series: dict[str, Expression | Labelled] = {
-        **energetics(velocity, viscosity, equation.tendency(state, state[TIME])),
+        **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **spectra(velocity, contributions),
         "injection_rate": ShellIntegral(
             BudgetSpectrum(velocity, contributions["forcing"])

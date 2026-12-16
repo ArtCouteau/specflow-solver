@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Capture, total
+from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
@@ -54,7 +54,6 @@ from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
     Diffusion,
-    DiffusiveTerm,
     ForcingOrnsteinUhlenbeck,
     StressClosureSmagorinsky,
     Term,
@@ -210,7 +209,6 @@ def main() -> None:
         "forcing": forcing,
         "smagorinsky": closure,
     }
-    diffusive = [term for term in terms.values() if isinstance(term, DiffusiveTerm)]
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     integrator = IFRK4(
         INITIAL_TIME_STEP,
@@ -226,7 +224,6 @@ def main() -> None:
         name: equation.contribution(term, state, state[TIME])
         for name, term in terms.items()
     }
-    diffusivity = total([term.diffusivity(state) for term in diffusive])
     budgets = {
         name: BudgetSpectrum(velocity, contribution)
         for name, contribution in contributions.items()
@@ -237,8 +234,10 @@ def main() -> None:
     )
     viscosity_physical = closure.viscosity_physical(state)
     series: Requests = {
-        **energetics(velocity, viscosity, equation.tendency(state, state[TIME])),
-        **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
+        **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
+        **time_stepping(
+            velocity, closure.diffusivity(state), integrator.proposed_time_step
+        ),
         **spectra(velocity, contributions),
         **derivative_statistics(velocity),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),

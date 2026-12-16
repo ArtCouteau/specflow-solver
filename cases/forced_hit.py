@@ -286,7 +286,7 @@ def main() -> None:
     bands = logarithmic_bands(BAND_RATIO, mesh)
     wavenumbers = resolved_wavenumbers(points)
     series: Requests = {
-        **energetics(velocity, viscosity, equation.tendency(state, state[TIME])),
+        **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
         **derivative_statistics(velocity),

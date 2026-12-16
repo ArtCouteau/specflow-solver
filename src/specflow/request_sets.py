@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 from specflow.graph.expressions import Expression
 from specflow.graph.labelled import Labelled
+from specflow.mesh import Mesh
 from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
 from specflow.numerics.spectral import ToPhysical, plane
 from specflow.physics.energetics import (
@@ -39,17 +40,19 @@ type Requests = dict[str, Expression | Labelled]
 
 
 def energetics(
-    velocity: Expression, viscosity: float, tendency: Expression
+    mesh: Mesh, velocity: Expression, viscosity: float, tendency: Expression
 ) -> Requests:
-    """Return the energy, enstrophy and helicity, with their rates, at ``viscosity``."""
-    return {
+    """Return the energy, enstrophy, their rates, and the helicity in 3D."""
+    requests: Requests = {
         "energy": KineticEnergy(velocity),
         "dissipation_rate": DissipationRate(velocity, viscosity),
         "enstrophy": Enstrophy(velocity),
-        "helicity": Helicity(velocity),
         "kinetic_energy_rate": KineticEnergyRate(velocity, tendency),
         "enstrophy_rate": EnstrophyRate(velocity, tendency),
     }
+    if mesh.dimension == 3:
+        requests["helicity"] = Helicity(velocity)
+    return requests
 
 
 def scales(
