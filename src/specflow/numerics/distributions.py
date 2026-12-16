@@ -73,7 +73,7 @@ class Histogram(ComponentwiseReduction):
 
 @dataclass(frozen=True)
 class StandardizedMoments(Operation):
-    """The mean, variance, skewness and flatness from raw moments, on a leading axis."""
+    """The standardized moments of raw moments, zero where the variance is zero."""
 
     moments: Expression
 
@@ -97,8 +97,8 @@ class StandardizedMoments(Operation):
         constant = variance == 0
         skewness = third_central.div_(variance.pow(1.5))
         flatness = fourth_central.div_(variance.square())
-        skewness.masked_fill_(constant, torch.nan)
-        flatness.masked_fill_(constant, torch.nan)
+        skewness.masked_fill_(constant, 0)
+        flatness.masked_fill_(constant, 0)
         return torch.stack([first, variance, skewness, flatness])
 
 
