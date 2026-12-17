@@ -44,7 +44,7 @@ def window_statistic(
         raise FileNotFoundError(f"{directory} holds no snapshot")
     with h5py.File(paths[0], "r") as first:
         mesh = {name: first.attrs[name] for name in MESH_ATTRIBUTES}
-    labels: dict[str, dict[str, Any]] = {name: {} for name in names}
+    attributes: dict[str, dict[str, Any]] = {name: {} for name in names}
     if time_series is None:
         samples = _snapshot_samples(paths, names, start, end)
     else:
@@ -52,7 +52,7 @@ def window_statistic(
         samples = _time_series_samples(series_path, names, start, end)
         with h5py.File(series_path, "r") as series:
             for name in names:
-                labels[name] = dict(series[name].attrs)
+                attributes[name] = dict(series[name].attrs)
     count = len(next(iter(samples.values())))
     if count // block_length < 2:
         raise ValueError(
@@ -79,8 +79,8 @@ def window_statistic(
             error_dataset = statistics.create_dataset(
                 f"standard_error/{name}", data=standard_error.numpy()
             )
-            mean_dataset.attrs.update(labels[name])
-            error_dataset.attrs.update(labels[name])
+            mean_dataset.attrs.update(attributes[name])
+            error_dataset.attrs.update(attributes[name])
 
 
 def write_window_group(

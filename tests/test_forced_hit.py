@@ -8,7 +8,7 @@ import torch
 from output_files import assert_same_output
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
-from specflow.graph.labelled import Labelled
+from specflow.graph.with_attributes import WithAttributes
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
@@ -87,7 +87,7 @@ def run(points: int, output: Path, end: float, resume: bool = False) -> None:
             ("forcing", forcing),
         )
     }
-    series: dict[str, Expression | Labelled] = {
+    series: dict[str, Expression | WithAttributes] = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **spectra(velocity, contributions),
         "injection_rate": ShellIntegral(
