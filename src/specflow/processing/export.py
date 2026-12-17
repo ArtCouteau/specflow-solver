@@ -11,11 +11,14 @@ Groups, in creation order (tracked): ``info`` first, the run info, then one grou
 per listed file, named after its stem, in the order the case lists them. A group
 copies its file: its attributes, datasets and subgroups, under the same names
 (``mean/`` and ``standard_error/`` of a time-statistics file, ``resumes/`` of the
-info). The info holds the mesh and the parameters as attributes of its subgroups.
+info). The info holds the mesh and the parameters as attributes of its subgroups,
+and in ``resumes/`` the start time and commit of each resume, the commits labelled
+``commit`` in plain text.
 
 Datasets: each keeps the attributes its file gives it (``edges``, ``axis``,
 ``index``...), except the stored coordinates, which become dimension scales.
-``label`` is the TeX symbol of the value, also written as ``long_name``.
+``label`` is the TeX symbol of the value, or its words where it has no symbol, also
+written as ``long_name``.
 
 Coordinates: a dimension scale is a dataset at the top of the group, named after
 what its values are in words (``wavenumber``, ``x``), with its own

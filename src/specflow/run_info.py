@@ -35,13 +35,14 @@ def write_run_info(path: Path, run_info: RunInfo, mesh: Mesh, commit: str) -> No
         resumes.create_dataset(
             "time", shape=(0,), maxshape=(None,), dtype=np.float64, chunks=True
         )
-        resumes.create_dataset(
+        commits = resumes.create_dataset(
             "commit",
             shape=(0,),
             maxshape=(None,),
             dtype=h5py.string_dtype(),
             chunks=True,
         )
+        commits.attrs["label"] = "commit"
 
 
 def check_run_info(path: Path, run_info: RunInfo, mesh: Mesh) -> None:
