@@ -18,7 +18,7 @@ import numpy.typing as npt
 from specflow.logs import configure_logging
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import band_edge
-from specflow.processing.export import add_to_export
+from specflow.processing.export import EXPORT_NAME, add_to_export
 from specflow.processing.time_series import (
     LANDING_TOLERANCE,
     TIME_SERIES,
@@ -589,7 +589,7 @@ def write_validation(
     references: Sequence[Reference],
     error: str | None = None,
 ) -> None:
-    """Write each check and reference of a run, and add them to its export."""
+    """Write each check and reference of a run, and add them to its export if any."""
     with h5py.File(directory / VALIDATION_NAME, "w", track_order=True) as file:
         if error is not None:
             file.attrs["error"] = error
@@ -614,7 +614,12 @@ def write_validation(
             write_quantity(group, "time", reference.time, TIME_LABEL)
             for name, (label, values, coordinates) in reference.quantities.items():
                 write_quantity(group, name, values, label, coordinates)
-    add_to_export(directory, VALIDATION_NAME)
+    if (directory / EXPORT_NAME).is_file():
+        add_to_export(directory, VALIDATION_NAME)
+    else:
+        logger.warning(
+            f"{directory.name} has no {EXPORT_NAME}; validation not exported"
+        )
 
 
 def describe(value: npt.NDArray[np.float64]) -> str:
