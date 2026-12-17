@@ -51,6 +51,7 @@ class Simulation:
     A run builds timed plans if ``timed`` is set when it starts, and then logs
     the share of each plan in its wall time, which spans the whole run, the
     building of the plans included; that building counts as outside the plans.
+    A run logs its progress line every ``log_every`` steps.
     """
 
     def __init__(
@@ -63,8 +64,20 @@ class Simulation:
         self.equations = tuple(equations)
         self.integrator = integrator
         self.timed = False
+        self.log_every = 1
         self.state = State(mesh, self._check_variables())
         self._check_linear_operators()
+
+    @property
+    def log_every(self) -> int:
+        """Step count between two progress lines."""
+        return self._log_every
+
+    @log_every.setter
+    def log_every(self, value: int) -> None:
+        if value < 1:
+            raise ValueError(f"log_every must be positive, got {value}")
+        self._log_every = value
 
     def run(
         self,
@@ -198,6 +211,12 @@ class Simulation:
                         integrator.propose_time_step(values)
                     step += 1
                     logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
+                    if step % self.log_every == 0:
+                        wall = clock.perf_counter()
+                        self._log_progress(
+                            step, time, (wall - wall_start) / (step - step_start)
+                        )
+                        wall_start, step_start = wall, step
                 if writer is not None and stop.samples:
                     writer.sample(stop.samples, values, time, step)
                 if writer is not None and stop.snapshot:
@@ -210,18 +229,6 @@ class Simulation:
                         step,
                         proposed,
                     )
-                    wall = clock.perf_counter()
-                    limits = "".join(
-                        f"{name} {limit.value:.3g}, "
-                        for name, limit in integrator.limits.items()
-                    )
-                    per_step = (wall - wall_start) / max(step - step_start, 1)
-                    logger.info(
-                        f"step {step}, time {time:.6g}, time_step {proposed:.6g} "
-                        f"set by {integrator.proposed_by}, {limits}"
-                        f"{per_step:.3g} s per step"
-                    )
-                    wall_start, step_start = wall, step
         finally:
             if self.timed:
                 plans = integrator.plans
@@ -232,6 +239,16 @@ class Simulation:
             if self.mesh.device.type == "cuda":
                 Simulation._log_cuda_memory(self.mesh.device)
         return values
+
+    def _log_progress(self, step: int, time: float, per_step: float) -> None:
+        integrator = self.integrator
+        limits = "".join(
+            f"{name} {limit.value:.3g}, " for name, limit in integrator.limits.items()
+        )
+        logger.info(
+            f"step {step}, time {time:.6g}, time_step {integrator.time_step:.6g} "
+            f"set by {integrator.proposed_by}, {limits}{per_step:.3g} s per step"
+        )
 
     @staticmethod
     def _log_cuda_memory(device: torch.device) -> None:
