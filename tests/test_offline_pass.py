@@ -7,8 +7,8 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph import State
-from specflow.graph.expressions import Expression
 from specflow.graph.plan import Plan
+from specflow.graph.requests import Diagnostic
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -72,7 +72,7 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     state = simulation.state
     velocity = state["velocity"]
     forcing_spectral = equation.contribution(forcing, state, state["time"])
-    requests: dict[str, Expression] = {
+    requests: dict[str, Diagnostic] = {
         "kinetic_energy": KineticEnergy(velocity),
         "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral),
     }

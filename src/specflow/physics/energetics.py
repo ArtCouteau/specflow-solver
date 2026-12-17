@@ -12,6 +12,8 @@ from specflow.numerics.components import (
     Outer,
     RealInner,
     SquaredNormVector,
+    SymmetricComponents,
+    symmetric_coordinate,
 )
 from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
@@ -107,8 +109,8 @@ class FluctuationKineticEnergy(Diagnostic):
 
 
 @dataclass(frozen=True)
-class ReynoldsStress(Composite):
-    r"""The Reynolds stresses $\langle u'_i u'_j \rangle$, $i$ on the first axis."""
+class ReynoldsStress(Diagnostic):
+    r"""The Reynolds stresses $\langle u'_i u'_j \rangle$ at the `symmetric_pairs`."""
 
     velocity_spectral: Expression
 
@@ -117,7 +119,16 @@ class ReynoldsStress(Composite):
         product_spectral = Outer(
             Conjugate(self.velocity_spectral), self.velocity_spectral
         )
-        return ParsevalSum(RemoveMean(RealPart(product_spectral)))
+        pairs_spectral = SymmetricComponents(product_spectral)
+        return ParsevalSum(RemoveMean(RealPart(pairs_spectral)))
+
+    @override
+    def label(self) -> str:
+        return r"$\langle u'_i u'_j \rangle$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (symmetric_coordinate(mesh.dimension),)
 
 
 @dataclass(frozen=True)

@@ -28,6 +28,7 @@ from specflow.numerics.shells import (
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.processing.export import export
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
 from specflow.physics.kinematics import StrainRateTensorPhysical
 from specflow.physics.rheology import (
@@ -259,8 +260,11 @@ def main() -> None:
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
-        "resolved_dissipation_rate": VolumeAverage(
-            ResolvedDissipationPhysical(stress_physical, strain_physical)
+        "resolved_dissipation_rate": Request(
+            VolumeAverage(
+                ResolvedDissipationPhysical(stress_physical, strain_physical)
+            ),
+            r"$\langle \sigma_{ij} S_{ij} \rangle$",
         ),
         "viscosity_moments": raw_moments(
             viscosity_physical, r"$\langle \nu^p \rangle$"
@@ -273,10 +277,14 @@ def main() -> None:
             r"$\nu$",
         ),
         "viscosity_variance_spectrum": VarianceSpectrum(viscosity_physical),
-        "mean_viscosity": mean_viscosity,
-        "viscous_budget_spectrum": viscous_budget,
+        "mean_viscosity": Request(mean_viscosity, r"$\langle\nu\rangle$"),
+        "viscous_budget_spectrum": Request(
+            viscous_budget, r"$B_\nu(\kappa)$", (WAVENUMBER,)
+        ),
         "mean_viscosity_budget_spectrum": mean_budget,
-        "fluctuating_viscosity_budget_spectrum": viscous_budget - mean_budget,
+        "fluctuating_viscosity_budget_spectrum": Request(
+            viscous_budget - mean_budget, r"$B_{\nu'}(\kappa)$", (WAVENUMBER,)
+        ),
     }
     parameters: Mapping[str, Mapping[str, float | int | str]] = {
         "equation": {
@@ -332,6 +340,7 @@ def main() -> None:
             block_length=BLOCK_LENGTH,
         )
     write_scales(mesh, statistics, viscosity)
+    export(output, ["time_series.h5", "planes.h5", statistics.name])
     logger.info(f"finished at t = {END:.6g}")
 
 

@@ -7,6 +7,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
+from specflow.graph.requests import Diagnostic
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Diagnostics, Outputs, gather
@@ -34,7 +35,7 @@ def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 1)
 
 
-def energy_requests(velocity: Expression) -> dict[str, Expression]:
+def energy_requests(velocity: Expression) -> dict[str, Diagnostic]:
     return {
         "energy": KineticEnergy(velocity),
         "spectrum": EnergySpectrum(velocity),

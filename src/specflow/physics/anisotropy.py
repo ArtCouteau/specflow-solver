@@ -7,6 +7,7 @@ import torch
 
 from specflow.graph.expressions import Expression, Operation
 from specflow.mesh import Mesh
+from specflow.numerics.components import symmetric_pairs
 
 
 @dataclass(frozen=True)
@@ -20,8 +21,8 @@ class BarycentricWeights(Operation):
     $C_3 = 3 \lambda_3 + 1$ (isotropic limit), which sum to 1. They are 0
     where $R_{kk}$ is round-off beside its largest value.
 
-    The components $R_{ij}$ sit on axes 0 and 1 and every later axis is
-    broadcast: $(3, 3)$ gives $(3,)$ and $(3, 3, \text{shells})$ gives
+    The components $R_{ij}$ at the `symmetric_pairs` sit on axis 0 and every
+    later axis is broadcast: $(6,)$ gives $(3,)$ and $(6, \text{shells})$ gives
     $(3, \text{shells})$. 3D only.
 
     Meant for window means (ADR-0014); the weights carry no standard error.
@@ -34,7 +35,10 @@ class BarycentricWeights(Operation):
 
     @override
     def compute(self, mesh: Mesh, reynolds_stress: torch.Tensor) -> torch.Tensor:
-        stress = reynolds_stress.movedim((0, 1), (-2, -1))
+        positions = torch.empty(3, 3, dtype=torch.long, device=reynolds_stress.device)
+        for position, (i, j) in enumerate(symmetric_pairs(3)):
+            positions[i, j] = positions[j, i] = position
+        stress = reynolds_stress[positions].movedim((0, 1), (-2, -1))
         trace = torch.diagonal(stress, dim1=-2, dim2=-1).sum(-1)
         empty = trace <= torch.finfo(trace.dtype).eps * trace.amax()
         anisotropy = stress / trace.masked_fill(empty, 1)[..., None, None]

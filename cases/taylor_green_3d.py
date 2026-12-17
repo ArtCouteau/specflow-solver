@@ -10,6 +10,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression, total
+from specflow.graph.requests import Coordinate, Request, component_coordinate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
@@ -21,6 +22,7 @@ from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 from specflow.numerics.spectral import Gradient, Project, SphericalMask
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.processing.export import export
 from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
 from specflow.physics.rheology import (
     ResidualDissipationPhysical,
@@ -49,17 +51,23 @@ PLANES_INTERVAL = 0.1
 END = 20.0
 A_PRIORI_MESHES = (64, 128)
 A_PRIORI_COEFFICIENT = 0.17
-A_PRIORI_MOMENTS = (
-    "stress_exact_model",
-    "stress_exact_exact",
-    "stress_model_model",
-    "dissipation_exact",
-    "dissipation_model",
-    "dissipation_exact_exact",
-    "dissipation_exact_model",
-    "dissipation_model_model",
-    "strain_rate_cube",
-)
+A_PRIORI_MOMENTS = {
+    "stress_exact_model": r"$\langle \tau_{ij} \tau^\mathrm{m}_{ij} \rangle$",
+    "stress_exact_exact": r"$\langle \tau_{ij} \tau_{ij} \rangle$",
+    "stress_model_model": (
+        r"$\langle \tau^\mathrm{m}_{ij} \tau^\mathrm{m}_{ij} \rangle$"
+    ),
+    "dissipation_exact": r"$\langle -\tau_{ij} \bar S_{ij} \rangle$",
+    "dissipation_model": r"$\langle -\tau^\mathrm{m}_{ij} \bar S_{ij} \rangle$",
+    "dissipation_exact_exact": r"$\langle (\tau_{ij} \bar S_{ij})^2 \rangle$",
+    "dissipation_exact_model": (
+        r"$\langle \tau_{ij} \bar S_{ij} \, \tau^\mathrm{m}_{kl} \bar S_{kl} \rangle$"
+    ),
+    "dissipation_model_model": (
+        r"$\langle (\tau^\mathrm{m}_{ij} \bar S_{ij})^2 \rangle$"
+    ),
+    "strain_rate_cube": r"$\langle \dot{\bar\gamma}^3 \rangle$",
+}
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
@@ -95,7 +103,9 @@ def a_priori_moments(
 def a_priori_requests(velocity: Expression, points: int) -> Requests:
     """Return the volume averages of the a priori moments on each coarser mesh."""
     return {
-        f"a_priori_{name}_{les_points}": VolumeAverage(moment)
+        f"a_priori_{name}_{les_points}": Request(
+            VolumeAverage(moment), A_PRIORI_MOMENTS[name]
+        )
         for les_points in A_PRIORI_MESHES
         if les_points < points
         for name, moment in a_priori_moments(velocity, points, les_points).items()
@@ -103,7 +113,7 @@ def a_priori_requests(velocity: Expression, points: int) -> Requests:
 
 
 def main() -> None:
-    """Run the vortex on $N^3$ points, then gather its time series."""
+    """Run the vortex on $N^3$ points, then gather and export its time series."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
@@ -135,14 +145,21 @@ def main() -> None:
             if isinstance(term, DiffusiveTerm)
         ]
     )
+    component = component_coordinate(3)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **scales(velocity, viscosity, TwoThirdsRule.radius),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
-        "velocity_mean_squares": ParsevalSum(SquaredNormScalar(velocity)),
-        "velocity_gradient_mean_squares": ParsevalSum(
-            SquaredNormScalar(Gradient(velocity))
+        "velocity_mean_squares": Request(
+            ParsevalSum(SquaredNormScalar(velocity)),
+            r"$\langle u_i^2 \rangle$",
+            (component,),
+        ),
+        "velocity_gradient_mean_squares": Request(
+            ParsevalSum(SquaredNormScalar(Gradient(velocity))),
+            r"$\langle (\partial_j u_i)^2 \rangle$",
+            (component, Coordinate("derivative_component", "$j$", component.values)),
         ),
         **a_priori_requests(velocity, points),
     }
@@ -172,6 +189,7 @@ def main() -> None:
     simulation.run({VELOCITY: initial}, END, outputs)
     gather(output, "time_series.h5", series)
     gather(output, "planes.h5", velocity_planes)
+    export(output, ["time_series.h5", "planes.h5"])
     logger.info(f"finished at t = {END}")
 
 

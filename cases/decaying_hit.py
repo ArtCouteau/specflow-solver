@@ -20,6 +20,7 @@ from specflow.numerics.shells import ShellWavenumbers
 from specflow.numerics.spectral import Project, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.processing.export import export
 from specflow.request_sets import Requests, energetics, scales, spectra, time_stepping
 from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
@@ -111,7 +112,7 @@ def initial_spectrum(mesh: Mesh) -> torch.Tensor:
 
 
 def main() -> None:
-    """Run the decay on $N^3$ points, then gather its time series."""
+    """Run the decay on $N^3$ points, then gather and export its time series."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
@@ -174,6 +175,7 @@ def main() -> None:
     initial = flows.random_velocity_spectral(mesh, initial_spectrum(mesh), generator)
     simulation.run({VELOCITY: initial}, END, outputs, START)
     gather(output, "time_series.h5", series)
+    export(output, ["time_series.h5"])
     logger.info(f"finished at t = {END:.6g} s")
 
 

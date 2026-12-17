@@ -92,7 +92,9 @@ def test_the_weights_do_not_depend_on_the_frame() -> None:
     )
     if torch.linalg.det(rotation) < 0:
         rotation[:, 0] = -rotation[:, 0]
-    rotated = rotation @ stress @ rotation.T
+    pairs = torch.tensor([[0, 3, 4], [3, 1, 5], [4, 5, 2]])
+    rotated_tensor = rotation @ stress[pairs] @ rotation.T
+    rotated = rotated_tensor[(0, 1, 2, 0, 0, 1), (0, 1, 2, 1, 2, 2)]
 
     results = Plan(
         {

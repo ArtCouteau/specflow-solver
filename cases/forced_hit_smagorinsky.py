@@ -28,6 +28,7 @@ from specflow.numerics.shells import (
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.processing.export import export
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
 from specflow.physics.kinematics import StrainRateTensorPhysical
 from specflow.physics.rheology import (
@@ -250,8 +251,11 @@ def main() -> None:
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
-        "residual_dissipation_rate": VolumeAverage(
-            ResidualDissipationPhysical(stress_physical, strain_physical)
+        "residual_dissipation_rate": Request(
+            VolumeAverage(
+                ResidualDissipationPhysical(stress_physical, strain_physical)
+            ),
+            r"$\langle -\tau_{ij} S_{ij} \rangle$",
         ),
         "viscosity_moments": raw_moments(
             viscosity_physical, r"$\langle \nu^p \rangle$"
@@ -314,6 +318,7 @@ def main() -> None:
             block_length=BLOCK_LENGTH,
         )
     write_scales(mesh, statistics, viscosity)
+    export(output, ["time_series.h5", "planes.h5", statistics.name])
     logger.info(f"finished at t = {END:.6g}")
 
 

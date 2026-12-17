@@ -10,7 +10,8 @@ import h5py
 import numpy as np
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, total
+from specflow.graph.expressions import total
+from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
@@ -135,11 +136,13 @@ CARREAU = Benchmark(
 BENCHMARKS = (NEWTONIAN, SMAGORINSKY, CARREAU)
 
 
-def closure_dissipation_rate(state: State, closure: StressClosure) -> Expression:
-    r"""Return the rate $\langle \sigma_{ij} S_{ij} \rangle$ the closure dissipates."""
+def closure_dissipation_rate(state: State, closure: StressClosure) -> Request:
+    """Return the request of the rate the closure dissipates."""
     strain_physical = StrainRateTensorPhysical(state[VELOCITY])
-    return VolumeAverage(
-        ResolvedDissipationPhysical(closure.stress_physical(state), strain_physical)
+    stress_physical = closure.stress_physical(state)
+    return Request(
+        VolumeAverage(ResolvedDissipationPhysical(stress_physical, strain_physical)),
+        r"$\langle \sigma_{ij} S_{ij} \rangle$",
     )
 
 
