@@ -1,5 +1,5 @@
 ---
-Status: accepted, amended by ADR-0030, ADR-0033 and ADR-0034
+Status: accepted, superseded by ADR-0036
 ---
 
 # Output files and their datasets are named after the code

@@ -106,8 +106,8 @@ A case run on a prescribed mesh and compared with a reference or a benchmark und
 _Avoid_: verification, validation case
 
 **Run**:
-One integration of a simulation up to an end time: a fresh run from an initial state at its start time, or a resumed run from the latest snapshot.
-_Avoid_: restart, job
+One integration of a simulation up to an end time: a fresh run from an initial state at its start time, or a resumed run from a chosen snapshot holding a restart.
+_Avoid_: job
 
 **Time-step limiter**:
 A rule that caps each time step from the state, such as a CFL number or a diffusion number kept below a target. The integrator takes the smallest maximum time step of its limiters; without any, the time step is fixed.
@@ -117,19 +117,23 @@ _Avoid_: time-step controller, time stepper, step-size control
 The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
 
 **Snapshot**:
-The state and the stochastic processes saved by a run at one output time, to which the offline pass adds diagnostics; a resumed run starts from the state of the latest one.
-_Avoid_: dump, checkpoint, restart file
+Everything a run writes at one output time, the folder `<output>/<index>/`: the diagnostics due at that time and, where a restart is due, the restart.
+_Avoid_: dump, checkpoint
+
+**Restart**:
+The state, the stochastic processes, the proposed time step and the step that a snapshot saves in `state.h5`, from which a run can resume.
+_Avoid_: checkpoint, dump
 
 **Online pass**:
-The computation of the diagnostics planned before a run from its live state, at the output times of its time series.
+The computation of the diagnostics planned before a run from its live state, at the output times of each of its diagnostics.
 _Avoid_: in-run diagnostics
 
 **Time series**:
-The rows of chosen diagnostics that the online pass evaluates at the output times of one interval, one row per output time; a run may keep several.
+A file that `gather` builds from chosen diagnostics of the snapshots, one row per snapshot holding them all.
 _Avoid_: history, log
 
 **Offline pass**:
-A loop over a run's snapshots, after the run, that computes diagnostics from each snapshot and adds them to it.
+A loop over the snapshots holding a restart, after the run, that computes diagnostics from it and adds them to the snapshot's diagnostics.
 _Avoid_: post-processing
 
 ## Computation

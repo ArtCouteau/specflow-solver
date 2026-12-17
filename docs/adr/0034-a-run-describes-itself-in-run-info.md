@@ -1,5 +1,5 @@
 ---
-Status: accepted, amends ADR-0009
+Status: accepted, amends ADR-0009, amended by ADR-0036
 ---
 
 # A run describes itself in `run_info.h5`
