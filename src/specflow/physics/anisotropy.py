@@ -17,8 +17,8 @@ class BarycentricWeights(Operation):
     $\lambda_1 \ge \lambda_2 \ge \lambda_3$ (Banerjee et al. 2007), the weights
     are $C_1 = \lambda_1 - \lambda_2$ (one-component limit),
     $C_2 = 2 (\lambda_2 - \lambda_3)$ (two-component limit) and
-    $C_3 = 3 \lambda_3 + 1$ (isotropic limit), which sum to 1. They are NaN
-    where $R_{kk} = 0$.
+    $C_3 = 3 \lambda_3 + 1$ (isotropic limit), which sum to 1. They are 0
+    where $R_{kk}$ is round-off beside its largest value.
 
     The components $R_{ij}$ sit on axes 0 and 1 and every later axis is
     broadcast: $(3, 3)$ gives $(3,)$ and $(3, 3, \text{shells})$ gives
@@ -36,11 +36,11 @@ class BarycentricWeights(Operation):
     def compute(self, mesh: Mesh, reynolds_stress: torch.Tensor) -> torch.Tensor:
         stress = reynolds_stress.movedim((0, 1), (-2, -1))
         trace = torch.diagonal(stress, dim1=-2, dim2=-1).sum(-1)
-        empty = trace == 0
+        empty = trace <= torch.finfo(trace.dtype).eps * trace.amax()
         anisotropy = stress / trace.masked_fill(empty, 1)[..., None, None]
         anisotropy -= torch.eye(3, dtype=stress.dtype, device=stress.device) / 3
         smallest, middle, largest = torch.linalg.eigvalsh(anisotropy).unbind(-1)
         weights = torch.stack(
             [largest - middle, 2 * (middle - smallest), 3 * smallest + 1]
         )
-        return weights.masked_fill_(empty, torch.nan)
+        return weights.masked_fill_(empty, 0)
