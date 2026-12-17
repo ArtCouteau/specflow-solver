@@ -20,7 +20,7 @@ from specflow.numerics.distributions import RawMoments, histogram
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
-from specflow.outputs import TIME_STATISTICS_NAME, Diagnostics, Outputs, gather
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
 from specflow.physics.kinematics import StrainRateTensorPhysical
@@ -286,7 +286,7 @@ def main() -> None:
     gather(output, "time_series.h5", series)
     gather(output, "planes.h5", velocity_planes)
 
-    statistics = output / TIME_STATISTICS_NAME
+    statistics = output / "forced_hit_smagorinsky_statistics.h5"
     if not statistics.exists():
         window_statistic(
             output,

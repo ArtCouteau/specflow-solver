@@ -143,7 +143,7 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     torch.testing.assert_close(spectrum, expected, rtol=0, atol=1e-14)
     with (
         h5py.File(statistic, "r") as statistics,
-        h5py.File(tmp_path / "run" / "run_info.h5", "r") as run_info,
+        h5py.File(tmp_path / "run" / "info.h5", "r") as run_info,
     ):
         for name, value in run_info["mesh"].attrs.items():
             assert statistics.attrs[name] == value

@@ -22,13 +22,13 @@ from specflow.processing.time_series import (
     TIME_SERIES,
     read_column,
 )
-from specflow.outputs import TIME_STATISTICS_NAME
 from specflow.processing.statistics import read_window_statistic
-from specflow.run_info import MESH_GROUP, RUN_INFO_NAME
+from specflow.run_info import INFO_NAME, MESH_GROUP
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
 VALIDATION_NAME = "validation.h5"
+FORCED_HIT_STATISTICS = "forced_hit_statistics.h5"
 LARGEST_MESHES = (256, 512)
 UNDEFINED_TOLERANCE = 1e-12
 
@@ -206,7 +206,7 @@ def ratio(
 
 def a_priori_measures(output: Path) -> dict[str, npt.NDArray[np.float64]]:
     r"""Return the a priori measures of Smagorinsky's closure on each coarser mesh."""
-    with h5py.File(output / RUN_INFO_NAME, "r") as info:
+    with h5py.File(output / INFO_NAME, "r") as info:
         length = float(np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64))
     with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
         matches = (A_PRIORI_NAME.fullmatch(str(name)) for name in series.keys())
@@ -321,7 +321,7 @@ def read_spectrum(output: Path, time: float) -> Columns:
     with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
         times = read_column(series, "time").numpy()
         values = read_column(series, "energy_spectrum").numpy()
-    with h5py.File(output / RUN_INFO_NAME, "r") as info:
+    with h5py.File(output / INFO_NAME, "r") as info:
         length = np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64)
     rows = np.flatnonzero(np.abs(times - time) <= LANDING_TOLERANCE * abs(time))
     if len(rows) == 0:
@@ -362,7 +362,7 @@ def decaying_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check
     """Return a run's errors against the measured spectra at the stations."""
     measured = read_measured(HIT_REFERENCE)
     directory = directories[run]
-    with h5py.File(directory / RUN_INFO_NAME, "r") as info:
+    with h5py.File(directory / INFO_NAME, "r") as info:
         length = float(np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64))
     checks: list[Check] = []
     for station in HIT_STATIONS:
@@ -386,7 +386,7 @@ def decaying_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check
 
 def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
     """Return a run's balance of injection and dissipation over its window."""
-    window = read_window_statistic(directories[run] / TIME_STATISTICS_NAME)
+    window = read_window_statistic(directories[run] / FORCED_HIT_STATISTICS)
     injection, dissipation = (
         window[f"mean/{name}"].item() for name in ("injection_rate", "dissipation_rate")
     )
@@ -427,7 +427,7 @@ FLOWS: dict[str, Flow] = {
         FORCED_HIT_MESHES,
         FORCED_HIT_END,
         forced_hit_checks,
-        (TIME_STATISTICS_NAME,),
+        (FORCED_HIT_STATISTICS,),
     ),
 }
 

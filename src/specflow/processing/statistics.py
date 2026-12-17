@@ -8,7 +8,7 @@ import h5py
 import numpy as np
 import torch
 
-from specflow.run_info import MESH_GROUP, RUN_INFO_NAME
+from specflow.run_info import MESH_GROUP, INFO_NAME
 from specflow.snapshots import RESERVED_NAMES, code_commit, read_dataset, read_group
 
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
@@ -33,7 +33,7 @@ def window_statistic(
         raise ValueError(f"block length must be at least 1, got {block_length}")
     if path.exists():
         raise FileExistsError(f"{path} already exists; choose another path")
-    with h5py.File(directory / RUN_INFO_NAME, "r") as run_info:
+    with h5py.File(directory / INFO_NAME, "r") as run_info:
         mesh_group = read_group(run_info, MESH_GROUP)
         mesh = {name: mesh_group.attrs[name] for name in MESH_ATTRIBUTES}
     series_path = directory / f"{time_series}.h5"

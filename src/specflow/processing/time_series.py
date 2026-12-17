@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from specflow.run_info import MESH_GROUP, RUN_INFO_NAME
+from specflow.run_info import MESH_GROUP, INFO_NAME
 
 TIME_SERIES = "time_series"
 LANDING_TOLERANCE = 1e-9
@@ -39,7 +39,7 @@ def read_spectrum(
     """Return the spectrum ``name`` a run in ``output`` wrote at ``time``."""
     with h5py.File(output / f"{time_series}.h5", "r") as series:
         times, values = (read_column(series, key).numpy() for key in ("time", name))
-    with h5py.File(output / RUN_INFO_NAME, "r") as info:
+    with h5py.File(output / INFO_NAME, "r") as info:
         length = np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64)
     wavenumbers = 2 * np.pi * np.arange(values.shape[-1]) / length
     rows = np.flatnonzero(np.abs(times - time) <= LANDING_TOLERANCE * abs(time))

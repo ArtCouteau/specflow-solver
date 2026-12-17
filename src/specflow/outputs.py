@@ -18,7 +18,7 @@ from specflow.graph.plan import Plan
 from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
 from specflow.run_info import (
-    RUN_INFO_NAME,
+    INFO_NAME,
     RunInfo,
     append_resume,
     check_run_info,
@@ -42,8 +42,6 @@ from specflow.snapshots import (
 logger = logging.getLogger(__name__)
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
-
-TIME_STATISTICS_NAME = "time_statistics.h5"
 
 
 @dataclass(frozen=True)
@@ -134,16 +132,14 @@ class Outputs:
                     f"{', '.join(unknown)}"
                 )
         if resumed:
-            check_run_info(self.path / RUN_INFO_NAME, self.run_info, mesh)
+            check_run_info(self.path / INFO_NAME, self.run_info, mesh)
         elif snapshot_indices(self.path):
             raise FileExistsError(
                 f"{self.path} already holds snapshots; choose another directory"
             )
         elif mesh.decomposition.rank == 0:
             self.path.mkdir(parents=True, exist_ok=True)
-            write_run_info(
-                self.path / RUN_INFO_NAME, self.run_info, mesh, code_commit()
-            )
+            write_run_info(self.path / INFO_NAME, self.run_info, mesh, code_commit())
         return OutputWriter(
             self.path, mesh, self.outputs, plans, self._attributes(mesh)
         )
@@ -214,7 +210,7 @@ class OutputWriter:
                     folder = snapshot_path(self._path, later)
                     shutil.rmtree(folder)
                     logger.info(f"deleted snapshot {folder}")
-            append_resume(self._path / RUN_INFO_NAME, code_commit(), time)
+            append_resume(self._path / INFO_NAME, code_commit(), time)
         self._index = index + 1
 
     def write(
@@ -282,7 +278,7 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
     paths = list(paths)
     for path in paths:
         check_name("gathered dataset", path)
-    if name in (RUN_INFO_NAME, TIME_STATISTICS_NAME):
+    if name == INFO_NAME:
         raise ValueError(f"time series name {name!r} clashes with another output file")
     times: list[float] = []
     steps: list[int] = []
