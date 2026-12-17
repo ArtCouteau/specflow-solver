@@ -90,6 +90,10 @@ _Avoid_: averaging period
 The values of a field at the mesh points where one coordinate $x_i$ is held fixed, kept to look at a run without its full state.
 _Avoid_: slice, cut
 
+**Coordinate**:
+The values along one axis of a stored diagnostic, with their name and label, such as the time of a time series or the shell wavenumbers of a spectrum.
+_Avoid_: scale, dimension scale, axis values
+
 ## Runs
 
 **Simulation**:
@@ -143,6 +147,10 @@ _Avoid_: history, log
 A loop over the snapshots holding a restart, after the run, that computes diagnostics from it and adds them to the snapshot's diagnostics.
 _Avoid_: post-processing
 
+**Export**:
+The one file of a run written for reading outside the solver: the run info and the files the case lists, each with its labels and coordinates.
+_Avoid_: dump, archive
+
 ## Computation
 
 **Expression**:
@@ -174,7 +182,7 @@ A named expression that a plan expands into other expressions.
 _Avoid_: macro, formula
 
 **Request**:
-A named expression whose value a plan computes and an output stores under that name.
+A named expression, with its label and one coordinate per axis of its value, that a plan computes and an output stores under that name.
 _Avoid_: query, output
 
 **Plan**:
