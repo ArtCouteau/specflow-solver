@@ -22,7 +22,7 @@ from specflow.numerics.shells import (
     SpectralFlux,
 )
 from specflow.numerics.spectral import Project, band_edge
-from specflow.outputs import TIME_STATISTICS_NAME, Outputs, TimeSeries
+from specflow.outputs import TIME_STATISTICS_NAME, Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import (
     FluctuationKineticEnergy,
@@ -72,7 +72,7 @@ VELOCITY_SEED = 1
 LARGE_EDDY_TIME = 2.25
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
-SNAPSHOT_INTERVAL = LARGE_EDDY_TIME / 2
+SERIES_INTERVAL = LARGE_EDDY_TIME / 2
 PLANES_INTERVAL = LARGE_EDDY_TIME
 WINDOW_START = 10 * LARGE_EDDY_TIME
 END = WINDOW_START + 20 * LARGE_EDDY_TIME
@@ -151,11 +151,10 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
 
 
 def main() -> None:
-    """Run the flow on $N^3$ points, or resume it, then write its window statistic."""
+    """Run the flow on $N^3$ points, then write its time series and statistics."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--resume", action="store_true")
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"forced_hit_{points}")
@@ -233,19 +232,18 @@ def main() -> None:
             "initial_time_step": INITIAL_TIME_STEP,
         },
     }
+    velocity_planes = planes(velocity, viscosity)
     outputs = Outputs(
         output,
-        SNAPSHOT_INTERVAL,
         RunInfo(parameters),
-        {
-            "time_series": TimeSeries(series, SNAPSHOT_INTERVAL),
-            "planes": TimeSeries(planes(velocity, viscosity), PLANES_INTERVAL),
-        },
+        [
+            Diagnostics(series, SERIES_INTERVAL),
+            Diagnostics(velocity_planes, PLANES_INTERVAL),
+        ],
     )
-    if arguments.resume:
-        simulation.resume(END, outputs)
-    else:
-        simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, END, outputs)
+    simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, END, outputs)
+    gather(output, "time_series.h5", series)
+    gather(output, "planes.h5", velocity_planes)
 
     statistics = output / TIME_STATISTICS_NAME
     if not statistics.exists():

@@ -14,7 +14,7 @@ from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, OutputWriter
+from specflow.outputs import Output, Outputs, OutputWriter, Restart
 from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
 from specflow.snapshots import Snapshot
 
@@ -24,8 +24,13 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class _Stop:
     time: float
-    snapshot: bool
-    samples: frozenset[str]
+    due: frozenset[int]
+
+
+@dataclass(frozen=True)
+class _Resumed:
+    index: int
+    snapshot: Snapshot
 
 
 @dataclass
@@ -33,7 +38,7 @@ class _StartingPoint:
     values: dict[str, torch.Tensor]
     time: float
     step: int
-    snapshot: Snapshot | None
+    resumed: _Resumed | None
 
     def release(self) -> dict[str, torch.Tensor]:
         """Return the values and stop holding them."""
@@ -51,6 +56,7 @@ class Simulation:
     A run builds timed plans if ``timed`` is set when it starts, and then logs
     the share of each plan in its wall time, which spans the whole run, the
     building of the plans included; that building counts as outside the plans.
+    A run logs its progress line every ``log_every`` steps.
     """
 
     def __init__(
@@ -63,8 +69,20 @@ class Simulation:
         self.equations = tuple(equations)
         self.integrator = integrator
         self.timed = False
+        self.log_every = 1
         self.state = State(mesh, self._check_variables())
         self._check_linear_operators()
+
+    @property
+    def log_every(self) -> int:
+        """Step count between two progress lines."""
+        return self._log_every
+
+    @log_every.setter
+    def log_every(self, value: int) -> None:
+        if value < 1:
+            raise ValueError(f"log_every must be positive, got {value}")
+        self._log_every = value
 
     def run(
         self,
@@ -80,19 +98,18 @@ class Simulation:
         self._check_values(point.values)
         return self._integrate(point, end, outputs)
 
-    def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
-        """Integrate from the latest snapshot of ``outputs`` to ``end``.
-
-        The variables, the stochastic processes and the step count are restored
-        from that snapshot, and so is the proposed time step if the integrator
-        has limiters. Return the values at ``end``.
-        """
-        snapshot = outputs.latest_snapshot(self.mesh)
+    def resume(
+        self, index: int, end: float, outputs: Outputs
+    ) -> dict[str, torch.Tensor]:
+        """Integrate from the restart of a snapshot to ``end``, deleting later ones."""
+        snapshot = outputs.snapshot(index, self.mesh)
         Simulation._check_end(snapshot.time, end)
         values = snapshot.values(self.state)
         self._check_values(values)
-        start = _StartingPoint(values, snapshot.time, snapshot.step, snapshot)
-        return self._integrate(start, end, outputs)
+        point = _StartingPoint(
+            values, snapshot.time, snapshot.step, _Resumed(index, snapshot)
+        )
+        return self._integrate(point, end, outputs)
 
     def _check_variables(self) -> tuple[str, ...]:
         variables: list[str] = []
@@ -144,45 +161,42 @@ class Simulation:
         self, start: _StartingPoint, end: float, outputs: Outputs | None
     ) -> dict[str, torch.Tensor]:
         integrator = self.integrator
-        snapshot = start.snapshot
-        resumed = snapshot is not None
         values = start.release()
         time, step = start.time, start.step
+        restart = start.resumed
         run_start = clock.perf_counter()
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
-        stops = [_Stop(end, False, frozenset())]
+        stops = [_Stop(end, frozenset())]
         if outputs is not None:
-            intervals = {
-                name: series.interval for name, series in outputs.time_series.items()
-            }
-            stops = Simulation._stops(
-                time, end, outputs.snapshot_interval, intervals, resumed
+            resumed = restart is not None
+            stops = Simulation._stops(time, end, outputs.outputs, resumed)
+            due = {stop.due for stop in stops}
+            writer = outputs.open(
+                self.mesh, due, values, resumed=resumed, timed=self.timed
             )
-            due = {stop.samples for stop in stops}
-            writer = outputs.open(self.mesh, due, values, resumed, timed=self.timed)
         try:
             captures = integrator.captures
             if writer is not None:
                 captures |= writer.captures
             processes = stochastic_processes_read_by(captures)
-            if snapshot is None:
+            if restart is None:
                 for process in processes:
                     process.start()
             else:
                 check_keys(
-                    snapshot.stochastic_processes.keys(),
+                    restart.snapshot.stochastic_processes.keys(),
                     {process.name for process in processes},
-                    "the latest snapshot",
+                    f"snapshot {restart.index}",
                     "stochastic processes",
                 )
-                snapshot.resume_processes(processes)
-                if writer is not None:
-                    writer.resume(values)
+                restart.snapshot.resume_processes(processes)
             with Simulation._naming_step(step):
                 integrator.start(
-                    values, None if snapshot is None else snapshot.time_step
+                    values, None if restart is None else restart.snapshot.time_step
                 )
+            if writer is not None and restart is not None:
+                writer.resume(restart.index, time)
             wall_start, step_start = clock.perf_counter(), step
             for stop in stops:
                 while time < stop.time:
@@ -198,30 +212,22 @@ class Simulation:
                         integrator.propose_time_step(values)
                     step += 1
                     logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
-                if writer is not None and stop.samples:
-                    writer.sample(stop.samples, values, time, step)
-                if writer is not None and stop.snapshot:
-                    proposed = integrator.time_step
-                    saved = {process.name: process.saved for process in processes}
+                    if step % self.log_every == 0:
+                        wall = clock.perf_counter()
+                        self._log_progress(
+                            step, time, (wall - wall_start) / (step - step_start)
+                        )
+                        wall_start, step_start = wall, step
+                if writer is not None:
                     writer.write(
+                        stop.due,
+                        values,
                         {name: values[name] for name in self.state.variables},
-                        saved,
+                        {process.name: process.saved for process in processes},
                         time,
                         step,
-                        proposed,
+                        integrator.time_step,
                     )
-                    wall = clock.perf_counter()
-                    limits = "".join(
-                        f"{name} {limit.value:.3g}, "
-                        for name, limit in integrator.limits.items()
-                    )
-                    per_step = (wall - wall_start) / max(step - step_start, 1)
-                    logger.info(
-                        f"step {step}, time {time:.6g}, time_step {proposed:.6g} "
-                        f"set by {integrator.proposed_by}, {limits}"
-                        f"{per_step:.3g} s per step"
-                    )
-                    wall_start, step_start = wall, step
         finally:
             if self.timed:
                 plans = integrator.plans
@@ -232,6 +238,16 @@ class Simulation:
             if self.mesh.device.type == "cuda":
                 Simulation._log_cuda_memory(self.mesh.device)
         return values
+
+    def _log_progress(self, step: int, time: float, per_step: float) -> None:
+        integrator = self.integrator
+        limits = "".join(
+            f"{name} {limit.value:.3g}, " for name, limit in integrator.limits.items()
+        )
+        logger.info(
+            f"step {step}, time {time:.6g}, time_step {integrator.time_step:.6g} "
+            f"set by {integrator.proposed_by}, {limits}{per_step:.3g} s per step"
+        )
 
     @staticmethod
     def _log_cuda_memory(device: torch.device) -> None:
@@ -278,46 +294,33 @@ class Simulation:
 
     @staticmethod
     def _stops(
-        time: float,
-        end: float,
-        snapshot_interval: float,
-        intervals: Mapping[str, float],
-        resumed: bool,
+        time: float, end: float, outputs: Sequence[Output], resumed: bool
     ) -> list[_Stop]:
-        tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
+        intervals = [output.interval for output in outputs]
+        positions = range(len(outputs))
+        tolerance = LANDING_TOLERANCE * min(intervals, default=math.inf)
         stops = [
-            _Stop(output_time, True, frozenset())
+            _Stop(output_time, frozenset({position}))
+            for position in positions
             for output_time in Simulation._output_times(
-                time, end, snapshot_interval, tolerance
+                time, end, intervals[position], tolerance
             )
         ]
-        for name, interval in intervals.items():
-            stops += [
-                _Stop(output_time, False, frozenset({name}))
-                for output_time in Simulation._output_times(
-                    time, end, interval, tolerance
-                )
-            ]
         stops.sort(key=lambda stop: stop.time)
-        merged: list[_Stop] = []
-        if not resumed:
-            merged.append(_Stop(time, True, frozenset(intervals)))
+        merged = [_Stop(time, frozenset() if resumed else frozenset(positions))]
         for stop in stops:
-            if merged and stop.time - merged[-1].time <= tolerance:
+            if stop.time - merged[-1].time <= tolerance:
                 last = merged.pop()
-                stop = _Stop(
-                    last.time,
-                    last.snapshot or stop.snapshot,
-                    last.samples | stop.samples,
-                )
+                stop = _Stop(last.time, last.due | stop.due)
             merged.append(stop)
         if end > time:
-            samples = frozenset(
-                name
-                for name, interval in intervals.items()
-                if Simulation._is_output_time(end, interval, tolerance)
+            due = frozenset(
+                position
+                for position in positions
+                if isinstance(outputs[position], Restart)
+                or Simulation._is_output_time(end, intervals[position], tolerance)
             )
-            merged.append(_Stop(end, True, samples))
+            merged.append(_Stop(end, due))
         return merged
 
     @staticmethod

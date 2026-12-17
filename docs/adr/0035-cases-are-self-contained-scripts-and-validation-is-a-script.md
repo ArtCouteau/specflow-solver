@@ -1,5 +1,5 @@
 ---
-Status: accepted, amends ADR-0005, ADR-0016, ADR-0026 and ADR-0029
+Status: accepted, amends ADR-0005, ADR-0016, ADR-0026 and ADR-0029, amended by ADR-0036
 ---
 
 # Cases are self-contained scripts, and validation is a script of its own

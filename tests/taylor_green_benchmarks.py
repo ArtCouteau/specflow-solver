@@ -18,7 +18,7 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.spectral import Project, SphericalMask
-from specflow.outputs import Outputs, TimeSeries
+from specflow.outputs import Diagnostics, Outputs, Restart, gather
 from specflow.physics import flows
 from specflow.physics.kinematics import StrainRateTensorPhysical
 from specflow.physics.rheology import ResolvedDissipationPhysical
@@ -50,7 +50,7 @@ POINTS = 32
 LENGTH = 2 * math.pi
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
-SNAPSHOT_INTERVAL = 5.0
+RESTART_INTERVAL = 5.0
 END = 1.0
 INTERVAL = 0.05
 PLANES_INTERVAL = 0.1
@@ -180,17 +180,20 @@ def run(benchmark: Benchmark, output: Path, end: float = END) -> None:
     }
     if closure is not None and closure_term is not None:
         series[closure.dissipation_name] = closure_dissipation_rate(state, closure_term)
+    velocity_planes = planes(velocity, viscosity)
     outputs = Outputs(
         output,
-        SNAPSHOT_INTERVAL,
         RunInfo({"equation": {"reynolds_number": benchmark.reynolds}}),
-        {
-            TIME_SERIES: TimeSeries(series, INTERVAL),
-            "planes": TimeSeries(planes(velocity, viscosity), PLANES_INTERVAL),
-        },
+        [
+            Diagnostics(series, INTERVAL),
+            Diagnostics(velocity_planes, PLANES_INTERVAL),
+            Restart(RESTART_INTERVAL),
+        ],
     )
     initial = mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
     simulation.run({VELOCITY: initial}, end, outputs)
+    gather(output, f"{TIME_SERIES}.h5", series)
+    gather(output, "planes.h5", velocity_planes)
 
 
 def columns(benchmark: Benchmark) -> tuple[str, ...]:

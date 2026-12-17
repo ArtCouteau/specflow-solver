@@ -1,5 +1,5 @@
 ---
-Status: accepted, amends ADR-0009
+Status: accepted, amends ADR-0009, amended by ADR-0036
 ---
 
 # A request's axes are attributes of its dataset

@@ -1,24 +1,21 @@
 import math
-from collections.abc import Iterable
 from pathlib import Path
 
+import h5py
 import pytest
 import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
-from specflow.graph.plan import Plan
-from specflow.graph.state import State
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, TimeSeries
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, KineticEnergy
 from specflow.physics.spectra import EnergySpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.simulation import Simulation
-from specflow.snapshots import snapshots
 from specflow.terms import Diffusion
 
 POINTS = 16
@@ -85,44 +82,28 @@ def run(
     equation = Equation("velocity", [Diffusion(VISCOSITY)])
     simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
     velocity = simulation.state["velocity"]
-    time_series = None
-    if source is not None:
-        time_series = {source: TimeSeries(energy_requests(velocity), INTERVAL)}
-    outputs = Outputs(directory, INTERVAL, RunInfo({}), time_series)
+    requests = energy_requests(velocity)
+    diagnostics = [] if source is None else [Diagnostics(requests, INTERVAL)]
+    outputs = Outputs(directory, RunInfo({}), diagnostics)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end, outputs)
-
-
-def write_energies(
-    directory: Path, mesh: Mesh, indices: Iterable[int] | None = None
-) -> None:
-    state = State(mesh, ["velocity"])
-    plan = Plan(energy_requests(state["velocity"]), mesh, name="energies")
-    for snapshot in snapshots(directory, mesh, indices):
-        for name, value in plan.evaluate(snapshot.values(state)).items():
-            snapshot.write(name, value)
-
-
-def write_noise(directory: Path, mesh: Mesh) -> None:
-    generator = torch.Generator().manual_seed(0)
-    for snapshot in snapshots(directory, mesh):
-        snapshot.write(
-            "noise", torch.randn(COMPONENTS, generator=generator, dtype=torch.float64)
-        )
-
-
-def energies_run(directory: Path, source: str | None, end: float = 1) -> None:
-    mesh = make_mesh()
     if source is not None:
-        run(mesh, directory, end, source)
-        return
-    run(mesh, directory, end)
-    write_energies(directory, mesh)
+        gather(directory, f"{source}.h5", requests)
+
+
+def write_noise(directory: Path, end: float) -> None:
+    generator = torch.Generator().manual_seed(0)
+    times = torch.arange(0, end + INTERVAL / 2, INTERVAL, dtype=torch.float64)
+    noise = torch.randn(
+        len(times), COMPONENTS, generator=generator, dtype=torch.float64
+    )
+    with h5py.File(directory / f"{TIME_SERIES}.h5", "w") as series:
+        series.create_dataset("time", data=times.numpy())
+        series.create_dataset("noise", data=noise.numpy())
 
 
 def noise_run(directory: Path, end: float) -> None:
-    mesh = make_mesh()
-    run(mesh, directory, end)
-    write_noise(directory, mesh)
+    run(make_mesh(), directory, end)
+    write_noise(directory, end)
 
 
 def block_standard_error(samples: torch.Tensor, block_length: int) -> torch.Tensor:
@@ -136,7 +117,7 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     tmp_path: Path,
 ) -> None:
     source = TIME_SERIES
-    energies_run(tmp_path / "run", source)
+    run(make_mesh(), tmp_path / "run", 1, source)
     statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(
@@ -160,6 +141,12 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     energy = average["mean/energy"]
     energy_error = average["standard_error/energy"]
     torch.testing.assert_close(spectrum, expected, rtol=0, atol=1e-14)
+    with (
+        h5py.File(statistic, "r") as statistics,
+        h5py.File(tmp_path / "run" / "run_info.h5", "r") as run_info,
+    ):
+        for name, value in run_info["mesh"].attrs.items():
+            assert statistics.attrs[name] == value
     assert spectrum_error.shape == expected.shape
     assert dissipation.item() == pytest.approx(
         sum(exact_dissipation(time) for time in times) / len(times), rel=1e-12
@@ -179,6 +166,7 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
 
     window_statistic(
         tmp_path / "run",
+        time_series=TIME_SERIES,
         path=statistic,
         names=["noise"],
         start=0.25,

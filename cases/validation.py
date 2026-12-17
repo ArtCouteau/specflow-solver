@@ -25,7 +25,6 @@ from specflow.processing.time_series import (
 from specflow.outputs import TIME_STATISTICS_NAME
 from specflow.processing.statistics import read_window_statistic
 from specflow.run_info import MESH_GROUP, RUN_INFO_NAME
-from specflow.snapshots import snapshot_paths
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
@@ -446,14 +445,16 @@ def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
 
 
 def launch(run: Run, directory: Path, flow: Flow) -> bool:
-    """Run, resume or skip a run, and return whether it finished."""
+    """Skip a finished run, launch a missing one, and return whether it finished."""
     if finished(directory, flow.end, flow.files):
         logger.info(f"{run.name} is finished, skipped")
         return True
-    resume = directory.is_dir() and bool(snapshot_paths(directory))
+    if directory.exists():
+        logger.error(f"{run.name} did not finish, delete {directory} to launch it")
+        return False
+    logger.info(f"launching {run.name}")
     command = [sys.executable, str(HERE / run.script), str(run.points)]
-    command += ["--output", str(directory)] + (["--resume"] if resume else [])
-    logger.info(f"{'resuming' if resume else 'launching'} {run.name}")
+    command += ["--output", str(directory)]
     completed = subprocess.run(command, cwd=HERE, check=False)
     return completed.returncode == 0 and finished(directory, flow.end, flow.files)
 
@@ -505,9 +506,6 @@ def check_run(flow: Flow, run: Run, finished: Mapping[Run, Path]) -> list[Row]:
             Check(check.name, check.value, "", Verdict.RECORDED) for check in checks
         ]
     write_validation(directory, checks)
-    if all(check.verdict != Verdict.FAIL for check in checks):
-        for snapshot in snapshot_paths(directory):
-            snapshot.unlink()
     return [
         (run.name, check.name, describe(check.value), check.criterion, check.verdict)
         for check in checks
