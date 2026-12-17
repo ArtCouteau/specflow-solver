@@ -3,19 +3,13 @@
 import math
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
 
 import h5py
 import numpy as np
 import torch
 
-from specflow.snapshots import (
-    RESERVED_NAMES,
-    code_commit,
-    read_dataset,
-    read_number,
-    snapshot_paths,
-)
+from specflow.run_info import MESH_GROUP, RUN_INFO_NAME
+from specflow.snapshots import RESERVED_NAMES, code_commit, read_dataset, read_group
 
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 
@@ -23,7 +17,7 @@ MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 def window_statistic(
     directory: Path | str,
     *,
-    time_series: str | None = None,
+    time_series: str,
     path: Path | str,
     names: Iterable[str],
     start: float,
@@ -39,20 +33,13 @@ def window_statistic(
         raise ValueError(f"block length must be at least 1, got {block_length}")
     if path.exists():
         raise FileExistsError(f"{path} already exists; choose another path")
-    paths = snapshot_paths(directory)
-    if not paths:
-        raise FileNotFoundError(f"{directory} holds no snapshot")
-    with h5py.File(paths[0], "r") as first:
-        mesh = {name: first.attrs[name] for name in MESH_ATTRIBUTES}
-    labels: dict[str, dict[str, Any]] = {name: {} for name in names}
-    if time_series is None:
-        samples = _snapshot_samples(paths, names, start, end)
-    else:
-        series_path = directory / f"{time_series}.h5"
-        samples = _time_series_samples(series_path, names, start, end)
-        with h5py.File(series_path, "r") as series:
-            for name in names:
-                labels[name] = dict(series[name].attrs)
+    with h5py.File(directory / RUN_INFO_NAME, "r") as run_info:
+        mesh_group = read_group(run_info, MESH_GROUP)
+        mesh = {name: mesh_group.attrs[name] for name in MESH_ATTRIBUTES}
+    series_path = directory / f"{time_series}.h5"
+    samples = _time_series_samples(series_path, names, start, end)
+    with h5py.File(series_path, "r") as series:
+        labels = {name: dict(series[name].attrs) for name in names}
     count = len(next(iter(samples.values())))
     if count // block_length < 2:
         raise ValueError(
@@ -123,31 +110,6 @@ def _time_series_samples(
             name: list(torch.as_tensor(read_dataset(series, name)[rows]).unbind())
             for name in names
         }
-
-
-def _snapshot_samples(
-    paths: list[Path], names: list[str], start: float, end: float
-) -> dict[str, list[torch.Tensor]]:
-    samples: dict[str, list[torch.Tensor]] = {name: [] for name in names}
-    for path in paths:
-        with h5py.File(path, "r") as snapshot:
-            if not start <= read_number(snapshot.attrs, "time") <= end:
-                continue
-            missing = [name for name in names if f"diagnostics/{name}" not in snapshot]
-            if missing:
-                raise ValueError(f"{path} holds none of the diagnostics {missing}")
-            for name in names:
-                dataset = read_dataset(snapshot, f"diagnostics/{name}")
-                values = torch.as_tensor(dataset[()])
-                held = samples[name]
-                if held and values.shape != held[0].shape:
-                    raise ValueError(
-                        f"{path} holds the diagnostic {name!r} in shape "
-                        f"{tuple(values.shape)}, expected {tuple(held[0].shape)} "
-                        f"as in the first snapshot of the window"
-                    )
-                held.append(values)
-    return samples
 
 
 def _mean_and_standard_error(
