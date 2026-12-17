@@ -39,9 +39,11 @@ def assert_corner(
     weights, weights_spectrum = weights_of_velocity(mesh, velocity_physical)
 
     expected = torch.tensor(corner, dtype=mesh.dtype)
+    expected_spectrum = torch.zeros_like(weights_spectrum)
+    expected_spectrum[:, shell] = expected
     torch.testing.assert_close(weights, expected, rtol=0, atol=TOLERANCE)
     torch.testing.assert_close(
-        weights_spectrum[:, shell], expected, rtol=0, atol=TOLERANCE
+        weights_spectrum, expected_spectrum, rtol=0, atol=TOLERANCE
     )
 
 
