@@ -15,6 +15,7 @@ import torch
 
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
+from specflow.graph.requests import Diagnostic, Request
 from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
 from specflow.run_info import (
@@ -50,7 +51,7 @@ TIME_STATISTICS_NAME = "time_statistics.h5"
 class Diagnostics:
     """Requests by dataset name, written at the multiples of ``interval``."""
 
-    requests: Mapping[str, Expression | WithAttributes]
+    requests: Mapping[str, Expression | WithAttributes | Request]
     interval: float
 
 
@@ -151,7 +152,7 @@ class Outputs:
     def _plan(self, positions: frozenset[int], mesh: Mesh, timed: bool) -> Plan:
         diagnostics = [self.outputs[position] for position in sorted(positions)]
         requests = {
-            request: value.request if isinstance(value, WithAttributes) else value
+            request: self._expression(value)
             for output in diagnostics
             if isinstance(output, Diagnostics)
             for request, value in output.requests.items()
@@ -159,23 +160,58 @@ class Outputs:
         intervals = ", ".join(f"{output.interval:g}" for output in diagnostics)
         return Plan(requests, mesh, name=f"diagnostics every {intervals}", timed=timed)
 
-    def _attributes(self, mesh: Mesh) -> dict[str, dict[str, npt.NDArray[Any]]]:
-        expressions = {
-            f"{request}/{attribute}": expression
-            for output in self.outputs
-            if isinstance(output, Diagnostics)
-            for request, value in output.requests.items()
-            if isinstance(value, WithAttributes)
-            for attribute, expression in value.attributes.items()
-        }
-        if not expressions:
-            return {}
-        results = Plan(expressions, mesh, name="attributes").evaluate({})
-        attributes: dict[str, dict[str, npt.NDArray[Any]]] = {}
-        for key, result in results.items():
-            request, attribute = key.split("/")
-            attributes.setdefault(request, {})[attribute] = result.cpu().numpy()
+    def _attributes(self, mesh: Mesh) -> dict[str, dict[str, Any]]:
+        expressions: dict[str, Expression] = {}
+        attributes: dict[str, dict[str, Any]] = {}
+        for output in self.outputs:
+            if not isinstance(output, Diagnostics):
+                continue
+            for name, value in output.requests.items():
+                if isinstance(value, WithAttributes):
+                    for attribute, expression in value.attributes.items():
+                        expressions[f"{name}/{attribute}"] = expression
+                    continue
+                if isinstance(value, Diagnostic):
+                    request = Request(value, value.label(), value.coordinates(mesh))
+                elif isinstance(value, Request):
+                    request = value
+                else:
+                    continue
+                stored = attributes.setdefault(name, {})
+                stored["label"] = request.label
+                if request.coordinates:
+                    stored["coordinate_names"] = self._strings(
+                        coordinate.name for coordinate in request.coordinates
+                    )
+                    stored["coordinate_labels"] = self._strings(
+                        coordinate.label for coordinate in request.coordinates
+                    )
+                for coordinate in request.coordinates:
+                    key = f"coordinate_values_{coordinate.name}"
+                    if isinstance(coordinate.values, Expression):
+                        expressions[f"{name}/{key}"] = coordinate.values
+                    else:
+                        stored[key] = self._strings(coordinate.values)
+                for attribute, expression in request.attributes.items():
+                    expressions[f"{name}/{attribute}"] = expression
+        if expressions:
+            results = Plan(expressions, mesh, name="attributes").evaluate({})
+            for key, result in results.items():
+                name, attribute = key.split("/")
+                attributes.setdefault(name, {})[attribute] = result.cpu().numpy()
         return attributes
+
+    @staticmethod
+    def _expression(value: Expression | WithAttributes | Request) -> Expression:
+        if isinstance(value, WithAttributes):
+            return value.request
+        if isinstance(value, Request):
+            return value.expression
+        return value
+
+    @staticmethod
+    def _strings(strings: Iterable[str]) -> npt.NDArray[Any]:
+        return np.array(list(strings), dtype=h5py.string_dtype())
 
 
 class OutputWriter:
@@ -187,7 +223,7 @@ class OutputWriter:
         mesh: Mesh,
         outputs: Sequence[Output],
         plans: Mapping[frozenset[int], Plan],
-        attributes: Mapping[str, Mapping[str, npt.NDArray[Any]]],
+        attributes: Mapping[str, Mapping[str, Any]],
     ) -> None:
         self._path = path
         self._mesh = mesh

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from specflow.graph.expressions import Expression
+from specflow.graph.requests import Request
 from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
 from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
@@ -36,7 +37,7 @@ from specflow.physics.scales import (
 )
 from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
 
-type Requests = dict[str, Expression | WithAttributes]
+type Requests = dict[str, Expression | WithAttributes | Request]
 
 
 def energetics(
