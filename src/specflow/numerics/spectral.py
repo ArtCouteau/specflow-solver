@@ -21,7 +21,7 @@ from specflow.graph.expressions import (
     StructuralOperation,
     total,
 )
-from specflow.graph.labelled import Labelled
+from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
 from specflow.numerics.components import (
     Cross2D,
@@ -230,9 +230,9 @@ class Plane(ComponentwiseReduction):
         return mesh.dimension - 1
 
 
-def plane(field_physical: Expression, axis: int = -1, index: int = 0) -> Labelled:
-    """Return the ``Plane`` of a field, labelled with its ``axis`` and ``index``."""
-    return Labelled(
+def plane(field_physical: Expression, axis: int = -1, index: int = 0) -> WithAttributes:
+    """Return the ``Plane`` of a field with attributes ``axis`` and ``index``."""
+    return WithAttributes(
         Plane(field_physical, axis, index),
         {
             "axis": Capture("axis", torch.tensor(axis)),

@@ -12,7 +12,7 @@ import numpy.typing as npt
 import torch
 
 from specflow.graph.expressions import Capture, Expression
-from specflow.graph.labelled import Labelled
+from specflow.graph.with_attributes import WithAttributes
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
 from specflow.run_info import (
@@ -46,7 +46,7 @@ TIME_STATISTICS_NAME = "time_statistics.h5"
 class TimeSeries:
     """The requests of one time series, by dataset name, and its interval in time."""
 
-    requests: Mapping[str, Expression | Labelled]
+    requests: Mapping[str, Expression | WithAttributes]
     interval: float
 
 
@@ -106,9 +106,9 @@ class Outputs:
         Besides the sets of time series due, the writer plans all of them at once.
         Their plans are timed if ``timed``.
         """
-        labels = self._labels(mesh)
+        attributes = self._attributes(mesh)
         series = {
-            name: _SeriesWriter(self.path / f"{name}.h5", time_series, labels)
+            name: _SeriesWriter(self.path / f"{name}.h5", time_series, attributes)
             for name, time_series in self.time_series.items()
         }
         sets = {frozenset(names) for names in due if names}
@@ -145,29 +145,29 @@ class Outputs:
 
     def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
         requests = {
-            request: value.request if isinstance(value, Labelled) else value
+            request: value.request if isinstance(value, WithAttributes) else value
             for name in sorted(names)
             for request, value in self.time_series[name].requests.items()
         }
         name = f"time series {', '.join(sorted(names))}"
         return Plan(requests, mesh, name=name, timed=timed)
 
-    def _labels(self, mesh: Mesh) -> dict[str, dict[str, npt.NDArray[Any]]]:
+    def _attributes(self, mesh: Mesh) -> dict[str, dict[str, npt.NDArray[Any]]]:
         expressions = {
-            f"{request}/{label}": expression
+            f"{request}/{attribute}": expression
             for series in self.time_series.values()
             for request, value in series.requests.items()
-            if isinstance(value, Labelled)
-            for label, expression in value.labels.items()
+            if isinstance(value, WithAttributes)
+            for attribute, expression in value.attributes.items()
         }
         if not expressions:
             return {}
-        results = Plan(expressions, mesh, name="labels").evaluate({})
-        labels: dict[str, dict[str, npt.NDArray[Any]]] = {}
+        results = Plan(expressions, mesh, name="attributes").evaluate({})
+        attributes: dict[str, dict[str, npt.NDArray[Any]]] = {}
         for key, result in results.items():
-            request, label = key.split("/")
-            labels.setdefault(request, {})[label] = result.cpu().numpy()
-        return labels
+            request, attribute = key.split("/")
+            attributes.setdefault(request, {})[attribute] = result.cpu().numpy()
+        return attributes
 
     @staticmethod
     def _check_interval(kind: str, interval: float) -> None:
@@ -270,10 +270,10 @@ class _SeriesWriter:
         self,
         path: Path,
         series: TimeSeries,
-        labels: Mapping[str, Mapping[str, npt.NDArray[Any]]],
+        attributes: Mapping[str, Mapping[str, npt.NDArray[Any]]],
     ) -> None:
         self.path = path
-        self._labels = labels
+        self._attributes = attributes
         self._interval = series.interval
         self._times: list[float] = []
         self._steps: list[int] = []
@@ -319,13 +319,14 @@ class _SeriesWriter:
         with h5py.File(self.path, "r") as series:
             for name in self._buffers:
                 stored: dict[str, Any] = dict(read_dataset(series, name).attrs)
-                expected = self._labels.get(name, {})
+                expected = self._attributes.get(name, {})
                 if stored.keys() != expected.keys() or not all(
-                    np.array_equal(stored[label], expected[label]) for label in stored
+                    np.array_equal(stored[attribute], expected[attribute])
+                    for attribute in stored
                 ):
                     raise ValueError(
-                        f"the time series {self.path.name} labels the request "
-                        f"{name!r} differently from the run"
+                        f"the time series {self.path.name} has other attributes "
+                        f"on the request {name!r} than the run"
                     )
 
     def cut_back(self, latest_step: int) -> None:
@@ -360,8 +361,8 @@ class _SeriesWriter:
             for name, column in columns.items():
                 created = name not in series
                 _SeriesWriter._append(series, name, column.numpy())
-                if created and name in self._labels:
-                    series[name].attrs.update(self._labels[name])
+                if created and name in self._attributes:
+                    series[name].attrs.update(self._attributes[name])
 
     def clear(self) -> None:
         self._times.clear()

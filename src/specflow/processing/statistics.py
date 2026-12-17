@@ -39,7 +39,7 @@ def window_statistic(
     series_path = directory / f"{time_series}.h5"
     samples = _time_series_samples(series_path, names, start, end)
     with h5py.File(series_path, "r") as series:
-        labels = {name: dict(series[name].attrs) for name in names}
+        attributes = {name: dict(series[name].attrs) for name in names}
     count = len(next(iter(samples.values())))
     if count // block_length < 2:
         raise ValueError(
@@ -66,8 +66,8 @@ def window_statistic(
             error_dataset = statistics.create_dataset(
                 f"standard_error/{name}", data=standard_error.numpy()
             )
-            mean_dataset.attrs.update(labels[name])
-            error_dataset.attrs.update(labels[name])
+            mean_dataset.attrs.update(attributes[name])
+            error_dataset.attrs.update(attributes[name])
 
 
 def write_window_group(

@@ -13,7 +13,7 @@ from specflow.graph.expressions import (
     Operation,
     Stack,
 )
-from specflow.graph.labelled import Labelled
+from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
 from specflow.numerics.components import Inner, Outer, RealInner, SquaredNormVector
 from specflow.numerics.dealiasing import QuadraticDealiasing
@@ -55,9 +55,9 @@ def shell_to_shell_transfer(
     velocity_spectral: Expression,
     bands: tuple[int, ...],
     dealiasing: type[QuadraticDealiasing],
-) -> Labelled:
-    """Return the ``ShellToShellTransfer``, labelled with its ``band_edges``."""
-    return Labelled(
+) -> WithAttributes:
+    """Return the ``ShellToShellTransfer`` with attributes ``band_edges``."""
+    return WithAttributes(
         ShellToShellTransfer(velocity_spectral, bands, dealiasing),
         {"band_edges": Capture("band_edges", torch.tensor(bands))},
     )
@@ -99,9 +99,9 @@ class ModeToModeTransfer(Composite):
 
 def mode_to_mode_transfer(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Labelled:
-    """Return the ``ModeToModeTransfer``, labelled with its sampled wavenumbers."""
-    return Labelled(
+) -> WithAttributes:
+    """Return the ``ModeToModeTransfer`` with attributes ``sampled_wavenumbers``."""
+    return WithAttributes(
         ModeToModeTransfer(velocity_spectral, wavenumbers),
         {
             "sampled_wavenumbers": Capture(
@@ -130,9 +130,9 @@ class ModeToShellTransfer(Composite):
 
 def mode_to_shell_transfer(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Labelled:
-    """Return the ``ModeToShellTransfer``, labelled with its sampled wavenumbers."""
-    return Labelled(
+) -> WithAttributes:
+    """Return the ``ModeToShellTransfer`` with attributes ``sampled_wavenumbers``."""
+    return WithAttributes(
         ModeToShellTransfer(velocity_spectral, wavenumbers),
         {
             "sampled_wavenumbers": Capture(
@@ -179,9 +179,9 @@ class ModeToModePotential(Composite):
 
 def mode_to_mode_potential(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Labelled:
-    """Return the ``ModeToModePotential``, labelled with its sampled wavenumbers."""
-    return Labelled(
+) -> WithAttributes:
+    """Return the ``ModeToModePotential`` with attributes ``sampled_wavenumbers``."""
+    return WithAttributes(
         ModeToModePotential(velocity_spectral, wavenumbers),
         {
             "sampled_wavenumbers": Capture(
@@ -213,9 +213,9 @@ class ModeToShellPotential(Composite):
 
 def mode_to_shell_potential(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Labelled:
-    """Return the ``ModeToShellPotential``, labelled with its sampled wavenumbers."""
-    return Labelled(
+) -> WithAttributes:
+    """Return the ``ModeToShellPotential`` with attributes ``sampled_wavenumbers``."""
+    return WithAttributes(
         ModeToShellPotential(velocity_spectral, wavenumbers),
         {
             "sampled_wavenumbers": Capture(
