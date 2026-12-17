@@ -1,4 +1,4 @@
-"""The two kinds of terms of an equation."""
+"""The abstract bases of the terms of an equation."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping

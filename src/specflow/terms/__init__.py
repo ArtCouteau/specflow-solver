@@ -1,4 +1,4 @@
-"""The terms of an equation: the kinds of terms and every term."""
+"""The terms of an equation and their forms."""
 
 from specflow.terms.advection import (
     Advection,

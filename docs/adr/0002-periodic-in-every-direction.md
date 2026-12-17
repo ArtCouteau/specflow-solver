@@ -1,3 +1,3 @@
 # Periodic in every direction, permanently
 
-Specflow only solves problems that are periodic in every direction. Every field therefore has a Fourier representation, every derivative and every linear operator is a multiplier per wavenumber, and every transform is an FFT; the core relies on this throughout. Wall-bounded flows, which need non-periodic directions (Chebyshev, Legendre), belong in a separate code rather than behind an abstraction here.
+Specflow only solves flows periodic in every direction, so every derivative and linear operator is a multiplier per wavenumber and every transform an FFT, and the core relies on it throughout. Wall-bounded flows belong in another code, not behind an abstraction here.

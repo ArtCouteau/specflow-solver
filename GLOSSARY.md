@@ -38,6 +38,11 @@ _Avoid_: model, system
 
 **Term**:
 One additive piece of an equation's tendency: advection, diffusion, stress closure or forcing.
+_Avoid_: kind
+
+**Form**:
+One way of computing a term, such as the divergence form of advection; the forms of a term share its parameters.
+_Avoid_: kind, variant
 
 **Linear term**:
 A term that is linear in its equation's variable and diagonal in spectral space, fully described by one multiplier per wavenumber (e.g. diffusion).
@@ -90,7 +95,7 @@ The time integration of a set of equations from an initial state over a time int
 _Avoid_: solver
 
 **Case**:
-A self-contained script of one flow whose parameters are fixed for its validation, but for the mesh size; another configuration is a copy of the script with other parameters.
+A self-contained script of one flow, whose parameters but the mesh size are fixed for its validation.
 _Avoid_: setup, example, configuration
 
 **Reference**:
@@ -117,11 +122,11 @@ _Avoid_: time-step controller, time stepper, step-size control
 The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
 
 **Snapshot**:
-Everything a run writes at one output time, the folder `<output>/<index>/`: the diagnostics due at that time and, where a restart is due, the restart.
+Everything a run writes at one output time: the diagnostics due at that time and, where one is due, the restart.
 _Avoid_: dump, checkpoint
 
 **Restart**:
-The state, the stochastic processes, the proposed time step and the step that a snapshot saves in `state.h5`, from which a run can resume.
+The part of a snapshot a run can resume from: the state, the stochastic processes, the proposed time step and the step.
 _Avoid_: checkpoint, dump
 
 **Online pass**:
@@ -129,7 +134,7 @@ The computation of the diagnostics planned before a run from its live state, at 
 _Avoid_: in-run diagnostics
 
 **Time series**:
-A file that `gather` builds from chosen diagnostics of the snapshots, one row per snapshot holding them all.
+Chosen diagnostics of the snapshots, gathered after a run into one table with a row per snapshot.
 _Avoid_: history, log
 
 **Offline pass**:
@@ -151,7 +156,7 @@ A leaf whose value is handed in at each evaluation, identified by its name, such
 _Avoid_: input, placeholder
 
 **Capture**:
-A leaf that is the live tensor of its owner, such as the time step taken or a stochastic process's values; a stochastic process's capture leads the run to the process.
+A leaf that is the live tensor of the one object that owns and writes it, such as the time step taken or a stochastic process's values.
 _Avoid_: buffer, variable
 
 **Geometry**:
@@ -166,12 +171,16 @@ _Avoid_: primitive, kernel, operator
 A named expression that a plan expands into other expressions.
 _Avoid_: macro, formula
 
+**Request**:
+A named expression whose value a plan computes and an output stores under that name.
+_Avoid_: query, output
+
 **Plan**:
-The ordered, merged nodes of named requests, each node computed whole or one component at a time, evaluated in one pass.
+The ordered, merged expressions of a set of requests, evaluated in one pass.
 _Avoid_: evaluator, schedule
 
 **Total**:
-An operation that sums its terms in place, adding each one as soon as it exists.
+An operation that sums any number of operands.
 _Avoid_: sum, accumulator
 
 ## Parallelism
