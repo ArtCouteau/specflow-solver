@@ -112,7 +112,7 @@ class Outputs:
         resumed: bool = False,
         timed: bool = False,
     ) -> "OutputWriter":
-        """Return the writer of a run, ``due`` the output positions per stop."""
+        """Return a run's writer, with one plan per set of diagnostics due together."""
         sets = {
             frozenset(
                 position
@@ -293,27 +293,43 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
         if not file_path.is_file():
             logger.warning(f"snapshot {folder.name} holds no diagnostics; skipped")
             continue
-        with h5py.File(file_path, "r") as file:
-            missing = [path for path in paths if path not in file]
-            if missing:
-                logger.warning(
-                    f"snapshot {folder.name} holds no {', '.join(missing)}; skipped"
+        try:
+            with h5py.File(file_path, "r") as file:
+                missing = [path for path in paths if path not in file]
+                time = read_number(file.attrs, "time")
+                step = int(read_number(file.attrs, "step"))
+                row: dict[str, tuple[npt.NDArray[Any], dict[str, Any]]] = {}
+                for path in paths:
+                    if path in file:
+                        dataset = read_dataset(file, path)
+                        row[path] = (np.asarray(dataset[()]), dict(dataset.attrs))
+        except OSError:
+            logger.warning(
+                f"snapshot {folder.name} diagnostics cannot be read; skipped"
+            )
+            continue
+        if missing:
+            logger.warning(
+                f"snapshot {folder.name} holds no {', '.join(missing)}; skipped"
+            )
+            continue
+        times.append(time)
+        steps.append(step)
+        for path, (value, stored) in row.items():
+            first = attributes.setdefault(path, stored)
+            if stored.keys() != first.keys() or not all(
+                np.array_equal(stored[key], first[key]) for key in stored
+            ):
+                raise ValueError(
+                    f"snapshot {folder.name} has other attributes on {path!r} "
+                    f"than the first snapshot gathered"
                 )
-                continue
-            times.append(read_number(file.attrs, "time"))
-            steps.append(int(read_number(file.attrs, "step")))
-            for path in paths:
-                dataset = read_dataset(file, path)
-                rows[path].append(dataset[()])
-                stored: dict[str, Any] = dict(dataset.attrs)
-                first = attributes.setdefault(path, stored)
-                if stored.keys() != first.keys() or not all(
-                    np.array_equal(stored[key], first[key]) for key in stored
-                ):
-                    raise ValueError(
-                        f"snapshot {folder.name} has other attributes on {path!r} "
-                        f"than the first snapshot gathered"
-                    )
+            if rows[path] and value.shape != rows[path][0].shape:
+                raise ValueError(
+                    f"snapshot {folder.name} holds {path!r} of shape {value.shape}, "
+                    f"expected {rows[path][0].shape} as in the first snapshot gathered"
+                )
+            rows[path].append(value)
     if not times:
         raise ValueError(f"no snapshot of {directory} holds {', '.join(paths)}")
     with h5py.File(directory / name, "w") as series:

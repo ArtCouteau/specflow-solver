@@ -202,6 +202,17 @@ def test_each_output_lands_on_the_multiples_of_its_interval(
     torch.testing.assert_close(
         torch.as_tensor(edges), torch.linspace(-2.0, 2.0, 5, dtype=torch.float64)
     )
+    last = snapshot_paths(tmp_path)[-1]
+    for path in (last / "diagnostics.h5", last / "state.h5"):
+        with path.open("r+b") as file:
+            file.truncate(path.stat().st_size // 2)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        gather(tmp_path, "energies.h5", files["energies"])
+        written = restarts(mesh, tmp_path)
+    assert len(read_dataset(tmp_path / "energies.h5", "time")) == 10
+    assert len(written) == 4
+    assert len([message for message in caplog.messages if last.name in message]) == 2
 
 
 def test_a_non_finite_diagnostic_stops_the_run_at_its_first_output_time(

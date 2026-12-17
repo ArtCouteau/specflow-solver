@@ -1,5 +1,6 @@
 """The snapshots of a run: their folders, their loading and the offline pass."""
 
+import logging
 import re
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping
@@ -21,6 +22,8 @@ SNAPSHOT_NAME = re.compile("[0-9]+")
 DIAGNOSTICS_NAME = "diagnostics.h5"
 STATE_NAME = "state.h5"
 RESERVED_NAMES = ("time", "step")
+
+logger = logging.getLogger(__name__)
 
 
 class Snapshot:
@@ -171,8 +174,14 @@ def write_state(
 def snapshots(directory: Path | str, mesh: Mesh) -> Iterator[Snapshot]:
     """Yield the snapshots of a run holding a restart, in index order, loaded."""
     for path in snapshot_paths(Path(directory)):
-        if (path / STATE_NAME).is_file():
-            yield load_snapshot(path, mesh)
+        if not (path / STATE_NAME).is_file():
+            continue
+        try:
+            snapshot = load_snapshot(path, mesh)
+        except OSError:
+            logger.warning(f"snapshot {path.name} cannot be read; skipped")
+            continue
+        yield snapshot
 
 
 def check_name(kind: str, name: str) -> None:
