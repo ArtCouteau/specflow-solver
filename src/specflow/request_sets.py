@@ -7,6 +7,7 @@ from specflow.graph.requests import Request
 from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
 from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
+from specflow.numerics.shells import WAVENUMBER
 from specflow.numerics.spectral import ToPhysical, plane
 from specflow.physics.energetics import (
     DissipationPhysical,
@@ -85,10 +86,20 @@ def time_stepping(
     }
 
 
+def _budget_label(contribution: str) -> str:
+    """Return the label of the budget spectrum of a named contribution."""
+    escaped = contribution.replace("_", r"\_")
+    return rf"$B_{{\mathrm{{{escaped}}}}}(\kappa)$"
+
+
 def spectra(velocity: Expression, contributions: Mapping[str, Expression]) -> Requests:
     """Return the energy spectrum and the budget spectrum of each contribution."""
     budgets: Requests = {
-        f"{name}_budget_spectrum": BudgetSpectrum(velocity, contribution)
+        f"{name}_budget_spectrum": Request(
+            BudgetSpectrum(velocity, contribution),
+            _budget_label(name),
+            (WAVENUMBER,),
+        )
         for name, contribution in contributions.items()
     }
     return {"energy_spectrum": EnergySpectrum(velocity), **budgets}

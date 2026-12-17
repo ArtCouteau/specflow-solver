@@ -34,7 +34,7 @@ class EnergySpectrum(Diagnostic):
 
 
 @dataclass(frozen=True)
-class BudgetSpectrum(Composite):
+class BudgetSpectrum(Diagnostic):
     r"""The budget spectrum $B(\kappa_m)$ of a spectral contribution $c$."""
 
     velocity_spectral: Expression
@@ -45,9 +45,17 @@ class BudgetSpectrum(Composite):
         density_spectral = RealInner(self.velocity_spectral, self.contribution_spectral)
         return ShellSum(density_spectral)
 
+    @override
+    def label(self) -> str:
+        return r"$B(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)
+
 
 @dataclass(frozen=True)
-class EnstrophySpectrum(Composite):
+class EnstrophySpectrum(Diagnostic):
     r"""The enstrophy spectrum $\Omega(\kappa_m)$, of $\tfrac12 |\hat\omega|^2$."""
 
     velocity_spectral: Expression
@@ -59,9 +67,17 @@ class EnstrophySpectrum(Composite):
             return 0.5 * ShellSum(SquaredNormVector(vorticity_spectral))
         return 0.5 * ShellSum(SquaredNormScalar(vorticity_spectral))
 
+    @override
+    def label(self) -> str:
+        return r"$\Omega(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)
+
 
 @dataclass(frozen=True)
-class EnstrophyBudgetSpectrum(Composite):
+class EnstrophyBudgetSpectrum(Diagnostic):
     r"""The enstrophy budget $\kappa^2 \mathrm{Re}(\hat u_i^* \hat c_i)$ per shell.
 
     The $\kappa^2$-weighted twin of `BudgetSpectrum`, for a spectral
@@ -76,9 +92,17 @@ class EnstrophyBudgetSpectrum(Composite):
         density_spectral = RealInner(self.velocity_spectral, self.contribution_spectral)
         return ShellSum(density_spectral * WavenumbersSquared())
 
+    @override
+    def label(self) -> str:
+        return r"$\kappa^2 B(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)
+
 
 @dataclass(frozen=True)
-class HelicitySpectrum(Composite):
+class HelicitySpectrum(Diagnostic):
     r"""The helicity spectrum $H(\kappa_m)$ of $\tfrac12 \langle u_i \omega_i \rangle$.
 
     In 3D, with $|H(\kappa_m)| \le \kappa_m E(\kappa_m)$ shell by shell.
@@ -91,6 +115,14 @@ class HelicitySpectrum(Composite):
         vorticity_spectral = VorticitySpectral(self.velocity_spectral)
         density_spectral = RealInner(self.velocity_spectral, vorticity_spectral)
         return 0.5 * ShellSum(density_spectral)
+
+    @override
+    def label(self) -> str:
+        return r"$H(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)
 
 
 @dataclass(frozen=True)
@@ -108,7 +140,7 @@ class ReynoldsStressSpectrum(Composite):
 
 
 @dataclass(frozen=True)
-class VarianceSpectrum(Composite):
+class VarianceSpectrum(Diagnostic):
     r"""The spectrum of the variance $\langle f'^2 \rangle$ of a scalar field.
 
     Its shell integral misses the Nyquist content of ``field_physical``, which
@@ -123,9 +155,17 @@ class VarianceSpectrum(Composite):
         fluctuation_spectral = RemoveMean(ToSpectral(self.field_physical))
         return ShellSum(SquaredNormScalar(fluctuation_spectral))
 
+    @override
+    def label(self) -> str:
+        return r"$S_{f'}(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)
+
 
 @dataclass(frozen=True)
-class MeanViscosityBudgetSpectrum(Composite):
+class MeanViscosityBudgetSpectrum(Diagnostic):
     r"""The budget $-2 \langle\nu\rangle \Omega(\kappa_m)$ of the mean viscosity.
 
     The part of the viscous budget of a stress $2 \nu S_{ij}$ that a Newtonian
@@ -145,3 +185,11 @@ class MeanViscosityBudgetSpectrum(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return -2 * self.mean_viscosity * EnstrophySpectrum(self.velocity_spectral)
+
+    @override
+    def label(self) -> str:
+        return r"$-2 \langle\nu\rangle \Omega(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)

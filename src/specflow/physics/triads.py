@@ -13,13 +13,19 @@ from specflow.graph.expressions import (
     Operation,
     Stack,
 )
-from specflow.graph.with_attributes import WithAttributes
+from specflow.graph.requests import Coordinate, Request
 from specflow.mesh import Mesh
 from specflow.numerics.components import Inner, Outer, RealInner, SquaredNormVector
 from specflow.numerics.dealiasing import QuadraticDealiasing
 from specflow.numerics.elementwise import Conjugate, RealPart, SafeReciprocal
 from specflow.numerics.geometry import ParsevalWeights
-from specflow.numerics.shells import BandMask, ShellSum, ShellTotal
+from specflow.numerics.shells import (
+    WAVENUMBER,
+    BandMask,
+    ShellSum,
+    ShellTotal,
+    ShellWavenumbers,
+)
 from specflow.numerics.spectral import (
     BothHalves,
     ConvolutionPartner,
@@ -27,6 +33,60 @@ from specflow.numerics.spectral import (
     ModeValue,
     ZeroPlane,
 )
+
+
+@dataclass(frozen=True)
+class BandCentres(Operation):
+    r"""The centres $\tfrac12 (m_K + m_{K+1} - 1) \, \Delta\kappa$ of the bands."""
+
+    bands: tuple[int, ...]
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        edges = torch.tensor(self.bands, dtype=mesh.dtype, device=mesh.device)
+        return (edges[:-1] + edges[1:] - 1).mul_(math.pi / mesh.length)
+
+
+@dataclass(frozen=True)
+class SampledWavenumbers(Operation):
+    r"""The magnitudes $|\kappa|$ of sampled integer wavenumbers."""
+
+    wavenumbers: tuple[tuple[int, ...], ...]
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        integers = torch.tensor(self.wavenumbers, dtype=mesh.dtype, device=mesh.device)
+        return integers.square().sum(-1).sqrt_().mul_(2 * math.pi / mesh.length)
+
+
+@dataclass(frozen=True)
+class PlaneWavenumbers(Operation):
+    r"""The wavenumbers $\kappa_j$ along an axis of a plane, in storage order."""
+
+    axis: int
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        points = mesh.points
+        indices = torch.arange(points, device=mesh.device)
+        last_of_2d = mesh.dimension == 2 and self.axis == 1
+        beyond = points // 2 if last_of_2d else points // 2 - 1
+        integers = torch.where(indices > beyond, indices - points, indices)
+        return integers.to(mesh.dtype).mul_(2 * math.pi / mesh.length)
+
+
+GIVING_WAVENUMBER = Coordinate("giving_wavenumber", r"$\kappa'$", ShellWavenumbers())
+GIVING_PLANE = (
+    Coordinate("giving_x_wavenumber", r"$\kappa'_x$", PlaneWavenumbers(0)),
+    Coordinate("giving_y_wavenumber", r"$\kappa'_y$", PlaneWavenumbers(1)),
+)
+
+
+def _sampled(wavenumbers: tuple[tuple[int, ...], ...]) -> Coordinate:
+    r"""Return the coordinate of the sampled receivers $|\kappa|$."""
+    return Coordinate(
+        "sampled_wavenumber", r"$|\kappa|$", SampledWavenumbers(wavenumbers)
+    )
 
 
 @dataclass(frozen=True)
@@ -55,10 +115,12 @@ def shell_to_shell_transfer(
     velocity_spectral: Expression,
     bands: tuple[int, ...],
     dealiasing: type[QuadraticDealiasing],
-) -> WithAttributes:
+) -> Request:
     """Return the ``ShellToShellTransfer`` with attributes ``band_edges``."""
-    return WithAttributes(
+    return Request(
         ShellToShellTransfer(velocity_spectral, bands, dealiasing),
+        r"$T(\kappa|Q)$",
+        (Coordinate("giving_band", r"$\kappa^Q$", BandCentres(bands)), WAVENUMBER),
         {"band_edges": Capture("band_edges", torch.tensor(bands))},
     )
 
@@ -99,10 +161,12 @@ class ModeToModeTransfer(Composite):
 
 def mode_to_mode_transfer(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> WithAttributes:
+) -> Request:
     """Return the ``ModeToModeTransfer`` with attributes ``sampled_wavenumbers``."""
-    return WithAttributes(
+    return Request(
         ModeToModeTransfer(velocity_spectral, wavenumbers),
+        r"$T(\kappa|\kappa')$",
+        (_sampled(wavenumbers), *GIVING_PLANE),
         {
             "sampled_wavenumbers": Capture(
                 "sampled_wavenumbers", torch.tensor(wavenumbers)
@@ -130,10 +194,12 @@ class ModeToShellTransfer(Composite):
 
 def mode_to_shell_transfer(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> WithAttributes:
+) -> Request:
     """Return the ``ModeToShellTransfer`` with attributes ``sampled_wavenumbers``."""
-    return WithAttributes(
+    return Request(
         ModeToShellTransfer(velocity_spectral, wavenumbers),
+        r"$T(\kappa|m)$",
+        (_sampled(wavenumbers), GIVING_WAVENUMBER),
         {
             "sampled_wavenumbers": Capture(
                 "sampled_wavenumbers", torch.tensor(wavenumbers)
@@ -179,10 +245,12 @@ class ModeToModePotential(Composite):
 
 def mode_to_mode_potential(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> WithAttributes:
+) -> Request:
     """Return the ``ModeToModePotential`` with attributes ``sampled_wavenumbers``."""
-    return WithAttributes(
+    return Request(
         ModeToModePotential(velocity_spectral, wavenumbers),
+        r"$\Phi(\kappa|\kappa')$",
+        (_sampled(wavenumbers), *GIVING_PLANE),
         {
             "sampled_wavenumbers": Capture(
                 "sampled_wavenumbers", torch.tensor(wavenumbers)
@@ -213,10 +281,12 @@ class ModeToShellPotential(Composite):
 
 def mode_to_shell_potential(
     velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> WithAttributes:
+) -> Request:
     """Return the ``ModeToShellPotential`` with attributes ``sampled_wavenumbers``."""
-    return WithAttributes(
+    return Request(
         ModeToShellPotential(velocity_spectral, wavenumbers),
+        r"$\Phi(\kappa|m)$",
+        (_sampled(wavenumbers), GIVING_WAVENUMBER),
         {
             "sampled_wavenumbers": Capture(
                 "sampled_wavenumbers", torch.tensor(wavenumbers)
