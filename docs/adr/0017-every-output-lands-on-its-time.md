@@ -1,5 +1,5 @@
 ---
-Status: accepted, amends ADR-0015, amended by ADR-0022
+Status: accepted, amends ADR-0015, amended by ADR-0022 and ADR-0036
 ---
 
 # Every output lands on its time
