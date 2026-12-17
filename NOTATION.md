@@ -5,7 +5,6 @@ The conventions of the math in Specflow's glossary, ADRs, issues and docstrings.
 ## Typography
 
 - Math is written in TeX, and vectors are not bold.
-- A symbol names the field, not its representation: Python names carry the space (`_spectral`, `_physical`).
 
 ## Indices
 

@@ -51,7 +51,7 @@ class ToPhysical(ComponentwiseOperation):
 class ToSpectral(ComponentwiseOperation):
     """The Fourier coefficients of a field at the mesh points.
 
-    They are zero on the Nyquist modes, as in every spectral field (ADR-0024).
+    They are zero on the Nyquist modes, as in every spectral field (ADR-0011).
     """
 
     field_physical: Expression

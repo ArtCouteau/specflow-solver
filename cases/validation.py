@@ -181,7 +181,7 @@ def read_reference(reference: Path) -> Columns:
 
 
 def column_errors(columns: Columns, reference: Columns, end: float) -> dict[str, float]:
-    r"""Return the error $e_q$ of ADR-0026 of each column over $[0, t_\text{end}]$."""
+    r"""Return each column's relative $L^1$ error in time over $[0, t_\text{end}]$."""
     kept = reference["time"] <= end * (1 + LANDING_TOLERANCE)
     time = reference["time"][kept]
     errors: dict[str, float] = {}
@@ -333,7 +333,7 @@ def read_spectrum(output: Path, time: float) -> Columns:
 def station_error(
     spectrum: Columns, measured: Columns, points: int, length: float
 ) -> float:
-    r"""Return the error of ADR-0029 of a run's $E$ against the measured one."""
+    r"""Return the relative $L^1$ error in $k$ of a spectrum against the measurement."""
     width = 2 * np.pi / length
     edge = band_edge(TwoThirdsRule.radius, points, length)
     band = (measured["wavenumbers"] >= width) & (

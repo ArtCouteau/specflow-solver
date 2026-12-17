@@ -24,7 +24,7 @@ class BarycentricWeights(Operation):
     broadcast: $(3, 3)$ gives $(3,)$ and $(3, 3, \text{shells})$ gives
     $(3, \text{shells})$. 3D only.
 
-    Meant for window means (ADR-0025); the weights carry no standard error.
+    Meant for window means (ADR-0014); the weights carry no standard error.
     The weights times the energy are the energies of the one-component,
     two-component and isotropic parts, legacy Specflow's $\tfrac12 \gamma$,
     $\beta$ and $\tfrac32 \alpha$ in the eigenframe.
