@@ -9,6 +9,7 @@ from output_files import assert_same_output
 
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
+from specflow.graph.requests import Request
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
@@ -95,8 +96,9 @@ def run(points: int, output: Path, end: float, resume: int | None = None) -> Non
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **spectra(velocity, contributions),
-        "injection_rate": ShellIntegral(
-            BudgetSpectrum(velocity, contributions["forcing"])
+        "injection_rate": Request(
+            ShellIntegral(BudgetSpectrum(velocity, contributions["forcing"])),
+            r"$\varepsilon_\mathrm{inj}$",
         ),
     }
     outputs = Outputs(

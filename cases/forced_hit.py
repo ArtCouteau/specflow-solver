@@ -264,11 +264,7 @@ def main() -> None:
             block_length=BLOCK_LENGTH,
         )
     write_scales(mesh, statistics, viscosity)
-    export(
-        output,
-        ["time_series.h5", "planes.h5", statistics.name],
-        case=Path(__file__).stem,
-    )
+    export(output, ["time_series.h5", "planes.h5", statistics.name])
     logger.info(f"finished at t = {END:.6g}")
 
 

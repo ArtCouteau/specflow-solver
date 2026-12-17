@@ -16,7 +16,6 @@ import torch
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
 from specflow.graph.requests import Diagnostic, Request
-from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
 from specflow.run_info import (
     INFO_NAME,
@@ -49,7 +48,7 @@ type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 class Diagnostics:
     """Requests by dataset name, written at the multiples of ``interval``."""
 
-    requests: Mapping[str, Expression | WithAttributes | Request]
+    requests: Mapping[str, Request | Diagnostic]
     interval: float
 
 
@@ -163,16 +162,10 @@ class Outputs:
             if not isinstance(output, Diagnostics):
                 continue
             for name, value in output.requests.items():
-                if isinstance(value, WithAttributes):
-                    for attribute, expression in value.attributes.items():
-                        expressions[f"{name}/{attribute}"] = expression
-                    continue
                 if isinstance(value, Diagnostic):
                     request = Request(value, value.label(), value.coordinates(mesh))
-                elif isinstance(value, Request):
-                    request = value
                 else:
-                    continue
+                    request = value
                 stored = attributes.setdefault(name, {})
                 stored["label"] = request.label
                 if request.coordinates:
@@ -198,9 +191,7 @@ class Outputs:
         return attributes
 
     @staticmethod
-    def _expression(value: Expression | WithAttributes | Request) -> Expression:
-        if isinstance(value, WithAttributes):
-            return value.request
+    def _expression(value: Request | Diagnostic) -> Expression:
         if isinstance(value, Request):
             return value.expression
         return value

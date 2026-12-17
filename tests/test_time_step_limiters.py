@@ -25,7 +25,7 @@ from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
-from specflow.graph.requests import component_coordinate
+from specflow.graph.requests import Request, component_coordinate
 from specflow.physics.kinematics import CFLNumber, StrainRateTensorPhysical
 from specflow.physics.rheology import CarreauViscosityPhysical
 from specflow.simulation import Simulation
@@ -228,7 +228,11 @@ def test_a_non_finite_diagnostic_stops_the_run_at_its_first_output_time(
 ) -> None:
     mesh = make_mesh()
     simulation = make_simulation(mesh)
-    blowing = {"blowing_up": 1.0 / (simulation.state["time"] - 2 * INTERVALS[0])}
+    blowing = {
+        "blowing_up": Request(
+            1.0 / (simulation.state["time"] - 2 * INTERVALS[0]), "$b$"
+        )
+    }
     outputs = Outputs(tmp_path, RunInfo({}), [Diagnostics(blowing, INTERVALS[0])])
 
     with pytest.raises(FloatingPointError, match="blowing_up"):

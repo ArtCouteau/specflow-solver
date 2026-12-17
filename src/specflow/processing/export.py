@@ -3,8 +3,9 @@
 This docstring is the layout ``specflow-scope`` reads; ``export_version`` changes
 whenever it does.
 
-Root attributes: ``case``, the name of the case; ``commit``, the commit the run
-started from; ``export_version``, the version of this layout, an integer.
+Root attributes: ``commit``, the commit the run started from; ``export_version``,
+the version of this layout, an integer. The case is not recorded: the run's
+directory names it.
 
 Groups, in creation order (tracked): ``info`` first, the run info, then one group
 per listed file, named after its stem, in the order the case lists them. A group
@@ -22,8 +23,10 @@ what its values are in words (``wavenumber``, ``x``), with its own
 and its subgroups. A name holds one set of values within a group, and groups never
 share a coordinate. A group holding ``time`` makes it the scale of the leading axis
 of every other dataset in it and its subgroups, labelled $t$; ``step`` is a plain
-dataset over ``time``. String coordinates, such as the component directions, hold
-their names.
+dataset over ``time``, labelled $n$. String coordinates, such as the component
+directions, hold their names. A symmetric tensor, such as the Reynolds stress, is
+flattened over one ``component`` axis of its independent pairs,
+``xx yy zz xy xz yz``.
 
 Datasets above about 1 MB are compressed with gzip and shuffle. A dataset without
 a label, or with an axis that has no coordinate, is exported anyway with a warning
@@ -49,6 +52,8 @@ EXPORT_VERSION = 1
 COMPRESSION_THRESHOLD = 1_000_000
 TIME = "time"
 TIME_LABEL = "$t$"
+STEP = "step"
+STEP_LABEL = "$n$"
 COORDINATE_NAMES = "coordinate_names"
 COORDINATE_LABELS = "coordinate_labels"
 COORDINATE_VALUES = "coordinate_values_"
@@ -71,7 +76,7 @@ class _Copied:
     time: h5py.Dataset | None
 
 
-def export(directory: Path | str, names: Sequence[str], *, case: str) -> None:
+def export(directory: Path | str, names: Sequence[str]) -> None:
     """Write the export of a run, overwriting it, from its info and the listed files."""
     directory = Path(directory)
     stems = [Path(name).stem for name in (INFO_NAME, *names)]
@@ -80,9 +85,7 @@ def export(directory: Path | str, names: Sequence[str], *, case: str) -> None:
     with h5py.File(directory / INFO_NAME, "r") as info:
         commit = str(info.attrs["commit"])
     with h5py.File(directory / EXPORT_NAME, "w", track_order=True) as file:
-        file.attrs.update(
-            {"case": case, "commit": commit, "export_version": EXPORT_VERSION}
-        )
+        file.attrs.update({"commit": commit, "export_version": EXPORT_VERSION})
         for name in (INFO_NAME, *names):
             _write_group(file, directory / name)
 
@@ -129,6 +132,8 @@ def _copy(
             _copy(entry, subgroup, time, copied)
         elif isinstance(entry, h5py.Dataset) and name != TIME:
             dataset, coordinates = _copy_dataset(entry, target, name)
+            if name == STEP and "label" not in dataset.attrs:
+                dataset.attrs.update({"label": STEP_LABEL, "long_name": STEP_LABEL})
             copied.append(_Copied(name, dataset, coordinates, time))
 
 
