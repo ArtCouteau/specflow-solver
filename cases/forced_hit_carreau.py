@@ -10,6 +10,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture
+from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
@@ -18,7 +19,12 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import RawMoments, histogram
 from specflow.numerics.reductions import VolumeAverage
-from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
+from specflow.numerics.shells import (
+    WAVENUMBER,
+    ShellIntegral,
+    ShellWavenumbers,
+    SpectralFlux,
+)
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
@@ -243,8 +249,12 @@ def main() -> None:
             )
             for name, contribution in contributions.items()
         },
-        "injection_rate": ShellIntegral(budgets["forcing"]),
-        "flux": SpectralFlux(budgets["advection"]),
+        "injection_rate": Request(
+            ShellIntegral(budgets["forcing"]), r"$\varepsilon_\mathrm{inj}$"
+        ),
+        "flux": Request(
+            SpectralFlux(budgets["advection"]), r"$\Pi(\kappa)$", (WAVENUMBER,)
+        ),
         "enstrophy_spectrum": EnstrophySpectrum(velocity),
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
