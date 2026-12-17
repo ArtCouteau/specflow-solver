@@ -16,7 +16,7 @@ from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import RawMoments, histogram
+from specflow.numerics.distributions import histogram, raw_moments
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
@@ -252,9 +252,15 @@ def main() -> None:
         "resolved_dissipation_rate": VolumeAverage(
             ResolvedDissipationPhysical(stress_physical, strain_physical)
         ),
-        "viscosity_moments": RawMoments(viscosity_physical),
+        "viscosity_moments": raw_moments(
+            viscosity_physical, r"$\langle \nu^p \rangle$"
+        ),
         "viscosity_counts": histogram(
-            viscosity_physical, VISCOSITY_BOUND, VISCOSITY_BINS
+            viscosity_physical,
+            VISCOSITY_BOUND,
+            VISCOSITY_BINS,
+            "viscosity",
+            r"$\nu$",
         ),
         "viscosity_variance_spectrum": VarianceSpectrum(viscosity_physical),
         "mean_viscosity": mean_viscosity,
