@@ -1,7 +1,12 @@
 import math
+import shutil
 from pathlib import Path
 
+import h5py
+import pytest
 import torch
+
+from output_files import assert_same_output
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
@@ -13,14 +18,21 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import ShellIntegral, ShellWavenumbers
 from specflow.numerics.spectral import Project, band_edge
-from specflow.outputs import TIME_STATISTICS_NAME, Diagnostics, Outputs, gather
+from specflow.outputs import (
+    TIME_STATISTICS_NAME,
+    Diagnostics,
+    Outputs,
+    Restart,
+    gather,
+)
 from specflow.physics import flows
 from specflow.physics.spectra import BudgetSpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.processing.time_series import TIME_SERIES
 from specflow.request_sets import energetics, planes, spectra
-from specflow.run_info import RunInfo
+from specflow.run_info import RUN_INFO_NAME, RunInfo
 from specflow.simulation import Simulation
+from specflow.snapshots import read_dataset, snapshot_indices, snapshot_path
 from specflow.terms import (
     AdvectionRotationalFormVector,
     Diffusion,
@@ -39,6 +51,12 @@ CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
 PLANES_INTERVAL = 1.0
 SERIES_INTERVAL = 0.5
+RESTART_INTERVAL = 1.0
+RESUME_POINTS = 16
+RESUME_END = 6.0
+INTERRUPTED_SNAPSHOT = 4
+SNAPSHOT_WITHOUT_RESTART = 3
+SNAPSHOT_PAST_THE_END = 13
 BALANCE_POINTS = 32
 BALANCE_END = 30.0
 WINDOW_START = 10.0
@@ -56,7 +74,7 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
     return flows.random_velocity_spectral(mesh, spectrum, generator)
 
 
-def run(points: int, output: Path, end: float) -> None:
+def run(points: int, output: Path, end: float, resume: int | None = None) -> None:
     mesh = Mesh(points, LENGTH, 3)
     largest = band_edge(TwoThirdsRule.radius, points, LENGTH)
     kolmogorov_length = TARGET_RESOLUTION / largest
@@ -92,10 +110,43 @@ def run(points: int, output: Path, end: float) -> None:
         [
             Diagnostics(series, SERIES_INTERVAL),
             Diagnostics(planes(velocity, viscosity), PLANES_INTERVAL),
+            Restart(RESTART_INTERVAL),
         ],
     )
-    simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, end, outputs)
+    if resume is None:
+        simulation.run({VELOCITY: initial_velocity_spectral(mesh)}, end, outputs)
+    else:
+        simulation.resume(resume, end, outputs)
     gather(output, f"{TIME_SERIES}.h5", series)
+
+
+def resumes(output: Path) -> int:
+    with h5py.File(output / RUN_INFO_NAME, "r") as run_info:
+        return read_dataset(run_info, "resumes/time").shape[0]
+
+
+def test_resume_continues_an_interrupted_run_to_the_same_output(
+    tmp_path: Path,
+) -> None:
+    whole, interrupted = tmp_path / "whole", tmp_path / "interrupted"
+    run(RESUME_POINTS, whole, RESUME_END)
+    shutil.copytree(whole, interrupted)
+    indices = snapshot_indices(interrupted)
+    with pytest.raises(ValueError, match="holds no restart"):
+        run(RESUME_POINTS, interrupted, RESUME_END, SNAPSHOT_WITHOUT_RESTART)
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        run(RESUME_POINTS, interrupted, RESUME_END, SNAPSHOT_PAST_THE_END)
+    assert snapshot_indices(interrupted) == indices
+    assert resumes(interrupted) == 0
+    shutil.copytree(
+        snapshot_path(interrupted, indices[-1]),
+        snapshot_path(interrupted, SNAPSHOT_PAST_THE_END),
+    )
+
+    run(RESUME_POINTS, interrupted, RESUME_END, INTERRUPTED_SNAPSHOT)
+
+    assert_same_output(interrupted, whole)
+    assert resumes(interrupted) == 1
 
 
 def test_the_forced_flow_balances_injection_and_dissipation(tmp_path: Path) -> None:

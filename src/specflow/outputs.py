@@ -2,6 +2,7 @@
 
 import logging
 import math
+import shutil
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,12 +17,20 @@ from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
 from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
-from specflow.run_info import RUN_INFO_NAME, RunInfo, write_run_info
+from specflow.run_info import (
+    RUN_INFO_NAME,
+    RunInfo,
+    append_resume,
+    check_run_info,
+    write_run_info,
+)
 from specflow.snapshots import (
     DIAGNOSTICS_NAME,
     STATE_NAME,
+    Snapshot,
     check_name,
     code_commit,
+    load_snapshot,
     read_dataset,
     read_number,
     snapshot_indices,
@@ -85,15 +94,25 @@ class Outputs:
                     )
                 seen.add(request)
 
+    def snapshot(self, index: int, mesh: Mesh) -> Snapshot:
+        """Return the restart of the snapshot of an index, loaded onto the mesh."""
+        folder = snapshot_path(self.path, index)
+        if not folder.is_dir():
+            raise FileNotFoundError(f"snapshot {folder} does not exist")
+        if not (folder / STATE_NAME).is_file():
+            raise ValueError(f"snapshot {folder} holds no restart to resume from")
+        return load_snapshot(folder, mesh)
+
     def open(
         self,
         mesh: Mesh,
         due: Iterable[Collection[int]],
         values: Mapping[str, torch.Tensor],
         *,
+        resumed: bool = False,
         timed: bool = False,
     ) -> "OutputWriter":
-        """Return a fresh run's writer, ``due`` the output positions per stop."""
+        """Return the writer of a run, ``due`` the output positions per stop."""
         sets = {
             frozenset(
                 position
@@ -114,11 +133,13 @@ class Outputs:
                     f"the {plan.name} reads arguments the state does not have: "
                     f"{', '.join(unknown)}"
                 )
-        if snapshot_indices(self.path):
+        if resumed:
+            check_run_info(self.path / RUN_INFO_NAME, self.run_info, mesh)
+        elif snapshot_indices(self.path):
             raise FileExistsError(
                 f"{self.path} already holds snapshots; choose another directory"
             )
-        if mesh.decomposition.rank == 0:
+        elif mesh.decomposition.rank == 0:
             self.path.mkdir(parents=True, exist_ok=True)
             write_run_info(
                 self.path / RUN_INFO_NAME, self.run_info, mesh, code_commit()
@@ -184,6 +205,17 @@ class OutputWriter:
     def captures(self) -> frozenset[Capture]:
         """The captures the plans of the requests read."""
         return frozenset().union(*(plan.captures for plan in self._plans.values()))
+
+    def resume(self, index: int, time: float) -> None:
+        """Delete the snapshots after ``index``, record the resume, continue past it."""
+        if self._mesh.decomposition.rank == 0:
+            for later in snapshot_indices(self._path):
+                if later > index:
+                    folder = snapshot_path(self._path, later)
+                    shutil.rmtree(folder)
+                    logger.info(f"deleted snapshot {folder}")
+            append_resume(self._path / RUN_INFO_NAME, code_commit(), time)
+        self._index = index + 1
 
     def write(
         self,
