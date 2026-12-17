@@ -1,7 +1,9 @@
+import logging
 import math
 from pathlib import Path
 
 import h5py
+import pytest
 import torch
 
 from specflow.equation import Equation
@@ -81,19 +83,38 @@ def snapshots(mesh: Mesh, directory: Path) -> list[Snapshot]:
     return [load_snapshot(p, mesh) for p in sorted(directory.glob("snapshot_*.h5"))]
 
 
-def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
+def test_the_cfl_number_reaches_its_target(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     mesh = make_mesh()
     integrator = make_integrator()
+    simulation = make_simulation(mesh, integrator)
+    simulation.log_every = 3
 
-    make_simulation(mesh, integrator).run(
-        taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL, RunInfo({}))
-    )
+    with caplog.at_level(logging.INFO, logger="specflow.simulation"):
+        simulation.run(
+            taylor_green_with_mean_flow(mesh),
+            1,
+            Outputs(tmp_path, INTERVAL, RunInfo({})),
+        )
+        with_outputs = progress_lines(caplog)
+        caplog.clear()
+        bare = make_simulation(mesh, make_integrator())
+        bare.log_every = 3
+        bare.run(taylor_green_with_mean_flow(mesh), 1)
+        without_outputs = progress_lines(caplog)
 
     written = snapshots(mesh, tmp_path)
+    steps = written[-1].step
+    assert len(with_outputs) == len(without_outputs) == steps // 3
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         assert math.isclose(cfl_number(mesh, snapshot), TARGET, rel_tol=1e-12)
     assert math.isclose(integrator.limits["cfl"].value, TARGET, rel_tol=1e-12)
+
+
+def progress_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [m for m in caplog.messages if "s per step" in m]
 
 
 def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
