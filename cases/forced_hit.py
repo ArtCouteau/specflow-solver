@@ -10,6 +10,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, total
+from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
@@ -18,11 +19,12 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import (
     ShellIntegral,
+    WAVENUMBER,
     ShellWavenumbers,
     SpectralFlux,
 )
 from specflow.numerics.spectral import Project, band_edge
-from specflow.outputs import TIME_STATISTICS_NAME, Diagnostics, Outputs, gather
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import (
     FluctuationKineticEnergy,
@@ -36,6 +38,7 @@ from specflow.physics.spectra import (
     HelicitySpectrum,
     ReynoldsStressSpectrum,
 )
+from specflow.processing.export import export
 from specflow.processing.statistics import (
     read_window_statistic,
     window_statistic,
@@ -131,16 +134,16 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
     )
     energy = Capture("energy", window["mean/fluctuation_kinetic_energy"])
     dissipation_rate = Capture("dissipation_rate", dissipation[0])
-    reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
-    resolution = evaluate(
-        Resolution(dissipation_rate, viscosity, DEALIASING.radius), mesh
-    )
+    reynolds_number = TaylorReynoldsNumber(energy, dissipation_rate, viscosity)
+    resolution_number = Resolution(dissipation_rate, viscosity, DEALIASING.radius)
+    reynolds = evaluate(reynolds_number, mesh)
+    resolution = evaluate(resolution_number, mesh)
     write_window_group(
         path,
         "scales",
         {
-            "taylor_reynolds_number": reynolds,
-            "resolution": resolution,
+            "taylor_reynolds_number": (reynolds_number, reynolds),
+            "resolution": (resolution_number, resolution),
         },
     )
     logger.info(
@@ -202,8 +205,12 @@ def main() -> None:
             )
             for name, contribution in contributions.items()
         },
-        "injection_rate": ShellIntegral(budgets["forcing"]),
-        "flux": SpectralFlux(budgets["advection"]),
+        "injection_rate": Request(
+            ShellIntegral(budgets["forcing"]), r"$\varepsilon_\mathrm{inj}$"
+        ),
+        "flux": Request(
+            SpectralFlux(budgets["advection"]), r"$\Pi(\kappa)$", (WAVENUMBER,)
+        ),
         "enstrophy_spectrum": EnstrophySpectrum(velocity),
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
@@ -245,7 +252,7 @@ def main() -> None:
     gather(output, "time_series.h5", series)
     gather(output, "planes.h5", velocity_planes)
 
-    statistics = output / TIME_STATISTICS_NAME
+    statistics = output / "forced_hit_statistics.h5"
     if not statistics.exists():
         window_statistic(
             output,
@@ -257,6 +264,7 @@ def main() -> None:
             block_length=BLOCK_LENGTH,
         )
     write_scales(mesh, statistics, viscosity)
+    export(output, ["time_series.h5", "planes.h5", statistics.name])
     logger.info(f"finished at t = {END:.6g}")
 
 

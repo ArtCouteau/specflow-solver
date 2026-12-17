@@ -10,18 +10,25 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture
+from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.distributions import RawMoments, histogram
+from specflow.numerics.distributions import histogram, raw_moments
 from specflow.numerics.reductions import VolumeAverage
-from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
+from specflow.numerics.shells import (
+    WAVENUMBER,
+    ShellIntegral,
+    ShellWavenumbers,
+    SpectralFlux,
+)
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
-from specflow.outputs import TIME_STATISTICS_NAME, Diagnostics, Outputs, gather
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.processing.export import export
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
 from specflow.physics.kinematics import StrainRateTensorPhysical
 from specflow.physics.rheology import (
@@ -141,16 +148,16 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
     dissipation = torch.stack([mean for mean, _ in dissipations]).sum(dim=0)
     energy = Capture("energy", window["mean/fluctuation_kinetic_energy"])
     dissipation_rate = Capture("dissipation_rate", dissipation)
-    reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
-    resolution = evaluate(
-        Resolution(dissipation_rate, viscosity, DEALIASING.radius), mesh
-    )
+    reynolds_number = TaylorReynoldsNumber(energy, dissipation_rate, viscosity)
+    resolution_number = Resolution(dissipation_rate, viscosity, DEALIASING.radius)
+    reynolds = evaluate(reynolds_number, mesh)
+    resolution = evaluate(resolution_number, mesh)
     write_window_group(
         path,
         "scales",
         {
-            "taylor_reynolds_number": reynolds,
-            "resolution": resolution,
+            "taylor_reynolds_number": (reynolds_number, reynolds),
+            "resolution": (resolution_number, resolution),
         },
     )
     shares = ", ".join(
@@ -234,18 +241,31 @@ def main() -> None:
             )
             for name, contribution in contributions.items()
         },
-        "injection_rate": ShellIntegral(budgets["forcing"]),
-        "flux": SpectralFlux(budgets["advection"]),
+        "injection_rate": Request(
+            ShellIntegral(budgets["forcing"]), r"$\varepsilon_\mathrm{inj}$"
+        ),
+        "flux": Request(
+            SpectralFlux(budgets["advection"]), r"$\Pi(\kappa)$", (WAVENUMBER,)
+        ),
         "enstrophy_spectrum": EnstrophySpectrum(velocity),
         "helicity_spectrum": HelicitySpectrum(velocity),
         "reynolds_stress": ReynoldsStress(velocity),
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
-        "residual_dissipation_rate": VolumeAverage(
-            ResidualDissipationPhysical(stress_physical, strain_physical)
+        "residual_dissipation_rate": Request(
+            VolumeAverage(
+                ResidualDissipationPhysical(stress_physical, strain_physical)
+            ),
+            r"$\langle -\tau_{ij} S_{ij} \rangle$",
         ),
-        "viscosity_moments": RawMoments(viscosity_physical),
+        "viscosity_moments": raw_moments(
+            viscosity_physical, r"$\langle \nu^p \rangle$"
+        ),
         "viscosity_counts": histogram(
-            viscosity_physical, VISCOSITY_BOUND, VISCOSITY_BINS
+            viscosity_physical,
+            VISCOSITY_BOUND,
+            VISCOSITY_BINS,
+            "viscosity",
+            r"$\nu$",
         ),
     }
     parameters: Mapping[str, Mapping[str, float | int | str]] = {
@@ -286,7 +306,7 @@ def main() -> None:
     gather(output, "time_series.h5", series)
     gather(output, "planes.h5", velocity_planes)
 
-    statistics = output / TIME_STATISTICS_NAME
+    statistics = output / "forced_hit_smagorinsky_statistics.h5"
     if not statistics.exists():
         window_statistic(
             output,
@@ -298,6 +318,7 @@ def main() -> None:
             block_length=BLOCK_LENGTH,
         )
     write_scales(mesh, statistics, viscosity)
+    export(output, ["time_series.h5", "planes.h5", statistics.name])
     logger.info(f"finished at t = {END:.6g}")
 
 

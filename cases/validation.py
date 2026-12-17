@@ -17,18 +17,23 @@ import numpy.typing as npt
 from specflow.logs import configure_logging
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import band_edge
+from specflow.processing.export import (
+    EXPORT_NAME,
+    add_to_export,
+    dataset_attributes,
+)
 from specflow.processing.time_series import (
     LANDING_TOLERANCE,
     TIME_SERIES,
     read_column,
 )
-from specflow.outputs import TIME_STATISTICS_NAME
 from specflow.processing.statistics import read_window_statistic
-from specflow.run_info import MESH_GROUP, RUN_INFO_NAME
+from specflow.run_info import INFO_NAME, MESH_GROUP
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
 VALIDATION_NAME = "validation.h5"
+FORCED_HIT_STATISTICS = "forced_hit_statistics.h5"
 LARGEST_MESHES = (256, 512)
 UNDEFINED_TOLERANCE = 1e-12
 
@@ -77,7 +82,32 @@ FORCED_HIT_STANDARD_ERRORS = 2.0
 FORCED_HIT_TOLERANCE = 0.05
 A_PRIORI_NAME = re.compile(r"a_priori_stress_exact_model_(\d+)")
 
+TAYLOR_GREEN_SOURCE = "Incompact3d, TGV_Re1250.dat"
+TAYLOR_GREEN_CITATION = (
+    "Dairay, Lamballais, Laizet and Vassilicos, Numerical dissipation vs. "
+    "subgrid-scale modelling for large eddy simulation, Journal of Computational "
+    "Physics 337 (2017) 252-274, https://doi.org/10.1016/j.jcp.2017.02.035"
+)
+HIT_SOURCE = (
+    "AGARD-AR-345, https://torroja.dmt.upm.es/turbdata/agard/chapter3/HOM00/Hom00.dat"
+)
+HIT_CITATION = (
+    "Comte-Bellot and Corrsin, Simple Eulerian time correlation of full- and "
+    "narrow-band velocity signals in grid-generated, isotropic turbulence, "
+    "Journal of Fluid Mechanics 48 (1971) 273-337, Table 3"
+)
+REFERENCES_GROUP = "references"
+TIME_LABEL = "$t$"
+WAVENUMBER_LABEL = r"$\kappa$"
+REFERENCE_LABELS = {
+    "energy": "$E$",
+    "energy_decay_rate": r"$-\partial_t E$",
+    "dissipation_rate": r"$\varepsilon$",
+    "enstrophy": r"$\Omega$",
+}
+
 type Columns = dict[str, npt.NDArray[np.float64]]
+type Coordinates = Sequence[tuple[str, str, npt.NDArray[np.float64]]]
 type Row = tuple[str, str, str, str, str]
 
 logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
@@ -115,6 +145,17 @@ class Run:
         return f"{Path(self.script).stem}_{self.points}"
 
 
+@dataclass(frozen=True)
+class Reference:
+    """Published data in the run's units, with its coordinates, labels and origin."""
+
+    name: str
+    source: str
+    citation: str
+    time: npt.NDArray[np.float64]
+    quantities: Mapping[str, tuple[str, npt.NDArray[np.float64], Coordinates]]
+
+
 type Checks = Callable[[Run, Mapping[Run, Path]], list[Check]]
 
 
@@ -128,6 +169,7 @@ class Flow:
     checks: Checks
     files: tuple[str, ...] = ()
     recorded: tuple[str, ...] = ()
+    references: tuple[Callable[[], Reference], ...] = ()
 
     def runs(self, largest_mesh: int) -> tuple[Run, ...]:
         """Return the runs on the meshes up to ``largest_mesh``."""
@@ -206,7 +248,7 @@ def ratio(
 
 def a_priori_measures(output: Path) -> dict[str, npt.NDArray[np.float64]]:
     r"""Return the a priori measures of Smagorinsky's closure on each coarser mesh."""
-    with h5py.File(output / RUN_INFO_NAME, "r") as info:
+    with h5py.File(output / INFO_NAME, "r") as info:
         length = float(np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64))
     with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
         matches = (A_PRIORI_NAME.fullmatch(str(name)) for name in series.keys())
@@ -321,7 +363,7 @@ def read_spectrum(output: Path, time: float) -> Columns:
     with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
         times = read_column(series, "time").numpy()
         values = read_column(series, "energy_spectrum").numpy()
-    with h5py.File(output / RUN_INFO_NAME, "r") as info:
+    with h5py.File(output / INFO_NAME, "r") as info:
         length = np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64)
     rows = np.flatnonzero(np.abs(times - time) <= LANDING_TOLERANCE * abs(time))
     if len(rows) == 0:
@@ -362,7 +404,7 @@ def decaying_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check
     """Return a run's errors against the measured spectra at the stations."""
     measured = read_measured(HIT_REFERENCE)
     directory = directories[run]
-    with h5py.File(directory / RUN_INFO_NAME, "r") as info:
+    with h5py.File(directory / INFO_NAME, "r") as info:
         length = float(np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64))
     checks: list[Check] = []
     for station in HIT_STATIONS:
@@ -386,7 +428,7 @@ def decaying_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check
 
 def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
     """Return a run's balance of injection and dissipation over its window."""
-    window = read_window_statistic(directories[run] / TIME_STATISTICS_NAME)
+    window = read_window_statistic(directories[run] / FORCED_HIT_STATISTICS)
     injection, dissipation = (
         window[f"mean/{name}"].item() for name in ("injection_rate", "dissipation_rate")
     )
@@ -408,12 +450,65 @@ def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
     ]
 
 
+def reference_label(name: str) -> str:
+    """Return the TeX symbol of a column of the Incompact3d reference."""
+    if name in REFERENCE_LABELS:
+        return REFERENCE_LABELS[name]
+    stem = name.removesuffix("_mean_square")
+    if stem in COMPONENTS:
+        return rf"$\langle {stem}^2 \rangle$"
+    component, direction = stem.removeprefix("d").split("_d")
+    return rf"$\langle (\partial_{direction} {component})^2 \rangle$"
+
+
+def taylor_green_reference() -> Reference:
+    """Return the Incompact3d columns, already in the run's units."""
+    columns = read_reference(TAYLOR_GREEN_REFERENCE)
+    return Reference(
+        "incompact3d_taylor_green",
+        TAYLOR_GREEN_SOURCE,
+        TAYLOR_GREEN_CITATION,
+        columns["time"],
+        {
+            name: (reference_label(name), columns[name], ())
+            for name in REFERENCE_COLUMNS[1:]
+        },
+    )
+
+
+def hit_reference() -> Reference:
+    """Return the measured spectra on one wavenumber axis, NaN where unmeasured."""
+    measured = read_measured(HIT_REFERENCE)
+    stations = sorted(measured)
+    wavenumbers = np.unique(
+        np.concatenate([measured[station]["wavenumbers"] for station in stations])
+    )
+    spectra = np.full((len(stations), len(wavenumbers)), np.nan)
+    for row, station in enumerate(stations):
+        columns = np.searchsorted(wavenumbers, measured[station]["wavenumbers"])
+        spectra[row, columns] = measured[station]["values"]
+    return Reference(
+        "comte_bellot_corrsin",
+        HIT_SOURCE,
+        HIT_CITATION,
+        np.array(stations) * HIT_TIME_UNIT,
+        {
+            "energy_spectrum": (
+                r"$E(\kappa)$",
+                spectra,
+                (("wavenumber", WAVENUMBER_LABEL, wavenumbers),),
+            )
+        },
+    )
+
+
 FLOWS: dict[str, Flow] = {
     "taylor_green": Flow(
         ("taylor_green_3d.py",),
         TAYLOR_GREEN_MESHES,
         TAYLOR_GREEN_END,
         taylor_green_checks,
+        references=(taylor_green_reference,),
     ),
     "decaying_hit": Flow(
         ("decaying_hit.py", "decaying_hit_smagorinsky.py"),
@@ -421,13 +516,14 @@ FLOWS: dict[str, Flow] = {
         HIT_END,
         decaying_hit_checks,
         recorded=("decaying_hit.py",),
+        references=(hit_reference,),
     ),
     "forced_hit": Flow(
         ("forced_hit.py",),
         FORCED_HIT_MESHES,
         FORCED_HIT_END,
         forced_hit_checks,
-        (TIME_STATISTICS_NAME,),
+        (FORCED_HIT_STATISTICS,),
     ),
 }
 
@@ -459,19 +555,64 @@ def launch(run: Run, directory: Path, flow: Flow) -> bool:
     return completed.returncode == 0 and finished(directory, flow.end, flow.files)
 
 
+def check_label(name: str) -> str:
+    """Return the TeX symbol of a check, an error $e$ of its quantity or its words."""
+    words = name.removesuffix("_error").replace("_", " ")
+    if name.endswith("_error"):
+        return rf"$e_\text{{{words}}}$"
+    return rf"$\text{{{words}}}$"
+
+
+def write_quantity(
+    group: h5py.Group,
+    name: str,
+    values: npt.NDArray[np.float64],
+    label: str,
+    coordinates: Coordinates = (),
+) -> h5py.Dataset:
+    """Write a dataset with its label and the coordinates the export attaches."""
+    dataset = group.create_dataset(name, data=values)
+    dataset.attrs.update(dataset_attributes(label, coordinates))
+    return dataset
+
+
 def write_validation(
-    directory: Path, checks: Sequence[Check], error: str | None = None
+    directory: Path,
+    checks: Sequence[Check],
+    references: Sequence[Reference],
+    error: str | None = None,
 ) -> None:
-    """Write each check of a run as a dataset with its criterion and verdict."""
-    with h5py.File(directory / VALIDATION_NAME, "w") as file:
+    """Write each check and reference of a run, and add them to its export if any."""
+    with h5py.File(directory / VALIDATION_NAME, "w", track_order=True) as file:
         if error is not None:
             file.attrs["error"] = error
+        if any(check.value.ndim > 0 for check in checks):
+            with h5py.File(directory / f"{TIME_SERIES}.h5", "r") as series:
+                time = read_column(series, "time").numpy()
+            file.create_dataset("time", data=time).attrs["label"] = TIME_LABEL
         for check in checks:
-            dataset = file.create_dataset(check.name, data=check.value)
+            dataset = write_quantity(
+                file, check.name, check.value, check_label(check.name)
+            )
             dataset.attrs["criterion"] = check.criterion
             dataset.attrs["verdict"] = str(check.verdict)
             if check.bound is not None:
                 dataset.attrs["bound"] = check.bound
+        for reference in references:
+            group = file.require_group(REFERENCES_GROUP).create_group(
+                reference.name, track_order=True
+            )
+            group.attrs["source"] = reference.source
+            group.attrs["citation"] = reference.citation
+            write_quantity(group, "time", reference.time, TIME_LABEL)
+            for name, (label, values, coordinates) in reference.quantities.items():
+                write_quantity(group, name, values, label, coordinates)
+    if (directory / EXPORT_NAME).is_file():
+        add_to_export(directory, VALIDATION_NAME)
+    else:
+        logger.warning(
+            f"{directory.name} has no {EXPORT_NAME}; validation not exported"
+        )
 
 
 def describe(value: npt.NDArray[np.float64]) -> str:
@@ -495,17 +636,18 @@ def check_run(flow: Flow, run: Run, finished: Mapping[Run, Path]) -> list[Row]:
     """Check a finished run, write its checks, and return its rows of the table."""
     directory = finished[run]
     recorded = run.script in flow.recorded
+    references = [reference() for reference in flow.references]
     try:
         checks = flow.checks(run, finished)
     except (ArithmeticError, LookupError, OSError, ValueError) as error:
         verdict = Verdict.RECORDED if recorded else Verdict.FAIL
-        write_validation(directory, [], str(error))
+        write_validation(directory, [], references, str(error))
         return [(run.name, "checks", "", f"raised: {error}", verdict)]
     if recorded:
         checks = [
             Check(check.name, check.value, "", Verdict.RECORDED) for check in checks
         ]
-    write_validation(directory, checks)
+    write_validation(directory, checks, references)
     return [
         (run.name, check.name, describe(check.value), check.criterion, check.verdict)
         for check in checks

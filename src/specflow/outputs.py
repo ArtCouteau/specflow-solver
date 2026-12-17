@@ -15,10 +15,11 @@ import torch
 
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
-from specflow.graph.with_attributes import WithAttributes
+from specflow.graph.requests import Diagnostic, Request
 from specflow.mesh import Mesh
+from specflow.processing.export import dataset_attributes
 from specflow.run_info import (
-    RUN_INFO_NAME,
+    INFO_NAME,
     RunInfo,
     append_resume,
     check_run_info,
@@ -43,14 +44,12 @@ logger = logging.getLogger(__name__)
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 
-TIME_STATISTICS_NAME = "time_statistics.h5"
-
 
 @dataclass(frozen=True)
 class Diagnostics:
     """Requests by dataset name, written at the multiples of ``interval``."""
 
-    requests: Mapping[str, Expression | WithAttributes]
+    requests: Mapping[str, Request | Diagnostic]
     interval: float
 
 
@@ -134,16 +133,14 @@ class Outputs:
                     f"{', '.join(unknown)}"
                 )
         if resumed:
-            check_run_info(self.path / RUN_INFO_NAME, self.run_info, mesh)
+            check_run_info(self.path / INFO_NAME, self.run_info, mesh)
         elif snapshot_indices(self.path):
             raise FileExistsError(
                 f"{self.path} already holds snapshots; choose another directory"
             )
         elif mesh.decomposition.rank == 0:
             self.path.mkdir(parents=True, exist_ok=True)
-            write_run_info(
-                self.path / RUN_INFO_NAME, self.run_info, mesh, code_commit()
-            )
+            write_run_info(self.path / INFO_NAME, self.run_info, mesh, code_commit())
         return OutputWriter(
             self.path, mesh, self.outputs, plans, self._attributes(mesh)
         )
@@ -151,7 +148,7 @@ class Outputs:
     def _plan(self, positions: frozenset[int], mesh: Mesh, timed: bool) -> Plan:
         diagnostics = [self.outputs[position] for position in sorted(positions)]
         requests = {
-            request: value.request if isinstance(value, WithAttributes) else value
+            request: self._expression(value)
             for output in diagnostics
             if isinstance(output, Diagnostics)
             for request, value in output.requests.items()
@@ -159,23 +156,62 @@ class Outputs:
         intervals = ", ".join(f"{output.interval:g}" for output in diagnostics)
         return Plan(requests, mesh, name=f"diagnostics every {intervals}", timed=timed)
 
-    def _attributes(self, mesh: Mesh) -> dict[str, dict[str, npt.NDArray[Any]]]:
-        expressions = {
-            f"{request}/{attribute}": expression
+    def _attributes(self, mesh: Mesh) -> dict[str, dict[str, Any]]:
+        requests = {
+            name: self._request(value, mesh)
             for output in self.outputs
             if isinstance(output, Diagnostics)
-            for request, value in output.requests.items()
-            if isinstance(value, WithAttributes)
-            for attribute, expression in value.attributes.items()
+            for name, value in output.requests.items()
         }
-        if not expressions:
-            return {}
-        results = Plan(expressions, mesh, name="attributes").evaluate({})
-        attributes: dict[str, dict[str, npt.NDArray[Any]]] = {}
-        for key, result in results.items():
-            request, attribute = key.split("/")
-            attributes.setdefault(request, {})[attribute] = result.cpu().numpy()
-        return attributes
+        expressions: dict[str, Expression] = {
+            f"{name}/coordinate/{coordinate.name}": coordinate.values
+            for name, request in requests.items()
+            for coordinate in request.coordinates
+            if isinstance(coordinate.values, Expression)
+        }
+        expressions |= {
+            f"{name}/{attribute}": expression
+            for name, request in requests.items()
+            for attribute, expression in request.attributes.items()
+        }
+        results = (
+            Plan(expressions, mesh, name="attributes").evaluate({})
+            if expressions
+            else {}
+        )
+        values = {key: result.cpu().numpy() for key, result in results.items()}
+        return {
+            name: dataset_attributes(
+                request.label,
+                [
+                    (
+                        coordinate.name,
+                        coordinate.label,
+                        values[f"{name}/coordinate/{coordinate.name}"]
+                        if isinstance(coordinate.values, Expression)
+                        else coordinate.values,
+                    )
+                    for coordinate in request.coordinates
+                ],
+            )
+            | {
+                attribute: values[f"{name}/{attribute}"]
+                for attribute in request.attributes
+            }
+            for name, request in requests.items()
+        }
+
+    @staticmethod
+    def _request(value: Request | Diagnostic, mesh: Mesh) -> Request:
+        if isinstance(value, Diagnostic):
+            return Request(value, value.label(), value.coordinates(mesh))
+        return value
+
+    @staticmethod
+    def _expression(value: Request | Diagnostic) -> Expression:
+        if isinstance(value, Request):
+            return value.expression
+        return value
 
 
 class OutputWriter:
@@ -187,7 +223,7 @@ class OutputWriter:
         mesh: Mesh,
         outputs: Sequence[Output],
         plans: Mapping[frozenset[int], Plan],
-        attributes: Mapping[str, Mapping[str, npt.NDArray[Any]]],
+        attributes: Mapping[str, Mapping[str, Any]],
     ) -> None:
         self._path = path
         self._mesh = mesh
@@ -214,7 +250,7 @@ class OutputWriter:
                     folder = snapshot_path(self._path, later)
                     shutil.rmtree(folder)
                     logger.info(f"deleted snapshot {folder}")
-            append_resume(self._path / RUN_INFO_NAME, code_commit(), time)
+            append_resume(self._path / INFO_NAME, code_commit(), time)
         self._index = index + 1
 
     def write(
@@ -282,7 +318,7 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
     paths = list(paths)
     for path in paths:
         check_name("gathered dataset", path)
-    if name in (RUN_INFO_NAME, TIME_STATISTICS_NAME):
+    if name == INFO_NAME:
         raise ValueError(f"time series name {name!r} clashes with another output file")
     times: list[float] = []
     steps: list[int] = []

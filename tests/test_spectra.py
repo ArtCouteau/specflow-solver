@@ -314,14 +314,14 @@ def test_the_reynolds_stresses_have_the_energies_as_their_trace(
 
     results = Plan(requests, mesh, name="reynolds stresses").evaluate({})
 
-    stress_trace = torch.diagonal(results["stress"], dim1=0, dim2=1).sum(-1)
+    stress_trace = results["stress"][:dimension].sum(0)
     torch.testing.assert_close(
         stress_trace, 2 * results["fluctuation"], rtol=TOLERANCE, atol=0
     )
-    spectrum_trace = torch.diagonal(results["stress_spectrum"], dim1=0, dim2=1)
+    spectrum_trace = results["stress_spectrum"][:dimension].sum(0)
     assert results["spectrum"][0] > 0
     torch.testing.assert_close(
-        spectrum_trace.sum(-1),
+        spectrum_trace,
         2 * results["spectrum"],
         rtol=TOLERANCE,
         atol=TOLERANCE,

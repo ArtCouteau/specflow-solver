@@ -7,6 +7,7 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
+from specflow.graph.requests import Diagnostic
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Diagnostics, Outputs, gather
@@ -34,7 +35,7 @@ def make_mesh() -> Mesh:
     return Mesh(POINTS, LENGTH, 1)
 
 
-def energy_requests(velocity: Expression) -> dict[str, Expression]:
+def energy_requests(velocity: Expression) -> dict[str, Diagnostic]:
     return {
         "energy": KineticEnergy(velocity),
         "spectrum": EnergySpectrum(velocity),
@@ -143,7 +144,7 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     torch.testing.assert_close(spectrum, expected, rtol=0, atol=1e-14)
     with (
         h5py.File(statistic, "r") as statistics,
-        h5py.File(tmp_path / "run" / "run_info.h5", "r") as run_info,
+        h5py.File(tmp_path / "run" / "info.h5", "r") as run_info,
     ):
         for name, value in run_info["mesh"].attrs.items():
             assert statistics.attrs[name] == value

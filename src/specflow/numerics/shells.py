@@ -11,6 +11,7 @@ from specflow.graph.expressions import (
     Expression,
     Operation,
 )
+from specflow.graph.requests import Coordinate
 from specflow.mesh import Mesh
 
 
@@ -114,6 +115,9 @@ class ShellWavenumbers(Operation):
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
         return _centres(mesh)
+
+
+WAVENUMBER = Coordinate("wavenumber", r"$\kappa$", ShellWavenumbers())
 
 
 @dataclass(frozen=True)

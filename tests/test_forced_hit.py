@@ -8,9 +8,8 @@ import torch
 from output_files import assert_same_output
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression
-from specflow.graph.with_attributes import WithAttributes
 from specflow.graph.plan import evaluate
+from specflow.graph.requests import Request
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
@@ -18,7 +17,6 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import ShellIntegral, ShellWavenumbers
 from specflow.numerics.spectral import Project, band_edge
 from specflow.outputs import (
-    TIME_STATISTICS_NAME,
     Diagnostics,
     Outputs,
     Restart,
@@ -28,8 +26,8 @@ from specflow.physics import flows
 from specflow.physics.spectra import BudgetSpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.processing.time_series import TIME_SERIES
-from specflow.request_sets import energetics, planes, spectra
-from specflow.run_info import RUN_INFO_NAME, RunInfo
+from specflow.request_sets import Requests, energetics, planes, spectra
+from specflow.run_info import INFO_NAME, RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import read_dataset, snapshot_indices, snapshot_path
 from specflow.terms import (
@@ -95,11 +93,12 @@ def run(points: int, output: Path, end: float, resume: int | None = None) -> Non
             ("forcing", forcing),
         )
     }
-    series: dict[str, Expression | WithAttributes] = {
+    series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **spectra(velocity, contributions),
-        "injection_rate": ShellIntegral(
-            BudgetSpectrum(velocity, contributions["forcing"])
+        "injection_rate": Request(
+            ShellIntegral(BudgetSpectrum(velocity, contributions["forcing"])),
+            r"$\varepsilon_\mathrm{inj}$",
         ),
     }
     outputs = Outputs(
@@ -119,7 +118,7 @@ def run(points: int, output: Path, end: float, resume: int | None = None) -> Non
 
 
 def resumes(output: Path) -> int:
-    with h5py.File(output / RUN_INFO_NAME, "r") as run_info:
+    with h5py.File(output / INFO_NAME, "r") as run_info:
         return read_dataset(run_info, "resumes/time").shape[0]
 
 
@@ -142,7 +141,7 @@ def test_resume_continues_an_interrupted_run_to_the_same_output(
 
 def test_the_forced_flow_balances_injection_and_dissipation(tmp_path: Path) -> None:
     run(BALANCE_POINTS, tmp_path, BALANCE_END)
-    path = tmp_path / TIME_STATISTICS_NAME
+    path = tmp_path / "forced_hit_statistics.h5"
     window_statistic(
         tmp_path,
         time_series=TIME_SERIES,

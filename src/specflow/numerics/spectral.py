@@ -21,7 +21,7 @@ from specflow.graph.expressions import (
     StructuralOperation,
     total,
 )
-from specflow.graph.with_attributes import WithAttributes
+from specflow.graph.requests import Coordinate, Request, component_coordinate
 from specflow.mesh import Mesh
 from specflow.numerics.components import (
     Cross2D,
@@ -30,6 +30,7 @@ from specflow.numerics.components import (
 )
 from specflow.numerics.elementwise import Exp, SafeReciprocal
 from specflow.numerics.geometry import (
+    AxisPositions,
     IntegerWavenumbers,
     Wavenumbers,
     WavenumbersSquared,
@@ -230,10 +231,26 @@ class Plane(ComponentwiseReduction):
         return mesh.dimension - 1
 
 
-def plane(field_physical: Expression, axis: int = -1, index: int = 0) -> WithAttributes:
-    """Return the ``Plane`` of a field with attributes ``axis`` and ``index``."""
-    return WithAttributes(
+def plane(
+    field_physical: Expression,
+    label: str,
+    vector: bool = False,
+    axis: int = -1,
+    index: int = 0,
+) -> Request:
+    """Return the ``Plane`` of a 3D field, with attributes ``axis`` and ``index``."""
+    held = axis % 3
+    coordinates = [
+        Coordinate(name, f"${name}$", AxisPositions())
+        for direction, name in enumerate("xyz")
+        if direction != held
+    ]
+    if vector:
+        coordinates.insert(0, component_coordinate(3))
+    return Request(
         Plane(field_physical, axis, index),
+        label,
+        coordinates,
         {
             "axis": Capture("axis", torch.tensor(axis)),
             "index": Capture("index", torch.tensor(index)),
