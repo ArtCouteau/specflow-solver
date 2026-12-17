@@ -19,7 +19,7 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.elementwise import SquaredNormScalar
 from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 from specflow.numerics.spectral import Gradient, Project, SphericalMask
-from specflow.outputs import Outputs, TimeSeries
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
 from specflow.physics.rheology import (
@@ -44,7 +44,6 @@ LENGTH = 2 * math.pi
 REYNOLDS = 1250
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
-SNAPSHOT_INTERVAL = 5.0
 REQUESTS_INTERVAL = 0.02
 PLANES_INTERVAL = 0.1
 END = 20.0
@@ -104,11 +103,10 @@ def a_priori_requests(velocity: Expression, points: int) -> Requests:
 
 
 def main() -> None:
-    """Run the vortex on $N^3$ points, or resume it from its latest snapshot."""
+    """Run the vortex on $N^3$ points, then gather its time series."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--resume", action="store_true")
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"taylor_green_3d_{points}")
@@ -148,9 +146,9 @@ def main() -> None:
         ),
         **a_priori_requests(velocity, points),
     }
+    velocity_planes = planes(velocity, viscosity)
     outputs = Outputs(
         output,
-        SNAPSHOT_INTERVAL,
         RunInfo(
             {
                 "equation": {
@@ -165,16 +163,15 @@ def main() -> None:
                 },
             }
         ),
-        {
-            "time_series": TimeSeries(series, REQUESTS_INTERVAL),
-            "planes": TimeSeries(planes(velocity, viscosity), PLANES_INTERVAL),
-        },
+        [
+            Diagnostics(series, REQUESTS_INTERVAL),
+            Diagnostics(velocity_planes, PLANES_INTERVAL),
+        ],
     )
-    if arguments.resume:
-        simulation.resume(END, outputs)
-    else:
-        initial = mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
-        simulation.run({VELOCITY: initial}, END, outputs)
+    initial = mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
+    simulation.run({VELOCITY: initial}, END, outputs)
+    gather(output, "time_series.h5", series)
+    gather(output, "planes.h5", velocity_planes)
     logger.info(f"finished at t = {END}")
 
 

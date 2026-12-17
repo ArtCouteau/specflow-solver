@@ -17,8 +17,9 @@ from specflow.integrators import (
 )
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.spectral import Project, SphericalMask
-from specflow.outputs import Outputs, TimeSeries
+from specflow.numerics.distributions import histogram
+from specflow.numerics.spectral import Project, SphericalMask, ToPhysical
+from specflow.outputs import Diagnostics, Outputs, Restart, gather
 from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
@@ -27,7 +28,7 @@ from specflow.graph.plan import evaluate
 from specflow.physics.kinematics import CFLNumber, StrainRateTensorPhysical
 from specflow.physics.rheology import CarreauViscosityPhysical
 from specflow.simulation import Simulation
-from specflow.snapshots import Snapshot, load_snapshot
+from specflow.snapshots import Snapshot, snapshot_paths, snapshots
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
@@ -43,7 +44,7 @@ TARGET = 0.45
 DIFFUSION_TARGET = 0.1
 INITIAL = 1e-3
 INTERVAL = 0.25
-INTERVALS = {"energies": 0.1, "enstrophies": 0.15}
+INTERVALS = (0.1, 0.15)
 
 
 def make_mesh() -> Mesh:
@@ -79,8 +80,12 @@ def cfl_number(mesh: Mesh, snapshot: Snapshot) -> float:
     return snapshot.time_step * speed / mesh.spacing
 
 
-def snapshots(mesh: Mesh, directory: Path) -> list[Snapshot]:
-    return [load_snapshot(p, mesh) for p in sorted(directory.glob("snapshot_*.h5"))]
+def restarts(mesh: Mesh, directory: Path) -> list[Snapshot]:
+    return list(snapshots(directory, mesh))
+
+
+def restart_outputs(directory: Path) -> Outputs:
+    return Outputs(directory, RunInfo({}), [Restart(INTERVAL)])
 
 
 def test_the_cfl_number_reaches_its_target(
@@ -95,7 +100,7 @@ def test_the_cfl_number_reaches_its_target(
         simulation.run(
             taylor_green_with_mean_flow(mesh),
             1,
-            Outputs(tmp_path, INTERVAL, RunInfo({})),
+            restart_outputs(tmp_path),
         )
         with_outputs = progress_lines(caplog)
         caplog.clear()
@@ -104,7 +109,7 @@ def test_the_cfl_number_reaches_its_target(
         bare.run(taylor_green_with_mean_flow(mesh), 1)
         without_outputs = progress_lines(caplog)
 
-    written = snapshots(mesh, tmp_path)
+    written = restarts(mesh, tmp_path)
     steps = written[-1].step
     assert len(with_outputs) == len(without_outputs) == steps // 3
     assert written[0].time_step == INITIAL
@@ -125,13 +130,14 @@ def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
     simulation = make_simulation(mesh, integrator)
     cfl = CFLNumber(simulation.state[VELOCITY], integrator.proposed_time_step)
     outputs = Outputs(
-        tmp_path, INTERVAL, RunInfo({}), {"cfl": TimeSeries({"cfl": cfl}, INTERVAL)}
+        tmp_path, RunInfo({}), [Diagnostics({"cfl": cfl}, INTERVAL), Restart(INTERVAL)]
     )
 
     simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
+    gather(tmp_path, "cfl.h5", ["cfl"])
 
     recorded = read_dataset(tmp_path / "cfl.h5", "cfl")
-    expected = [cfl_number(mesh, snapshot) for snapshot in snapshots(mesh, tmp_path)]
+    expected = [cfl_number(mesh, snapshot) for snapshot in restarts(mesh, tmp_path)]
     torch.testing.assert_close(
         recorded, torch.tensor(expected, dtype=torch.float64), rtol=1e-12, atol=0
     )
@@ -144,32 +150,72 @@ def read_dataset(path: Path, name: str) -> torch.Tensor:
         return torch.as_tensor(dataset[()])
 
 
-def test_each_time_series_lands_on_the_multiples_of_its_interval(
-    tmp_path: Path,
+def test_each_output_lands_on_the_multiples_of_its_interval(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     mesh = make_mesh()
     simulation = make_simulation(mesh)
     velocity = simulation.state[VELOCITY]
-    time_series = {
-        "energies": TimeSeries(
-            {"kinetic_energy": KineticEnergy(velocity)}, INTERVALS["energies"]
-        ),
-        "enstrophies": TimeSeries(
-            {"enstrophy": Enstrophy(velocity)}, INTERVALS["enstrophies"]
-        ),
+    energies = {
+        "kinetic_energy": KineticEnergy(velocity),
+        "velocity_counts": histogram(ToPhysical(velocity), 2.0, 4),
     }
-    outputs = Outputs(tmp_path, INTERVAL, RunInfo({}), time_series)
+    outputs = Outputs(
+        tmp_path,
+        RunInfo({}),
+        [
+            Diagnostics(energies, INTERVALS[0]),
+            Diagnostics({"enstrophy": Enstrophy(velocity)}, INTERVALS[1]),
+            Restart(INTERVAL),
+        ],
+    )
 
     simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
 
-    rows = {"energies": 11, "enstrophies": 7}
-    for name, interval in INTERVALS.items():
+    assert len(snapshot_paths(tmp_path)) == 15
+    restart_times = [snapshot.time for snapshot in restarts(mesh, tmp_path)]
+    assert restart_times == pytest.approx([0, 0.25, 0.5, 0.75, 1], abs=1e-12)
+    with pytest.raises(FileExistsError):
+        simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
+    files = {
+        "energies": ["kinetic_energy", "velocity_counts"],
+        "enstrophies": ["enstrophy"],
+    }
+    for (name, paths), interval, rows in zip(files.items(), INTERVALS, (11, 7)):
+        gather(tmp_path, f"{name}.h5", paths)
         times = read_dataset(tmp_path / f"{name}.h5", "time")
         expected = torch.arange(len(times), dtype=torch.float64) * interval
-        assert len(times) == rows[name]
+        assert len(times) == rows
         torch.testing.assert_close(
             times, expected, rtol=0, atol=LANDING_TOLERANCE * interval
         )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="specflow.outputs"):
+        gather(tmp_path, "both.h5", ["kinetic_energy", "velocity_counts", "enstrophy"])
+    both = read_dataset(tmp_path / "both.h5", "time")
+    torch.testing.assert_close(
+        both, torch.tensor([0, 0.3, 0.6, 0.9], dtype=torch.float64), rtol=0, atol=1e-10
+    )
+    assert len(caplog.records) == 11
+    with h5py.File(tmp_path / "both.h5", "r") as series:
+        edges = series["velocity_counts"].attrs["edges"]
+    torch.testing.assert_close(
+        torch.as_tensor(edges), torch.linspace(-2.0, 2.0, 5, dtype=torch.float64)
+    )
+
+
+def test_a_non_finite_diagnostic_stops_the_run_at_its_first_output_time(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh()
+    simulation = make_simulation(mesh)
+    blowing = {"blowing_up": 1.0 / (simulation.state["time"] - 2 * INTERVALS[0])}
+    outputs = Outputs(tmp_path, RunInfo({}), [Diagnostics(blowing, INTERVALS[0])])
+
+    with pytest.raises(FloatingPointError, match="blowing_up"):
+        simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
+
+    assert [folder.name for folder in snapshot_paths(tmp_path)] == ["000000", "000001"]
 
 
 def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> None:
@@ -185,11 +231,9 @@ def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> No
     equation = Equation(VELOCITY, terms, projection=Project)
     simulation = Simulation(mesh, [equation], integrator)
 
-    simulation.run(
-        taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL, RunInfo({}))
-    )
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, restart_outputs(tmp_path))
 
-    written = snapshots(mesh, tmp_path)
+    written = restarts(mesh, tmp_path)
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         number = snapshot.time_step * VISCOSITY / mesh.spacing**2
@@ -225,10 +269,10 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     simulation.run(
         taylor_green_with_mean_flow(mesh),
         INTERVAL,
-        Outputs(tmp_path, INTERVAL, RunInfo({})),
+        restart_outputs(tmp_path),
     )
 
-    written = snapshots(mesh, tmp_path)
+    written = restarts(mesh, tmp_path)
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         strain_physical = StrainRateTensorPhysical(

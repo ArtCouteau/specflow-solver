@@ -18,7 +18,7 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import ShellWavenumbers
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
-from specflow.outputs import Outputs, TimeSeries
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.request_sets import Requests, energetics, scales, spectra, time_stepping
 from specflow.run_info import RunInfo
@@ -48,7 +48,6 @@ CFL_TARGET = 0.5
 DIFFUSION_TARGET = 0.5
 SMAGORINSKY_COEFFICIENT = 0.17
 INITIAL_TIME_STEP = 1e-3
-SNAPSHOT_INTERVAL = 50 * TIME_UNIT
 REQUESTS_INTERVAL = TIME_UNIT
 INITIAL_WAVENUMBERS = (
     0.20,
@@ -115,11 +114,10 @@ def initial_spectrum(mesh: Mesh) -> torch.Tensor:
 
 
 def main() -> None:
-    """Run the decay on $N^3$ points, or resume it from its latest snapshot."""
+    """Run the decay on $N^3$ points, then gather its time series."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--resume", action="store_true")
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"decaying_hit_smagorinsky_{points}")
@@ -186,18 +184,13 @@ def main() -> None:
     }
     outputs = Outputs(
         output,
-        SNAPSHOT_INTERVAL,
         RunInfo(parameters),
-        {"time_series": TimeSeries(series, REQUESTS_INTERVAL)},
+        [Diagnostics(series, REQUESTS_INTERVAL)],
     )
-    if arguments.resume:
-        simulation.resume(END, outputs)
-    else:
-        generator = torch.Generator().manual_seed(VELOCITY_SEED)
-        initial = flows.random_velocity_spectral(
-            mesh, initial_spectrum(mesh), generator
-        )
-        simulation.run({VELOCITY: initial}, END, outputs, START)
+    generator = torch.Generator().manual_seed(VELOCITY_SEED)
+    initial = flows.random_velocity_spectral(mesh, initial_spectrum(mesh), generator)
+    simulation.run({VELOCITY: initial}, END, outputs, START)
+    gather(output, "time_series.h5", series)
     logger.info(f"finished at t = {END:.6g} s")
 
 

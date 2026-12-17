@@ -14,9 +14,8 @@ from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, OutputWriter
-from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
-from specflow.snapshots import Snapshot
+from specflow.outputs import Output, Outputs, OutputWriter, Restart
+from specflow.physics.stochastic import stochastic_processes_read_by
 
 logger = logging.getLogger(__name__)
 
@@ -24,8 +23,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class _Stop:
     time: float
-    snapshot: bool
-    samples: frozenset[str]
+    due: frozenset[int]
 
 
 @dataclass
@@ -33,7 +31,6 @@ class _StartingPoint:
     values: dict[str, torch.Tensor]
     time: float
     step: int
-    snapshot: Snapshot | None
 
     def release(self) -> dict[str, torch.Tensor]:
         """Return the values and stop holding them."""
@@ -88,24 +85,10 @@ class Simulation:
     ) -> dict[str, torch.Tensor]:
         """Integrate from ``start`` to ``end``, holding no given tensor after a step."""
         Simulation._check_end(start, end)
-        point = _StartingPoint(self.state.populate(initial, start), start, 0, None)
+        point = _StartingPoint(self.state.populate(initial, start), start, 0)
         del initial
         self._check_values(point.values)
         return self._integrate(point, end, outputs)
-
-    def resume(self, end: float, outputs: Outputs) -> dict[str, torch.Tensor]:
-        """Integrate from the latest snapshot of ``outputs`` to ``end``.
-
-        The variables, the stochastic processes and the step count are restored
-        from that snapshot, and so is the proposed time step if the integrator
-        has limiters. Return the values at ``end``.
-        """
-        snapshot = outputs.latest_snapshot(self.mesh)
-        Simulation._check_end(snapshot.time, end)
-        values = snapshot.values(self.state)
-        self._check_values(values)
-        start = _StartingPoint(values, snapshot.time, snapshot.step, snapshot)
-        return self._integrate(start, end, outputs)
 
     def _check_variables(self) -> tuple[str, ...]:
         variables: list[str] = []
@@ -157,45 +140,25 @@ class Simulation:
         self, start: _StartingPoint, end: float, outputs: Outputs | None
     ) -> dict[str, torch.Tensor]:
         integrator = self.integrator
-        snapshot = start.snapshot
-        resumed = snapshot is not None
         values = start.release()
         time, step = start.time, start.step
         run_start = clock.perf_counter()
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
-        stops = [_Stop(end, False, frozenset())]
+        stops = [_Stop(end, frozenset())]
         if outputs is not None:
-            intervals = {
-                name: series.interval for name, series in outputs.time_series.items()
-            }
-            stops = Simulation._stops(
-                time, end, outputs.snapshot_interval, intervals, resumed
-            )
-            due = {stop.samples for stop in stops}
-            writer = outputs.open(self.mesh, due, values, resumed, timed=self.timed)
+            stops = Simulation._stops(time, end, outputs.outputs)
+            due = {stop.due for stop in stops}
+            writer = outputs.open(self.mesh, due, values, timed=self.timed)
         try:
             captures = integrator.captures
             if writer is not None:
                 captures |= writer.captures
             processes = stochastic_processes_read_by(captures)
-            if snapshot is None:
-                for process in processes:
-                    process.start()
-            else:
-                check_keys(
-                    snapshot.stochastic_processes.keys(),
-                    {process.name for process in processes},
-                    "the latest snapshot",
-                    "stochastic processes",
-                )
-                snapshot.resume_processes(processes)
-                if writer is not None:
-                    writer.resume(values)
+            for process in processes:
+                process.start()
             with Simulation._naming_step(step):
-                integrator.start(
-                    values, None if snapshot is None else snapshot.time_step
-                )
+                integrator.start(values, None)
             wall_start, step_start = clock.perf_counter(), step
             for stop in stops:
                 while time < stop.time:
@@ -217,17 +180,15 @@ class Simulation:
                             step, time, (wall - wall_start) / (step - step_start)
                         )
                         wall_start, step_start = wall, step
-                if writer is not None and stop.samples:
-                    writer.sample(stop.samples, values, time, step)
-                if writer is not None and stop.snapshot:
-                    proposed = integrator.time_step
-                    saved = {process.name: process.saved for process in processes}
+                if writer is not None:
                     writer.write(
+                        stop.due,
+                        values,
                         {name: values[name] for name in self.state.variables},
-                        saved,
+                        {process.name: process.saved for process in processes},
                         time,
                         step,
-                        proposed,
+                        integrator.time_step,
                     )
         finally:
             if self.timed:
@@ -294,47 +255,32 @@ class Simulation:
             raise ValueError(f"end {end} is before {time:g}")
 
     @staticmethod
-    def _stops(
-        time: float,
-        end: float,
-        snapshot_interval: float,
-        intervals: Mapping[str, float],
-        resumed: bool,
-    ) -> list[_Stop]:
-        tolerance = LANDING_TOLERANCE * min([snapshot_interval, *intervals.values()])
+    def _stops(time: float, end: float, outputs: Sequence[Output]) -> list[_Stop]:
+        intervals = [output.interval for output in outputs]
+        positions = range(len(outputs))
+        tolerance = LANDING_TOLERANCE * min(intervals, default=math.inf)
         stops = [
-            _Stop(output_time, True, frozenset())
+            _Stop(output_time, frozenset({position}))
+            for position in positions
             for output_time in Simulation._output_times(
-                time, end, snapshot_interval, tolerance
+                time, end, intervals[position], tolerance
             )
         ]
-        for name, interval in intervals.items():
-            stops += [
-                _Stop(output_time, False, frozenset({name}))
-                for output_time in Simulation._output_times(
-                    time, end, interval, tolerance
-                )
-            ]
         stops.sort(key=lambda stop: stop.time)
-        merged: list[_Stop] = []
-        if not resumed:
-            merged.append(_Stop(time, True, frozenset(intervals)))
+        merged = [_Stop(time, frozenset(positions))]
         for stop in stops:
-            if merged and stop.time - merged[-1].time <= tolerance:
+            if stop.time - merged[-1].time <= tolerance:
                 last = merged.pop()
-                stop = _Stop(
-                    last.time,
-                    last.snapshot or stop.snapshot,
-                    last.samples | stop.samples,
-                )
+                stop = _Stop(last.time, last.due | stop.due)
             merged.append(stop)
         if end > time:
-            samples = frozenset(
-                name
-                for name, interval in intervals.items()
-                if Simulation._is_output_time(end, interval, tolerance)
+            due = frozenset(
+                position
+                for position in positions
+                if isinstance(outputs[position], Restart)
+                or Simulation._is_output_time(end, intervals[position], tolerance)
             )
-            merged.append(_Stop(end, True, samples))
+            merged.append(_Stop(end, due))
         return merged
 
     @staticmethod
