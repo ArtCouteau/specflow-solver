@@ -15,7 +15,8 @@ from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Output, Outputs, OutputWriter, Restart
-from specflow.physics.stochastic import stochastic_processes_read_by
+from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
+from specflow.snapshots import Snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -26,11 +27,18 @@ class _Stop:
     due: frozenset[int]
 
 
+@dataclass(frozen=True)
+class _Resumed:
+    index: int
+    snapshot: Snapshot
+
+
 @dataclass
 class _StartingPoint:
     values: dict[str, torch.Tensor]
     time: float
     step: int
+    resumed: _Resumed | None
 
     def release(self) -> dict[str, torch.Tensor]:
         """Return the values and stop holding them."""
@@ -85,9 +93,22 @@ class Simulation:
     ) -> dict[str, torch.Tensor]:
         """Integrate from ``start`` to ``end``, holding no given tensor after a step."""
         Simulation._check_end(start, end)
-        point = _StartingPoint(self.state.populate(initial, start), start, 0)
+        point = _StartingPoint(self.state.populate(initial, start), start, 0, None)
         del initial
         self._check_values(point.values)
+        return self._integrate(point, end, outputs)
+
+    def resume(
+        self, index: int, end: float, outputs: Outputs
+    ) -> dict[str, torch.Tensor]:
+        """Integrate from the restart of a snapshot to ``end``, deleting later ones."""
+        snapshot = outputs.snapshot(index, self.mesh)
+        Simulation._check_end(snapshot.time, end)
+        values = snapshot.values(self.state)
+        self._check_values(values)
+        point = _StartingPoint(
+            values, snapshot.time, snapshot.step, _Resumed(index, snapshot)
+        )
         return self._integrate(point, end, outputs)
 
     def _check_variables(self) -> tuple[str, ...]:
@@ -142,23 +163,40 @@ class Simulation:
         integrator = self.integrator
         values = start.release()
         time, step = start.time, start.step
+        restart = start.resumed
         run_start = clock.perf_counter()
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
         stops = [_Stop(end, frozenset())]
         if outputs is not None:
-            stops = Simulation._stops(time, end, outputs.outputs)
+            resumed = restart is not None
+            stops = Simulation._stops(time, end, outputs.outputs, resumed)
             due = {stop.due for stop in stops}
-            writer = outputs.open(self.mesh, due, values, timed=self.timed)
+            writer = outputs.open(
+                self.mesh, due, values, resumed=resumed, timed=self.timed
+            )
         try:
             captures = integrator.captures
             if writer is not None:
                 captures |= writer.captures
             processes = stochastic_processes_read_by(captures)
-            for process in processes:
-                process.start()
+            if restart is None:
+                for process in processes:
+                    process.start()
+            else:
+                check_keys(
+                    restart.snapshot.stochastic_processes.keys(),
+                    {process.name for process in processes},
+                    f"snapshot {restart.index}",
+                    "stochastic processes",
+                )
+                restart.snapshot.resume_processes(processes)
             with Simulation._naming_step(step):
-                integrator.start(values, None)
+                integrator.start(
+                    values, None if restart is None else restart.snapshot.time_step
+                )
+            if writer is not None and restart is not None:
+                writer.resume(restart.index, time)
             wall_start, step_start = clock.perf_counter(), step
             for stop in stops:
                 while time < stop.time:
@@ -255,7 +293,9 @@ class Simulation:
             raise ValueError(f"end {end} is before {time:g}")
 
     @staticmethod
-    def _stops(time: float, end: float, outputs: Sequence[Output]) -> list[_Stop]:
+    def _stops(
+        time: float, end: float, outputs: Sequence[Output], resumed: bool
+    ) -> list[_Stop]:
         intervals = [output.interval for output in outputs]
         positions = range(len(outputs))
         tolerance = LANDING_TOLERANCE * min(intervals, default=math.inf)
@@ -267,7 +307,7 @@ class Simulation:
             )
         ]
         stops.sort(key=lambda stop: stop.time)
-        merged = [_Stop(time, frozenset(positions))]
+        merged = [_Stop(time, frozenset() if resumed else frozenset(positions))]
         for stop in stops:
             if stop.time - merged[-1].time <= tolerance:
                 last = merged.pop()
