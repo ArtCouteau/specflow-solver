@@ -5,11 +5,10 @@ import logging
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
 
 import h5py
 import numpy as np
@@ -18,7 +17,11 @@ import numpy.typing as npt
 from specflow.logs import configure_logging
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import band_edge
-from specflow.processing.export import EXPORT_NAME, add_to_export
+from specflow.processing.export import (
+    EXPORT_NAME,
+    add_to_export,
+    dataset_attributes,
+)
 from specflow.processing.time_series import (
     LANDING_TOLERANCE,
     TIME_SERIES,
@@ -569,18 +572,8 @@ def write_quantity(
 ) -> h5py.Dataset:
     """Write a dataset with its label and the coordinates the export attaches."""
     dataset = group.create_dataset(name, data=values)
-    dataset.attrs["label"] = label
-    if coordinates:
-        dataset.attrs["coordinate_names"] = strings(c[0] for c in coordinates)
-        dataset.attrs["coordinate_labels"] = strings(c[1] for c in coordinates)
-        for coordinate, _, coordinate_values in coordinates:
-            dataset.attrs[f"coordinate_values_{coordinate}"] = coordinate_values
+    dataset.attrs.update(dataset_attributes(label, coordinates))
     return dataset
-
-
-def strings(values: Iterable[str]) -> npt.NDArray[Any]:
-    """Return the strings as an HDF5 variable-length string array."""
-    return np.array(list(values), dtype=h5py.string_dtype())
 
 
 def write_validation(

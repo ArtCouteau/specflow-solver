@@ -17,6 +17,7 @@ from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
 from specflow.graph.requests import Diagnostic, Request
 from specflow.mesh import Mesh
+from specflow.processing.export import dataset_attributes
 from specflow.run_info import (
     INFO_NAME,
     RunInfo,
@@ -156,49 +157,61 @@ class Outputs:
         return Plan(requests, mesh, name=f"diagnostics every {intervals}", timed=timed)
 
     def _attributes(self, mesh: Mesh) -> dict[str, dict[str, Any]]:
-        expressions: dict[str, Expression] = {}
-        attributes: dict[str, dict[str, Any]] = {}
-        for output in self.outputs:
-            if not isinstance(output, Diagnostics):
-                continue
-            for name, value in output.requests.items():
-                if isinstance(value, Diagnostic):
-                    request = Request(value, value.label(), value.coordinates(mesh))
-                else:
-                    request = value
-                stored = attributes.setdefault(name, {})
-                stored["label"] = request.label
-                if request.coordinates:
-                    stored["coordinate_names"] = self._strings(
-                        coordinate.name for coordinate in request.coordinates
+        requests = {
+            name: self._request(value, mesh)
+            for output in self.outputs
+            if isinstance(output, Diagnostics)
+            for name, value in output.requests.items()
+        }
+        expressions: dict[str, Expression] = {
+            f"{name}/coordinate/{coordinate.name}": coordinate.values
+            for name, request in requests.items()
+            for coordinate in request.coordinates
+            if isinstance(coordinate.values, Expression)
+        }
+        expressions |= {
+            f"{name}/{attribute}": expression
+            for name, request in requests.items()
+            for attribute, expression in request.attributes.items()
+        }
+        results = (
+            Plan(expressions, mesh, name="attributes").evaluate({})
+            if expressions
+            else {}
+        )
+        values = {key: result.cpu().numpy() for key, result in results.items()}
+        return {
+            name: dataset_attributes(
+                request.label,
+                [
+                    (
+                        coordinate.name,
+                        coordinate.label,
+                        values[f"{name}/coordinate/{coordinate.name}"]
+                        if isinstance(coordinate.values, Expression)
+                        else coordinate.values,
                     )
-                    stored["coordinate_labels"] = self._strings(
-                        coordinate.label for coordinate in request.coordinates
-                    )
-                for coordinate in request.coordinates:
-                    key = f"coordinate_values_{coordinate.name}"
-                    if isinstance(coordinate.values, Expression):
-                        expressions[f"{name}/{key}"] = coordinate.values
-                    else:
-                        stored[key] = self._strings(coordinate.values)
-                for attribute, expression in request.attributes.items():
-                    expressions[f"{name}/{attribute}"] = expression
-        if expressions:
-            results = Plan(expressions, mesh, name="attributes").evaluate({})
-            for key, result in results.items():
-                name, attribute = key.split("/")
-                attributes.setdefault(name, {})[attribute] = result.cpu().numpy()
-        return attributes
+                    for coordinate in request.coordinates
+                ],
+            )
+            | {
+                attribute: values[f"{name}/{attribute}"]
+                for attribute in request.attributes
+            }
+            for name, request in requests.items()
+        }
+
+    @staticmethod
+    def _request(value: Request | Diagnostic, mesh: Mesh) -> Request:
+        if isinstance(value, Diagnostic):
+            return Request(value, value.label(), value.coordinates(mesh))
+        return value
 
     @staticmethod
     def _expression(value: Request | Diagnostic) -> Expression:
         if isinstance(value, Request):
             return value.expression
         return value
-
-    @staticmethod
-    def _strings(strings: Iterable[str]) -> npt.NDArray[Any]:
-        return np.array(list(strings), dtype=h5py.string_dtype())
 
 
 class OutputWriter:

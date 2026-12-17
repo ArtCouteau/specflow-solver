@@ -38,7 +38,7 @@ coordinate gets no dimension scale at all, and its axes read as ``phony_dim``s.
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -91,6 +91,21 @@ def export(directory: Path | str, names: Sequence[str]) -> None:
         file.attrs.update({"commit": commit, "export_version": EXPORT_VERSION})
         for name in (INFO_NAME, *names):
             _write_group(file, directory / name)
+
+
+def dataset_attributes(
+    label: str, coordinates: Sequence[tuple[str, str, npt.NDArray[Any] | Sequence[str]]]
+) -> dict[str, Any]:
+    """Return the attributes from which the export labels a dataset and its axes."""
+    attributes: dict[str, Any] = {"label": label}
+    if coordinates:
+        attributes[COORDINATE_NAMES] = _strings(name for name, _, _ in coordinates)
+        attributes[COORDINATE_LABELS] = _strings(label for _, label, _ in coordinates)
+    for name, _, values in coordinates:
+        attributes[COORDINATE_VALUES + name] = (
+            values if isinstance(values, np.ndarray) else _strings(values)
+        )
+    return attributes
 
 
 def add_to_export(directory: Path | str, name: str) -> None:
@@ -244,6 +259,10 @@ def _scale(
         )
         return None
     return scale
+
+
+def _strings(strings: Iterable[str]) -> npt.NDArray[Any]:
+    return np.array(list(strings), dtype=h5py.string_dtype())
 
 
 def _plain(values: npt.NDArray[Any]) -> list[Any]:
