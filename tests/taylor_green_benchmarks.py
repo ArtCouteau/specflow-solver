@@ -176,7 +176,7 @@ def run(benchmark: Benchmark, output: Path, end: float = END) -> None:
         **scales(velocity, viscosity, TwoThirdsRule.radius),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
-        **derivative_statistics(velocity),
+        **derivative_statistics(mesh, velocity),
     }
     if closure is not None and closure_term is not None:
         series[closure.dissipation_name] = closure_dissipation_rate(state, closure_term)

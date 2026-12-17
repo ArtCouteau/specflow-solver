@@ -3,10 +3,14 @@
 from collections.abc import Mapping
 
 from specflow.graph.expressions import Expression
-from specflow.graph.requests import Request
+from specflow.graph.requests import Request, component_coordinate
 from specflow.graph.with_attributes import WithAttributes
 from specflow.mesh import Mesh
-from specflow.numerics.distributions import RawMoments, StandardizedMoments, histogram
+from specflow.numerics.distributions import (
+    histogram,
+    raw_moments,
+    standardized_moments,
+)
 from specflow.numerics.shells import WAVENUMBER
 from specflow.numerics.spectral import ToPhysical, plane
 from specflow.physics.energetics import (
@@ -106,15 +110,27 @@ def spectra(velocity: Expression, contributions: Mapping[str, Expression]) -> Re
 
 
 def derivative_statistics(
-    velocity: Expression, bound: float = 20.0, bins: int = 200
+    mesh: Mesh, velocity: Expression, bound: float = 20.0, bins: int = 200
 ) -> Requests:
     """Return the moments of the longitudinal derivatives and their histogram."""
     derivatives_physical = LongitudinalDerivativesPhysical(velocity)
-    moments = RawMoments(derivatives_physical)
+    components = (component_coordinate(mesh.dimension),)
+    moments = raw_moments(
+        derivatives_physical, r"$\langle (\partial_i u_i)^p \rangle$", components
+    )
     return {
         "longitudinal_derivative_moments": moments,
-        "longitudinal_derivative_standardized_moments": StandardizedMoments(moments),
-        "longitudinal_derivative_counts": histogram(derivatives_physical, bound, bins),
+        "longitudinal_derivative_standardized_moments": standardized_moments(
+            moments.expression, r"$M_p(\partial_i u_i)$", components
+        ),
+        "longitudinal_derivative_counts": histogram(
+            derivatives_physical,
+            bound,
+            bins,
+            "longitudinal_derivative",
+            r"$\partial_i u_i$",
+            components,
+        ),
     }
 
 
@@ -122,10 +138,11 @@ def planes(velocity: Expression, viscosity: float) -> Requests:
     """Return the planes of the velocity, vorticity, dissipation and enstrophy."""
     vorticity_physical = ToPhysical(VorticitySpectral(velocity))
     strain_physical = StrainRateTensorPhysical(velocity)
-    fields: dict[str, Expression] = {
-        "velocity": ToPhysical(velocity),
-        "vorticity": vorticity_physical,
-        "dissipation": DissipationPhysical(strain_physical, viscosity),
-        "enstrophy": EnstrophyPhysical(vorticity_physical),
+    return {
+        "velocity_plane": plane(ToPhysical(velocity), "$u_i$", vector=True),
+        "vorticity_plane": plane(vorticity_physical, r"$\omega_i$", vector=True),
+        "dissipation_plane": plane(
+            DissipationPhysical(strain_physical, viscosity), r"$\varepsilon$"
+        ),
+        "enstrophy_plane": plane(EnstrophyPhysical(vorticity_physical), r"$\Omega$"),
     }
-    return {f"{name}_plane": plane(field) for name, field in fields.items()}

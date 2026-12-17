@@ -25,6 +25,7 @@ from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
+from specflow.graph.requests import component_coordinate
 from specflow.physics.kinematics import CFLNumber, StrainRateTensorPhysical
 from specflow.physics.rheology import CarreauViscosityPhysical
 from specflow.simulation import Simulation
@@ -158,7 +159,14 @@ def test_each_output_lands_on_the_multiples_of_its_interval(
     velocity = simulation.state[VELOCITY]
     energies = {
         "kinetic_energy": KineticEnergy(velocity),
-        "velocity_counts": histogram(ToPhysical(velocity), 2.0, 4),
+        "velocity_counts": histogram(
+            ToPhysical(velocity),
+            2.0,
+            4,
+            "velocity",
+            "$u_i$",
+            (component_coordinate(2),),
+        ),
     }
     outputs = Outputs(
         tmp_path,

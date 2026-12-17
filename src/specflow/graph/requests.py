@@ -22,6 +22,11 @@ class Coordinate:
     values: Expression | tuple[str, ...]
 
 
+def component_coordinate(dimension: int) -> Coordinate:
+    """Return the coordinate of the directions of a vector of this dimension."""
+    return Coordinate("component", "$i$", ("x", "y", "z")[:dimension])
+
+
 @dataclass(frozen=True)
 class Request:
     """An expression, its label, its coordinates in axis order and its attributes."""

@@ -5,7 +5,7 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Geometry
+from specflow.graph.expressions import Geometry, Operation
 from specflow.mesh import Mesh
 
 
@@ -43,6 +43,16 @@ class Coordinates(Geometry):
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
         return mesh.coordinates()
+
+
+@dataclass(frozen=True)
+class AxisPositions(Operation):
+    """The positions of the mesh points along any spatial axis, over the whole mesh."""
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        positions = torch.arange(mesh.points, dtype=mesh.dtype, device=mesh.device)
+        return positions.mul_(mesh.spacing)
 
 
 @dataclass(frozen=True)

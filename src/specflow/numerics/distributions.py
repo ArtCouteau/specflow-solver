@@ -1,5 +1,6 @@
 """Moments and histograms of fields in physical space, and what is formed from them."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import override
 
@@ -10,7 +11,7 @@ from specflow.graph.expressions import (
     Expression,
     Operation,
 )
-from specflow.graph.with_attributes import WithAttributes
+from specflow.graph.requests import Coordinate, Request
 from specflow.mesh import Mesh
 
 
@@ -51,6 +52,20 @@ class HistogramEdges(Operation):
 
 
 @dataclass(frozen=True)
+class HistogramCentres(Operation):
+    """The centres of the bins of ``Histogram``, its two outer bins one width beyond."""
+
+    bound: float
+    bins: int
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        edges = _edges(mesh, self.bound, self.bins)
+        width = edges[1] - edges[0]
+        return torch.cat([edges[:1] - width, edges]) + width / 2
+
+
+@dataclass(frozen=True)
 class Histogram(ComponentwiseReduction):
     """The integer counts of a field over the bins of ``HistogramEdges``."""
 
@@ -72,11 +87,56 @@ class Histogram(ComponentwiseReduction):
         return 1
 
 
-def histogram(field_physical: Expression, bound: float, bins: int) -> WithAttributes:
-    """Return the counts of ``Histogram``, with their ``edges`` as attributes."""
-    return WithAttributes(
+def histogram(
+    field_physical: Expression,
+    bound: float,
+    bins: int,
+    name: str,
+    label: str,
+    components: Sequence[Coordinate] = (),
+) -> Request:
+    """Return the counts of ``Histogram`` over the bin centres named ``name``."""
+    return Request(
         Histogram(field_physical, bound, bins),
+        r"$N$",
+        (*components, Coordinate(name, label, HistogramCentres(bound, bins))),
         {"edges": HistogramEdges(bound, bins)},
+    )
+
+
+@dataclass(frozen=True)
+class MomentOrders(Operation):
+    """The orders 1 to ``order`` of moments."""
+
+    order: int
+
+    @override
+    def compute(self, mesh: Mesh) -> torch.Tensor:
+        return torch.arange(1, self.order + 1, dtype=mesh.dtype, device=mesh.device)
+
+
+def raw_moments(
+    field_physical: Expression,
+    label: str,
+    components: Sequence[Coordinate] = (),
+    order: int = 4,
+) -> Request:
+    """Return the ``RawMoments`` of a field over its orders and components."""
+    return Request(
+        RawMoments(field_physical, order),
+        label,
+        (Coordinate("order", "$p$", MomentOrders(order)), *components),
+    )
+
+
+def standardized_moments(
+    moments: Expression, label: str, components: Sequence[Coordinate] = ()
+) -> Request:
+    """Return the ``StandardizedMoments`` over their orders and components."""
+    return Request(
+        StandardizedMoments(moments),
+        label,
+        (Coordinate("order", "$p$", MomentOrders(4)), *components),
     )
 
 
