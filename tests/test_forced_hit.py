@@ -8,8 +8,6 @@ import torch
 from output_files import assert_same_output
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression
-from specflow.graph.with_attributes import WithAttributes
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
@@ -27,7 +25,7 @@ from specflow.physics import flows
 from specflow.physics.spectra import BudgetSpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.processing.time_series import TIME_SERIES
-from specflow.request_sets import energetics, planes, spectra
+from specflow.request_sets import Requests, energetics, planes, spectra
 from specflow.run_info import INFO_NAME, RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import read_dataset, snapshot_indices, snapshot_path
@@ -94,7 +92,7 @@ def run(points: int, output: Path, end: float, resume: int | None = None) -> Non
             ("forcing", forcing),
         )
     }
-    series: dict[str, Expression | WithAttributes] = {
+    series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **spectra(velocity, contributions),
         "injection_rate": ShellIntegral(

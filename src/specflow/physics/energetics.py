@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import override
 
 from specflow.graph.expressions import Composite, Expression
+from specflow.graph.requests import Coordinate, Diagnostic
 from specflow.mesh import Mesh
 from specflow.numerics.reductions import ParsevalSum
 from specflow.numerics.components import (
@@ -21,14 +22,22 @@ from specflow.physics.kinematics import (
 
 
 @dataclass(frozen=True)
-class KineticEnergy(Composite):
-    r"""The kinetic energy $\tfrac12 \langle u_i u_i \rangle$."""
+class KineticEnergy(Diagnostic):
+    r"""The kinetic energy $E = \tfrac12 \langle u_i u_i \rangle$."""
 
     velocity_spectral: Expression
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * ParsevalSum(SquaredNormVector(self.velocity_spectral))
+
+    @override
+    def label(self) -> str:
+        return "$E$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
 
 
 @dataclass(frozen=True)

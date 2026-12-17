@@ -4,17 +4,18 @@ from dataclasses import dataclass
 from typing import override
 
 from specflow.graph.expressions import Composite, Expression
+from specflow.graph.requests import Coordinate, Diagnostic
 from specflow.mesh import Mesh
 from specflow.numerics.components import Outer, RealInner, SquaredNormVector
 from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
-from specflow.numerics.shells import ShellSum
+from specflow.numerics.shells import WAVENUMBER, ShellSum
 from specflow.numerics.spectral import RemoveMean, ToSpectral
 from specflow.physics.kinematics import VorticitySpectral
 
 
 @dataclass(frozen=True)
-class EnergySpectrum(Composite):
+class EnergySpectrum(Diagnostic):
     r"""The energy spectrum $E(\kappa_m)$, of $\tfrac12 |\hat u_i|^2$."""
 
     velocity_spectral: Expression
@@ -22,6 +23,14 @@ class EnergySpectrum(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * ShellSum(SquaredNormVector(self.velocity_spectral))
+
+    @override
+    def label(self) -> str:
+        return r"$E(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)
 
 
 @dataclass(frozen=True)
