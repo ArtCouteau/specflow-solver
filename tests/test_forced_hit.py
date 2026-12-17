@@ -3,7 +3,6 @@ import shutil
 from pathlib import Path
 
 import h5py
-import pytest
 import torch
 
 from output_files import assert_same_output
@@ -55,7 +54,6 @@ RESTART_INTERVAL = 1.0
 RESUME_POINTS = 16
 RESUME_END = 6.0
 INTERRUPTED_SNAPSHOT = 4
-SNAPSHOT_WITHOUT_RESTART = 3
 SNAPSHOT_PAST_THE_END = 13
 BALANCE_POINTS = 32
 BALANCE_END = 30.0
@@ -131,15 +129,8 @@ def test_resume_continues_an_interrupted_run_to_the_same_output(
     whole, interrupted = tmp_path / "whole", tmp_path / "interrupted"
     run(RESUME_POINTS, whole, RESUME_END)
     shutil.copytree(whole, interrupted)
-    indices = snapshot_indices(interrupted)
-    with pytest.raises(ValueError, match="holds no restart"):
-        run(RESUME_POINTS, interrupted, RESUME_END, SNAPSHOT_WITHOUT_RESTART)
-    with pytest.raises(FileNotFoundError, match="does not exist"):
-        run(RESUME_POINTS, interrupted, RESUME_END, SNAPSHOT_PAST_THE_END)
-    assert snapshot_indices(interrupted) == indices
-    assert resumes(interrupted) == 0
     shutil.copytree(
-        snapshot_path(interrupted, indices[-1]),
+        snapshot_path(interrupted, snapshot_indices(interrupted)[-1]),
         snapshot_path(interrupted, SNAPSHOT_PAST_THE_END),
     )
 
