@@ -1,6 +1,6 @@
 # Coding standards
 
-The judgement rules a review enforces. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, and `scripts/check_source.py` (no comments, ASCII-only sources).
+The judgement rules a review enforces. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short).
 
 ## Design
 
@@ -8,6 +8,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 - What the primitive operations can express is a Composite of them, never a public helper function on tensors.
 - A private helper serving one class is a private (static) method of that class; a helper shared by several classes stays a module-level private function.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s), never a `typing.Protocol`, so a missing method fails at instantiation and `isinstance` needs no `runtime_checkable`; an implementation inherits its base explicitly and marks its methods `@override`.
+- An optional capability is its own abstract class, checked with `isinstance`, rather than a method that returns `None` where the capability is absent.
 - A composite takes the spectral variable when it differentiates or reduces it, and otherwise the physical field it is a pointwise function of, such as `DissipationPhysical(strain_rate_tensor_physical)` or `KineticEnergy(velocity_spectral)`.
 
 ## Names
@@ -25,9 +26,14 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 - In-place operations wherever possible, on tensors the function allocated itself; never modify an argument, except an output tensor passed for that purpose (an `out_*` parameter). A run never overwrites the tensors it is given, and the tensor of a capture is written only by the object that owns it (`docs/adr/0007-leaves-are-arguments-captures-geometry-or-constants.md`).
 - float64 is the default precision, and every mesh array is on the mesh's device and, but for the integer wavenumbers, in its dtype.
 
+## Outputs
+
+- An undefined ratio written to the outputs (zero variance, zero potential) is 0, masked with a relative tolerance so that round-off is caught too; the writers' check that every value is finite stays without exception.
+
 ## Tests
 
 - A test compares with a benchmark, or checks the physics against a conservation law, a budget, an identity or a closed-form flow (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). An operation has no test of its own; a new term joins the physical checks it should satisfy. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
+- Extend an assertion before adding a test, and fold tests that check the same identity: a review counts the tests a branch adds and flags the redundant ones.
 
 ## Docstrings
 

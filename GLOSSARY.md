@@ -2,6 +2,8 @@
 
 Specflow simulates flows in a periodic domain with a pseudo-spectral method: variables evolve as Fourier coefficients, and nonlinear products are formed at the mesh points.
 
+The glossary holds the code's own model only: physics and numerics terms, such as a closure, a filter or dealiasing, keep the field's usual meaning and are not defined here.
+
 ## Domain
 
 **Periodic domain**:

@@ -37,6 +37,9 @@ jobs:
       - name: Comment and ASCII check
         run: uv run python scripts/check_source.py
 
+      - name: ADR citation and length check
+        run: uv run python scripts/check_docs.py
+
       - name: Test the full CPU tier
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/stage-')
         run: uv run pytest
