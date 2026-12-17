@@ -22,8 +22,10 @@ def read_file(path: Path) -> dict[str, torch.Tensor]:
 def assert_same_output(
     output: Path, expected: Path, round_off: tuple[str, ...] = ()
 ) -> None:
-    files = sorted(path.name for path in output.glob("*.h5"))
-    assert files == sorted(path.name for path in expected.glob("*.h5"))
+    files = sorted(path.relative_to(output) for path in output.rglob("*.h5"))
+    assert files == sorted(
+        path.relative_to(expected) for path in expected.rglob("*.h5")
+    )
     for name in files:
         written, whole = read_file(output / name), read_file(expected / name)
         assert whole.keys() <= written.keys(), name

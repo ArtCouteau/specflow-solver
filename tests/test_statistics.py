@@ -9,7 +9,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
-from specflow.outputs import Outputs, TimeSeries
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, KineticEnergy
@@ -82,11 +82,12 @@ def run(
     equation = Equation("velocity", [Diffusion(VISCOSITY)])
     simulation = Simulation(mesh, [equation], IFRK4(TIME_STEP))
     velocity = simulation.state["velocity"]
-    time_series = None
-    if source is not None:
-        time_series = {source: TimeSeries(energy_requests(velocity), INTERVAL)}
-    outputs = Outputs(directory, INTERVAL, RunInfo({}), time_series)
+    requests = energy_requests(velocity)
+    diagnostics = [] if source is None else [Diagnostics(requests, INTERVAL)]
+    outputs = Outputs(directory, RunInfo({}), diagnostics)
     simulation.run({"velocity": exact_spectral(mesh, 0)}, end, outputs)
+    if source is not None:
+        gather(directory, f"{source}.h5", requests)
 
 
 def write_noise(directory: Path, end: float) -> None:
