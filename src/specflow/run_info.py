@@ -11,7 +11,7 @@ import numpy as np
 from specflow.mesh import Mesh
 from specflow.snapshots import dtype_name, read_dataset
 
-RUN_INFO_NAME = "run_info.h5"
+INFO_NAME = "info.h5"
 MESH_GROUP = "mesh"
 RESUMES_GROUP = "resumes"
 

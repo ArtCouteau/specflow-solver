@@ -22,7 +22,7 @@ from specflow.numerics.shells import (
     SpectralFlux,
 )
 from specflow.numerics.spectral import Project, band_edge
-from specflow.outputs import TIME_STATISTICS_NAME, Diagnostics, Outputs, gather
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import (
     FluctuationKineticEnergy,
@@ -245,7 +245,7 @@ def main() -> None:
     gather(output, "time_series.h5", series)
     gather(output, "planes.h5", velocity_planes)
 
-    statistics = output / TIME_STATISTICS_NAME
+    statistics = output / "forced_hit_statistics.h5"
     if not statistics.exists():
         window_statistic(
             output,
