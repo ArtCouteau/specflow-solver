@@ -3,10 +3,16 @@
 from dataclasses import dataclass
 from typing import override
 
-from specflow.graph.expressions import Composite, Expression
+from specflow.graph.expressions import Expression
 from specflow.graph.requests import Coordinate, Diagnostic
 from specflow.mesh import Mesh
-from specflow.numerics.components import Outer, RealInner, SquaredNormVector
+from specflow.numerics.components import (
+    Outer,
+    RealInner,
+    SquaredNormVector,
+    SymmetricComponents,
+    symmetric_coordinate,
+)
 from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
 from specflow.numerics.shells import WAVENUMBER, ShellSum
@@ -126,8 +132,8 @@ class HelicitySpectrum(Diagnostic):
 
 
 @dataclass(frozen=True)
-class ReynoldsStressSpectrum(Composite):
-    r"""The Reynolds-stress spectrum $\mathrm{Re}(\hat u_i^* \hat u_j)$ per shell."""
+class ReynoldsStressSpectrum(Diagnostic):
+    r"""The spectrum of $\mathrm{Re}(\hat u_i^* \hat u_j)$ at the `symmetric_pairs`."""
 
     velocity_spectral: Expression
 
@@ -136,7 +142,15 @@ class ReynoldsStressSpectrum(Composite):
         product_spectral = Outer(
             Conjugate(self.velocity_spectral), self.velocity_spectral
         )
-        return ShellSum(RealPart(product_spectral))
+        return ShellSum(RealPart(SymmetricComponents(product_spectral)))
+
+    @override
+    def label(self) -> str:
+        return r"$R_{ij}(\kappa)$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (symmetric_coordinate(mesh.dimension), WAVENUMBER)
 
 
 @dataclass(frozen=True)

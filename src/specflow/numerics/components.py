@@ -15,6 +15,7 @@ from specflow.graph.expressions import (
     StructuralOperation,
     total,
 )
+from specflow.graph.requests import Coordinate
 from specflow.mesh import Mesh
 from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 
@@ -126,6 +127,31 @@ class OffDiagonal(Composite):
                 Component(self.t, (i, j)) for i in range(d) for j in range(d) if i != j
             )
         )
+
+
+def symmetric_pairs(dimension: int) -> tuple[tuple[int, int], ...]:
+    """Return the index pairs $(i, j)$ of a symmetric tensor: $i = j$, then $i < j$."""
+    diagonal = tuple((i, i) for i in range(dimension))
+    upper = tuple((i, j) for i in range(dimension) for j in range(i + 1, dimension))
+    return diagonal + upper
+
+
+def symmetric_coordinate(dimension: int) -> Coordinate:
+    """Return the coordinate of the independent components of a symmetric tensor."""
+    names = tuple("xyz"[i] + "xyz"[j] for i, j in symmetric_pairs(dimension))
+    return Coordinate("component", "$ij$", names)
+
+
+@dataclass(frozen=True)
+class SymmetricComponents(Composite):
+    """The components of a symmetric tensor field at `symmetric_pairs`, on one axis."""
+
+    t: Expression
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        pairs = symmetric_pairs(mesh.dimension)
+        return Stack(tuple(Component(self.t, pair) for pair in pairs))
 
 
 @dataclass(frozen=True)
