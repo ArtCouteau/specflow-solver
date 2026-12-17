@@ -41,8 +41,8 @@ class KineticEnergy(Diagnostic):
 
 
 @dataclass(frozen=True)
-class KineticEnergyRate(Composite):
-    r"""The rate $\langle u_i \partial_t u_i \rangle$ of the kinetic energy.
+class KineticEnergyRate(Diagnostic):
+    r"""The rate $\partial_t E$ of the kinetic energy.
 
     The tendency $\hat r_i$ is the equation's whole tendency, as it stands.
     """
@@ -54,9 +54,17 @@ class KineticEnergyRate(Composite):
     def expand(self, mesh: Mesh) -> Expression:
         return ParsevalSum(RealInner(self.velocity_spectral, self.tendency_spectral))
 
+    @override
+    def label(self) -> str:
+        return r"$\partial_t E$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
+
 
 @dataclass(frozen=True)
-class EnstrophyRate(Composite):
+class EnstrophyRate(Diagnostic):
     r"""The rate of the enstrophy $\tfrac12 \langle \omega^2 \rangle$ of the tendency.
 
     The $\kappa^2$-weighted twin of `KineticEnergyRate`.
@@ -70,9 +78,17 @@ class EnstrophyRate(Composite):
         density_spectral = RealInner(self.velocity_spectral, self.tendency_spectral)
         return ParsevalSum(density_spectral * WavenumbersSquared())
 
+    @override
+    def label(self) -> str:
+        return r"$\partial_t \Omega$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
+
 
 @dataclass(frozen=True)
-class FluctuationKineticEnergy(Composite):
+class FluctuationKineticEnergy(Diagnostic):
     r"""The kinetic energy $\tfrac12 \langle u'_i u'_i \rangle$ of the fluctuation."""
 
     velocity_spectral: Expression
@@ -80,6 +96,14 @@ class FluctuationKineticEnergy(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return 0.5 * ParsevalSum(RemoveMean(SquaredNormVector(self.velocity_spectral)))
+
+    @override
+    def label(self) -> str:
+        return r"$k$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
 
 
 @dataclass(frozen=True)
@@ -97,7 +121,7 @@ class ReynoldsStress(Composite):
 
 
 @dataclass(frozen=True)
-class DissipationRate(Composite):
+class DissipationRate(Diagnostic):
     r"""The dissipation rate $\nu \langle \partial_j u_i \partial_j u_i \rangle$."""
 
     velocity_spectral: Expression
@@ -109,9 +133,17 @@ class DissipationRate(Composite):
         squares_spectral = squared_norm_spectral * WavenumbersSquared()
         return self.viscosity * ParsevalSum(squares_spectral)
 
+    @override
+    def label(self) -> str:
+        return r"$\varepsilon$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
+
 
 @dataclass(frozen=True)
-class Enstrophy(Composite):
+class Enstrophy(Diagnostic):
     r"""The enstrophy $\tfrac12 \langle \omega^2 \rangle$, in 2D or 3D."""
 
     velocity_spectral: Expression
@@ -121,9 +153,17 @@ class Enstrophy(Composite):
         vorticity_spectral = VorticitySpectral(self.velocity_spectral)
         return 0.5 * ParsevalSum(_squared(mesh, vorticity_spectral))
 
+    @override
+    def label(self) -> str:
+        return r"$\Omega$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
+
 
 @dataclass(frozen=True)
-class Helicity(Composite):
+class Helicity(Diagnostic):
     r"""The helicity $\tfrac12 \langle u_i \omega_i \rangle$, in 3D."""
 
     velocity_spectral: Expression
@@ -133,6 +173,14 @@ class Helicity(Composite):
         vorticity_spectral = VorticitySpectral(self.velocity_spectral)
         density_spectral = RealInner(self.velocity_spectral, vorticity_spectral)
         return 0.5 * ParsevalSum(density_spectral)
+
+    @override
+    def label(self) -> str:
+        return r"$H$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
 
 
 @dataclass(frozen=True)

@@ -79,7 +79,7 @@ def time_stepping(
 ) -> Requests:
     """Return the time step, and the CFL and diffusion numbers it gives."""
     return {
-        "time_step": time_step,
+        "time_step": Request(time_step, "$\\Delta t$"),
         "cfl_number": CFLNumber(velocity, time_step),
         "diffusion_number": DiffusionNumber(diffusivity, time_step),
     }
