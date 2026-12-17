@@ -8,6 +8,7 @@ import h5py
 import numpy as np
 import torch
 
+from specflow.graph.requests import Diagnostic
 from specflow.run_info import MESH_GROUP, INFO_NAME
 from specflow.snapshots import RESERVED_NAMES, code_commit, read_dataset, read_group
 
@@ -71,13 +72,16 @@ def window_statistic(
 
 
 def write_window_group(
-    path: Path | str, group: str, tensors: Mapping[str, torch.Tensor]
+    path: Path | str, group: str, scales: Mapping[str, tuple[Diagnostic, torch.Tensor]]
 ) -> None:
-    """Write the named tensors a group of a time-statistics file still lacks."""
+    """Write the labelled values a group of a time-statistics file still lacks."""
     with h5py.File(path, "r+") as statistics:
-        for name, tensor in tensors.items():
+        for name, (diagnostic, tensor) in scales.items():
             if f"{group}/{name}" not in statistics:
-                statistics.create_dataset(f"{group}/{name}", data=tensor.cpu().numpy())
+                dataset = statistics.create_dataset(
+                    f"{group}/{name}", data=tensor.cpu().numpy()
+                )
+                dataset.attrs["label"] = diagnostic.label()
 
 
 def read_window_statistic(path: Path | str) -> dict[str, torch.Tensor]:

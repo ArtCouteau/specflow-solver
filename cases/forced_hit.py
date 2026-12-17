@@ -131,16 +131,16 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
     )
     energy = Capture("energy", window["mean/fluctuation_kinetic_energy"])
     dissipation_rate = Capture("dissipation_rate", dissipation[0])
-    reynolds = evaluate(TaylorReynoldsNumber(energy, dissipation_rate, viscosity), mesh)
-    resolution = evaluate(
-        Resolution(dissipation_rate, viscosity, DEALIASING.radius), mesh
-    )
+    reynolds_number = TaylorReynoldsNumber(energy, dissipation_rate, viscosity)
+    resolution_number = Resolution(dissipation_rate, viscosity, DEALIASING.radius)
+    reynolds = evaluate(reynolds_number, mesh)
+    resolution = evaluate(resolution_number, mesh)
     write_window_group(
         path,
         "scales",
         {
-            "taylor_reynolds_number": reynolds,
-            "resolution": resolution,
+            "taylor_reynolds_number": (reynolds_number, reynolds),
+            "resolution": (resolution_number, resolution),
         },
     )
     logger.info(
