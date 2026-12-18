@@ -12,7 +12,6 @@ from specflow.graph.expressions import (
     Multiply,
     Operation,
     Stack,
-    StructuralOperation,
     total,
 )
 from specflow.graph.requests import Coordinate
@@ -38,24 +37,19 @@ class Inner(Composite):
 
 
 @dataclass(frozen=True)
-class Outer(StructuralOperation):
-    """The tensor field $a_i b_j$, with $i$ on the first component axis."""
+class Outer(Composite):
+    """The tensor field $a_i b_j$ of a field $a$ and a vector field $b$, $j$ last."""
 
     a: Expression
     b: Expression
 
     @override
-    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
-        return Multiply(Component(self.a, index[:-1]), Component(self.b, index[-1:]))
-
-    @override
-    def axes(self, operands: tuple[int, ...]) -> int:
-        return sum(max(axes, 1) for axes in operands)
-
-    @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        d = mesh.dimension
-        return a.unsqueeze(-d - 1) * b.unsqueeze(-d - 2)
+    def expand(self, mesh: Mesh) -> Expression:
+        return Stack(
+            tuple(
+                Multiply(self.a, Component(self.b, (j,))) for j in range(mesh.dimension)
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -78,26 +72,20 @@ class Contraction(Composite):
 
 
 @dataclass(frozen=True)
-class Transpose(StructuralOperation):
+class Transpose(Composite):
     """The tensor field $t_{ji}$, its two component axes swapped."""
 
     t: Expression
 
     @override
-    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
-        if len(index) == 1:
-            row = (Component(self.t, (index[0], j)) for j in range(mesh.dimension))
-            return Stack(tuple(row))
-        return Component(self.t, (*index[:-2], index[-1], index[-2]))
-
-    @override
-    def axes(self, operands: tuple[int, ...]) -> int:
-        return max(2, *operands)
-
-    @override
-    def compute(self, mesh: Mesh, t: torch.Tensor) -> torch.Tensor:
+    def expand(self, mesh: Mesh) -> Expression:
         d = mesh.dimension
-        return t.transpose(-d - 2, -d - 1)
+        return Stack(
+            tuple(
+                Stack(tuple(Component(self.t, (i, j)) for j in range(d)))
+                for i in range(d)
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -203,39 +191,32 @@ class RealInner(Composite):
 
 
 @dataclass(frozen=True)
-class Cross2D(Operation):
+class Cross2D(Composite):
     """The scalar $a_x b_y - a_y b_x$ of two 2D vector fields."""
 
     a: Expression
     b: Expression
 
     @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return a[..., 0, :, :] * b[..., 1, :, :] - a[..., 1, :, :] * b[..., 0, :, :]
+    def expand(self, mesh: Mesh) -> Expression:
+        a_x, a_y = Component(self.a, (0,)), Component(self.a, (1,))
+        b_x, b_y = Component(self.b, (0,)), Component(self.b, (1,))
+        return a_x * b_y - a_y * b_x
 
 
 @dataclass(frozen=True)
-class Cross3D(StructuralOperation):
+class Cross3D(Composite):
     """The cross product of two 3D vector fields."""
 
     a: Expression
     b: Expression
 
     @override
-    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
-        i = index[-1]
-        j, k = (i + 1) % 3, (i + 2) % 3
-        a_j, a_k = Component(self.a, (j,)), Component(self.a, (k,))
-        b_j, b_k = Component(self.b, (j,)), Component(self.b, (k,))
-        return a_j * b_k - a_k * b_j
-
-    @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        a_x, a_y, a_z = a.unbind(dim=-4)
-        b_x, b_y, b_z = b.unbind(dim=-4)
-        return torch.stack(
-            [a_y * b_z - a_z * b_y, a_z * b_x - a_x * b_z, a_x * b_y - a_y * b_x],
-            dim=-4,
+    def expand(self, mesh: Mesh) -> Expression:
+        a = tuple(Component(self.a, (j,)) for j in range(3))
+        b = tuple(Component(self.b, (k,)) for k in range(3))
+        return Stack(
+            tuple(a[j] * b[k] - a[k] * b[j] for j, k in ((1, 2), (2, 0), (0, 1)))
         )
 
 

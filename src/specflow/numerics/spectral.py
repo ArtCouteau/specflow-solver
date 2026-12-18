@@ -18,7 +18,7 @@ from specflow.graph.expressions import (
     Operation,
     Power,
     Scale,
-    StructuralOperation,
+    Stack,
     total,
 )
 from specflow.graph.requests import Coordinate, Request, component_coordinate
@@ -64,25 +64,18 @@ class ToSpectral(ComponentwiseOperation):
 
 
 @dataclass(frozen=True)
-class Gradient(StructuralOperation):
+class Gradient(Composite):
     r"""The gradient $\partial_j f_i$ of a spectral field, $j$ the last component."""
 
     field_spectral: Expression
 
     @override
-    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
-        operand = Component(self.field_spectral, index[:-1])
-        return Derivative(operand, axis=index[-1])
-
-    @override
-    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        derivative_axis = -mesh.dimension - 1
-        gradient_spectral = field_spectral.unsqueeze(derivative_axis) * mesh.wavenumbers
-        return gradient_spectral.mul_(1j)
-
-    @override
-    def axes(self, operands: tuple[int, ...]) -> int:
-        return operands[0] + 1
+    def expand(self, mesh: Mesh) -> Expression:
+        return Stack(
+            tuple(
+                Derivative(self.field_spectral, axis=j) for j in range(mesh.dimension)
+            )
+        )
 
 
 @dataclass(frozen=True)
