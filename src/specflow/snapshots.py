@@ -177,7 +177,7 @@ def snapshots(directory: Path | str, mesh: Mesh) -> Iterator[Snapshot]:
         try:
             snapshot = load_snapshot(path, mesh)
         except OSError:
-            logger.warning(f"snapshot {path.name} cannot be read; skipped")
+            logger.warning(f"Snapshot {path.name} cannot be read; skipped")
             continue
         yield snapshot
 
