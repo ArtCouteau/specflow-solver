@@ -1,6 +1,6 @@
 """The time integration of a set of equations from an initial state."""
 
-from specflow.logs import logger, table
+from specflow.logs import duration, logger, table
 import math
 import sys
 import time as clock
@@ -232,10 +232,9 @@ class Simulation:
                     )
         finally:
             wall = clock.perf_counter() - run_start
-            seconds = int(wall)
             lines = [
                 f"The run reached t = {time:.6g} after {step - start.step} steps in "
-                f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}."
+                f"{duration(wall)}."
             ]
             if self.timed:
                 plans = integrator.plans

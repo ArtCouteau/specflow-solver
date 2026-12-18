@@ -13,6 +13,13 @@ RED = "\x1b[31m"
 RESET = "\x1b[0m"
 
 
+def duration(seconds: float) -> str:
+    """Return a duration as `h:mm:ss`, the seconds rounded down."""
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, whole = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{whole:02d}"
+
+
 class ElapsedFormatter(logging.Formatter):
     """Prefix each record with the time elapsed since creation, as `h:mm:ss`."""
 
@@ -23,10 +30,7 @@ class ElapsedFormatter(logging.Formatter):
 
     @override
     def format(self, record: logging.LogRecord) -> str:
-        elapsed = int(time.monotonic() - self.start)
-        hours, remainder = divmod(elapsed, 3600)
-        minutes, seconds = divmod(remainder, 60)
-        prefix = f"{hours}:{minutes:02d}:{seconds:02d}  "
+        prefix = f"{duration(time.monotonic() - self.start)}  "
         indent = " " * len(prefix)
         if record.levelno >= logging.WARNING:
             label = record.levelname
