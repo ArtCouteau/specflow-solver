@@ -248,7 +248,7 @@ class OutputWriter:
                 if later > index:
                     folder = snapshot_path(self._path, later)
                     shutil.rmtree(folder)
-                    logger.info(f"deleted snapshot {folder}")
+                    logger.info(f"Deleted snapshot {folder}")
             append_resume(self._path / INFO_NAME, code_commit(), time)
         self._index = index + 1
 
@@ -326,7 +326,7 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
     for folder in snapshot_paths(directory):
         file_path = folder / DIAGNOSTICS_NAME
         if not file_path.is_file():
-            logger.warning(f"snapshot {folder.name} holds no diagnostics; skipped")
+            logger.warning(f"Snapshot {folder.name} holds no diagnostics; skipped")
             continue
         try:
             with h5py.File(file_path, "r") as file:
@@ -340,12 +340,12 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
                         row[path] = (np.asarray(dataset[()]), dict(dataset.attrs))
         except OSError:
             logger.warning(
-                f"snapshot {folder.name} diagnostics cannot be read; skipped"
+                f"Snapshot {folder.name} diagnostics cannot be read; skipped"
             )
             continue
         if missing:
             logger.warning(
-                f"snapshot {folder.name} holds no {', '.join(missing)}; skipped"
+                f"Snapshot {folder.name} holds no {', '.join(missing)}; skipped"
             )
             continue
         times.append(time)

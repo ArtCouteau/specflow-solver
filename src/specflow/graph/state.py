@@ -74,5 +74,5 @@ class State(Mapping[str, Argument]):
     def _masked(name: str, variable: torch.Tensor, mesh: Mesh) -> torch.Tensor:
         masked = variable * mesh.nyquist_mask
         if not torch.equal(masked, variable):
-            logger.warning("zeroed the Nyquist modes of %r", name)
+            logger.warning("Zeroed the Nyquist modes of %r", name)
         return masked

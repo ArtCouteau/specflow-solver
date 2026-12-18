@@ -540,12 +540,12 @@ def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
 def launch(run: Run, directory: Path, flow: Flow) -> bool:
     """Skip a finished run, launch a missing one, and return whether it finished."""
     if finished(directory, flow.end, flow.files):
-        logger.info(f"{run.name} is finished, skipped")
+        logger.info(f"Run {run.name} is finished, skipped")
         return True
     if directory.exists():
-        logger.error(f"{run.name} did not finish, delete {directory} to launch it")
+        logger.error(f"Run {run.name} did not finish, delete {directory} to launch it")
         return False
-    logger.info(f"launching {run.name}")
+    logger.info(f"Launching {run.name}")
     command = [sys.executable, str(HERE / run.script), str(run.points)]
     command += ["--output", str(directory)]
     completed = subprocess.run(command, cwd=HERE, check=False)
@@ -608,7 +608,7 @@ def write_validation(
         add_to_export(directory, VALIDATION_NAME)
     else:
         logger.warning(
-            f"{directory.name} has no {EXPORT_NAME}; validation not exported"
+            f"Directory {directory.name} has no {EXPORT_NAME}; validation not exported"
         )
 
 
