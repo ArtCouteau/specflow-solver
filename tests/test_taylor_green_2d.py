@@ -19,7 +19,6 @@ from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionDivergenceFormVector,
-    AdvectionRotationalFormVector,
     Diffusion,
 )
 
@@ -93,7 +92,9 @@ def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_t
         VELOCITY,
         [
             Diffusion(CASE_VISCOSITY),
-            AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
+            AdvectionDivergenceFormVector(
+                TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
+            ),
         ],
         projection=Project,
     )
