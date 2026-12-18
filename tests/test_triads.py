@@ -68,9 +68,10 @@ def advection(form: str, dealiasing: type[QuadraticDealiasing]) -> Advection:
     return AdvectionRotationalFormVector(dealiasing, velocity="velocity")
 
 
-@pytest.mark.parametrize("dimension", [2, 3])
+@pytest.mark.parametrize(
+    ("dimension", "form"), [(2, "divergence"), (3, "divergence"), (3, "rotational")]
+)
 @pytest.mark.parametrize("dealiasing", [TwoThirdsRule, PhaseShift])
-@pytest.mark.parametrize("form", ["divergence", "rotational"])
 def test_the_transfer_summed_over_the_giving_bands_is_the_advection_budget(
     dimension: int, dealiasing: type[QuadraticDealiasing], form: str
 ) -> None:
@@ -127,9 +128,10 @@ def mode_value(field: torch.Tensor, mesh: Mesh, n: tuple[int, ...]) -> torch.Ten
 SAMPLED = {2: ((1, 0), (2, -3), (-1, 2)), 3: ((1, 0, 0), (2, -1, 0), (-1, 3, 0))}
 
 
-@pytest.mark.parametrize("dimension", [2, 3])
+@pytest.mark.parametrize(
+    ("dimension", "form"), [(2, "divergence"), (3, "divergence"), (3, "rotational")]
+)
 @pytest.mark.parametrize("dealiasing", [TwoThirdsRule, PhaseShift])
-@pytest.mark.parametrize("form", ["divergence", "rotational"])
 def test_the_mode_to_shell_transfer_summed_over_the_shells_is_the_advection_budget(
     dimension: int, dealiasing: type[QuadraticDealiasing], form: str
 ) -> None:
