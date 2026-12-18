@@ -2,10 +2,12 @@
 
 from specflow.logs import logger, table
 import math
+import sys
 import time as clock
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 
@@ -16,7 +18,8 @@ from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Output, Outputs, OutputWriter, Restart
 from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
-from specflow.snapshots import Snapshot
+from specflow.run_info import run_info_rows
+from specflow.snapshots import Snapshot, code_commit
 
 
 @dataclass(frozen=True)
@@ -54,7 +57,9 @@ class Simulation:
     A run builds timed plans if ``timed`` is set when it starts, and then logs
     the share of each plan in its wall time, which spans the whole run, the
     building of the plans included; that building counts as outside the plans.
-    A run logs its progress line every ``log_every`` steps.
+    A run opens its log with a sentence naming its case, the script launched,
+    and its commit, followed by the table of its run info if it has outputs,
+    and logs its progress every ``log_every`` steps.
     """
 
     def __init__(
@@ -161,6 +166,7 @@ class Simulation:
         time, step = start.time, start.step
         restart = start.resumed
         run_start = clock.perf_counter()
+        self._log_start(restart is not None, outputs)
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
         stops = [_Stop(end, frozenset())]
@@ -234,6 +240,18 @@ class Simulation:
             if self.mesh.device.type == "cuda":
                 Simulation._log_cuda_memory(self.mesh.device)
         return values
+
+    def _log_start(self, resumed: bool, outputs: Outputs | None) -> None:
+        """Log the sentence that opens a run and, with outputs, its run info."""
+        case = Path(sys.argv[0]).stem
+        commit = code_commit()
+        at_commit = f" at commit {commit[:7]}" if commit else ""
+        state = "resumed" if resumed else "fresh"
+        message = f"Starting a {state} run of {case}{at_commit}."
+        if outputs is not None:
+            rows = run_info_rows(outputs.run_info, self.mesh)
+            message += "\n" + table(("group", "name", "value"), rows)
+        logger.info(message)
 
     def _log_progress(self, step: int, time: float, per_step: float) -> None:
         integrator = self.integrator

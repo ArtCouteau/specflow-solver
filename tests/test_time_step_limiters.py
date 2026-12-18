@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 from pathlib import Path
 
 import h5py
@@ -139,6 +140,45 @@ def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> 
     assert lines[2].endswith(f", set by {integrator.proposed_by}")
     columns = {len(line) - len(line.split(":", 1)[1].lstrip()) for line in lines}
     assert len(columns) == 1
+
+
+def test_a_run_opens_its_log_with_a_sentence_and_its_run_info(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    mesh = make_mesh()
+    outputs = Outputs(
+        tmp_path, RunInfo({"fluid": {"viscosity": VISCOSITY}}), [Restart(INTERVAL)]
+    )
+    runs = {
+        "fresh": lambda: make_simulation(mesh).run(
+            taylor_green_with_mean_flow(mesh), 0.5, outputs
+        ),
+        "resumed": lambda: make_simulation(mesh).resume(1, 0.75, outputs),
+        "bare": lambda: make_simulation(mesh).run(
+            taylor_green_with_mean_flow(mesh), 0.5
+        ),
+    }
+
+    for kind, launch in runs.items():
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="specflow"):
+            launch()
+        first_progress = caplog.messages.index(progress_lines(caplog)[0])
+        starts = [m for m in caplog.messages[:first_progress] if m.startswith("Start")]
+        assert len(starts) == 1
+        sentence, *lines = starts[0].split("\n")
+        state = "resumed" if kind == "resumed" else "fresh"
+        assert re.fullmatch(
+            rf"Starting a {state} run of \S+( at commit [0-9a-f]+)?\.", sentence
+        )
+        if kind == "bare":
+            assert lines == []
+            continue
+        rows = [line.split() for line in lines]
+        assert rows[0] == ["group", "name", "value"]
+        assert ["mesh", "points", f"{POINTS}"] in rows
+        assert ["mesh", "dtype", "float64"] in rows
+        assert ["fluid", "viscosity", f"{VISCOSITY:g}"] in rows
 
 
 def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
