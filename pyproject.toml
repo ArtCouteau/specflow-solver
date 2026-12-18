@@ -44,6 +44,7 @@ convention = "google"
 
 [tool.pyright]
 include = ["src", "tests", "cases", "scripts"]
+extraPaths = ["cases"]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
 reportImplicitOverride = "error"
@@ -56,7 +57,9 @@ reportUnknownArgumentType = "warning"
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = ["--strict-markers"]
-markers = ["gpu: a heavy benchmark run that needs a CUDA device; kept out of CI"]
+markers = [
+    "quick: one physics check per term, per integrator and per closure, plus the source check; about 10 s in total",
+]
 
 [tool.uv]
 constraint-dependencies = ["torch==2.14.1"]

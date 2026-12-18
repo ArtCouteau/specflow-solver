@@ -1,21 +1,16 @@
 """Statistics over a window of a run's samples, written to a time-statistics file."""
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import h5py
 import numpy as np
 import torch
 
-from specflow.snapshots import (
-    RESERVED_NAMES,
-    code_commit,
-    read_dataset,
-    read_group,
-    read_number,
-    snapshot_paths,
-)
+from specflow.graph.requests import Diagnostic
+from specflow.run_info import MESH_GROUP, INFO_NAME
+from specflow.snapshots import RESERVED_NAMES, code_commit, read_dataset, read_group
 
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 
@@ -23,7 +18,7 @@ MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")
 def window_statistic(
     directory: Path | str,
     *,
-    time_series: str | None = None,
+    time_series: str,
     path: Path | str,
     names: Iterable[str],
     start: float,
@@ -39,17 +34,13 @@ def window_statistic(
         raise ValueError(f"block length must be at least 1, got {block_length}")
     if path.exists():
         raise FileExistsError(f"{path} already exists; choose another path")
-    paths = snapshot_paths(directory)
-    if not paths:
-        raise FileNotFoundError(f"{directory} holds no snapshot")
-    with h5py.File(paths[0], "r") as first:
-        mesh = {name: first.attrs[name] for name in MESH_ATTRIBUTES}
-    if time_series is None:
-        samples = _snapshot_samples(paths, names, start, end)
-    else:
-        samples = _time_series_samples(
-            directory / f"{time_series}.h5", names, start, end
-        )
+    with h5py.File(directory / INFO_NAME, "r") as run_info:
+        mesh_group = read_group(run_info, MESH_GROUP)
+        mesh = {name: mesh_group.attrs[name] for name in MESH_ATTRIBUTES}
+    series_path = directory / f"{time_series}.h5"
+    samples = _time_series_samples(series_path, names, start, end)
+    with h5py.File(series_path, "r") as series:
+        attributes = {name: dict(series[name].attrs) for name in names}
     count = len(next(iter(samples.values())))
     if count // block_length < 2:
         raise ValueError(
@@ -72,20 +63,37 @@ def window_statistic(
             mean, standard_error = _mean_and_standard_error(
                 torch.stack(values), block_length
             )
-            statistics.create_dataset(f"mean/{name}", data=mean.numpy())
-            statistics.create_dataset(
+            mean_dataset = statistics.create_dataset(f"mean/{name}", data=mean.numpy())
+            error_dataset = statistics.create_dataset(
                 f"standard_error/{name}", data=standard_error.numpy()
             )
+            mean_dataset.attrs.update(attributes[name])
+            error_dataset.attrs.update(attributes[name])
+
+
+def write_window_group(
+    path: Path | str, group: str, scales: Mapping[str, tuple[Diagnostic, torch.Tensor]]
+) -> None:
+    """Write the labelled values a group of a time-statistics file still lacks."""
+    with h5py.File(path, "r+") as statistics:
+        for name, (diagnostic, tensor) in scales.items():
+            if f"{group}/{name}" not in statistics:
+                dataset = statistics.create_dataset(
+                    f"{group}/{name}", data=tensor.cpu().numpy()
+                )
+                dataset.attrs["label"] = diagnostic.label()
 
 
 def read_window_statistic(path: Path | str) -> dict[str, torch.Tensor]:
-    """Return every mean and standard error of a time-statistics file."""
+    """Return every dataset of a time-statistics file, by its path in the file."""
     window: dict[str, torch.Tensor] = {}
+
+    def read(name: str, entry: object) -> None:
+        if isinstance(entry, h5py.Dataset):
+            window[name] = torch.as_tensor(entry[()])
+
     with h5py.File(path, "r") as statistics:
-        for kind in ("mean", "standard_error"):
-            for name in read_group(statistics, kind):
-                dataset = read_dataset(statistics, f"{kind}/{name}")
-                window[f"{kind}/{name}"] = torch.as_tensor(dataset[()])
+        statistics.visititems(read)
     return window
 
 
@@ -106,31 +114,6 @@ def _time_series_samples(
             name: list(torch.as_tensor(read_dataset(series, name)[rows]).unbind())
             for name in names
         }
-
-
-def _snapshot_samples(
-    paths: list[Path], names: list[str], start: float, end: float
-) -> dict[str, list[torch.Tensor]]:
-    samples: dict[str, list[torch.Tensor]] = {name: [] for name in names}
-    for path in paths:
-        with h5py.File(path, "r") as snapshot:
-            if not start <= read_number(snapshot.attrs, "time") <= end:
-                continue
-            missing = [name for name in names if f"diagnostics/{name}" not in snapshot]
-            if missing:
-                raise ValueError(f"{path} holds none of the diagnostics {missing}")
-            for name in names:
-                dataset = read_dataset(snapshot, f"diagnostics/{name}")
-                values = torch.as_tensor(dataset[()])
-                held = samples[name]
-                if held and values.shape != held[0].shape:
-                    raise ValueError(
-                        f"{path} holds the diagnostic {name!r} in shape "
-                        f"{tuple(values.shape)}, expected {tuple(held[0].shape)} "
-                        f"as in the first snapshot of the window"
-                    )
-                held.append(values)
-    return samples
 
 
 def _mean_and_standard_error(

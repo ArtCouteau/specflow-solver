@@ -1,0 +1,3 @@
+# Leaves are arguments, captures, geometry or constants
+
+A leaf, the data a graph reads from outside, is one of four, each with one binding rule: an argument is handed in by name at each evaluation (the variables and the time), a capture is the live tensor of the one object that owns and writes it (a time step, a stochastic process's values), geometry is an array the plan reads from its own mesh, and a constant is a number. No term needs a mesh in hand, a run never overwrites the tensors it is given, and a run finds its stochastic processes among the captures its plans read. Rejected: one bag of leaves declared by the owners of their data, which needed a mesh to write $\kappa^2$ and let a term built on another mesh through.

@@ -9,12 +9,13 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Divergence, Project
 from specflow.terms import (
     Advection,
     AdvectionDivergenceFormScalar,
     AdvectionDivergenceFormVector,
+    AdvectionRotationalFormVector,
 )
 
 POINTS = 12
@@ -55,13 +56,13 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 
 def advection(mesh: Mesh, variable: str = "velocity") -> Advection:
     return AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable=variable, velocity="velocity"
+        TwoThirdsRule, variable=variable, velocity="velocity"
     )
 
 
 def scalar_advection(mesh: Mesh) -> Advection:
     return AdvectionDivergenceFormScalar(
-        TwoThirdsProduct, variable="scalar", velocity="velocity"
+        TwoThirdsRule, variable="scalar", velocity="velocity"
     )
 
 
@@ -80,6 +81,7 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
+@pytest.mark.quick
 def test_advection_conserves_energy(dimension: int) -> None:
     mesh = make_mesh(dimension)
     equation = Equation("velocity", [advection(mesh)], projection=Project)
@@ -106,7 +108,7 @@ def test_projected_advection_is_divergence_free() -> None:
 def test_advection_of_a_shear_by_a_uniform_flow() -> None:
     dimension = 3
     mesh = make_mesh(dimension)
-    x = mesh.coordinates[0]
+    x = mesh.coordinates()[0]
     u_physical = torch.zeros(dimension, *mesh.physical_shape, dtype=mesh.dtype)
     u_physical[0] = 0.7
     u_physical[-1] = 1.3 * torch.sin(x)
@@ -125,7 +127,7 @@ def test_advection_of_a_shear_by_a_uniform_flow() -> None:
 def test_advection_of_a_scalar_by_a_uniform_flow() -> None:
     dimension = 3
     mesh = make_mesh(dimension)
-    y = mesh.coordinates[1]
+    y = mesh.coordinates()[1]
     u_physical = torch.zeros(dimension, *mesh.physical_shape, dtype=mesh.dtype)
     u_physical[1] = 0.6
     state = {
@@ -152,3 +154,22 @@ def test_advection_of_a_scalar_conserves_its_variance() -> None:
     rate = inner_product(mesh, scalar_spectral, a_spectral)
     assert norm(mesh, a_spectral) > 0.1
     assert abs(rate) <= TOLERANCE * norm(mesh, scalar_spectral) * norm(mesh, a_spectral)
+
+
+@pytest.mark.quick
+def test_rotational_form_matches_divergence_form_once_projected() -> None:
+    dimension = 3
+    mesh = make_mesh(dimension)
+    state = {"velocity": velocity_spectral(mesh)}
+    divergence_form = Equation("velocity", [advection(mesh)], projection=Project)
+    rotational_form = Equation(
+        "velocity",
+        [AdvectionRotationalFormVector(TwoThirdsRule, velocity="velocity")],
+        projection=Project,
+    )
+
+    expected_spectral = contribution(mesh, divergence_form, state)
+    a_spectral = contribution(mesh, rotational_form, state)
+
+    assert norm(mesh, expected_spectral) > 0.1
+    assert_close(a_spectral, expected_spectral)

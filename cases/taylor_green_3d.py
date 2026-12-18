@@ -1,176 +1,192 @@
-"""The 3D Taylor-Green vortex at Re 1600, compared with the Incompact3d reference."""
+"""The 3D Taylor-Green vortex at Re 1250 without a model, as one script."""
 
 import argparse
-import logging
 import math
 from collections.abc import Mapping
 from pathlib import Path
 
-import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression
-from specflow.graph.state import TIME, State
+from specflow.graph.expressions import Expression, total
+from specflow.graph.requests import Coordinate, Request, component_coordinate
+from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.distributions import Histogram, RawMoments
-from specflow.numerics.spectral import Plane, Project, ToPhysical
-from specflow.numerics.shells import ShellCounts, ShellWavenumbers
-from specflow.outputs import Outputs, TimeSeries
+from specflow.numerics.components import Contraction
+from specflow.numerics.dealiasing import TwoThirdsRule
+from specflow.numerics.elementwise import SquaredNormScalar
+from specflow.numerics.reductions import ParsevalSum, VolumeAverage
+from specflow.numerics.spectral import Gradient, Project, SphericalMask
+from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
-from specflow.physics.energetics import (
-    DissipationPhysical,
-    DissipationRate,
-    Enstrophy,
-    EnstrophyPhysical,
-    KineticEnergy,
+from specflow.processing.export import export
+from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
+from specflow.physics.rheology import (
+    ResidualDissipationPhysical,
+    ResidualStressPhysical,
+    SmagorinskyStressPhysical,
 )
-from specflow.physics.kinematics import (
-    LongitudinalDerivativesPhysical,
-    VelocityGradientPhysical,
-    VorticitySpectral,
+from specflow.request_sets import (
+    Requests,
+    energetics,
+    planes,
+    scales,
+    spectra,
+    time_stepping,
 )
-from specflow.physics.spectra import BudgetSpectrum, EnergySpectrum
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceFormVector, Diffusion, Term
+from specflow.terms import AdvectionRotationalFormVector, Diffusion, DiffusiveTerm, Term
 
-REFERENCE = Path(__file__).resolve().parents[1] / "data" / "TGV_Re1600.dat"
 VELOCITY = "velocity"
 LENGTH = 2 * math.pi
-VISCOSITY = 1 / 1600
+REYNOLDS = 1250
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
-SNAPSHOT_INTERVAL = 5.0
 REQUESTS_INTERVAL = 0.02
-TIME_SERIES = "time_series"
-PLANES = "planes"
 PLANES_INTERVAL = 0.1
 END = 20.0
-DERIVATIVE_BOUND = 20.0
-DERIVATIVE_BINS = 200
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
-
-
-def reference_peak() -> tuple[float, float]:
-    """Return the time and value of the reference's peak dissipation."""
-    rows = [
-        [float(value) for value in line.split()]
-        for line in REFERENCE.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
-    columns = torch.tensor(rows, dtype=torch.float64).T
-    return peak(columns[0], columns[3])
-
-
-def peak(time: torch.Tensor, values: torch.Tensor) -> tuple[float, float]:
-    """Return the time and value of the largest of a series of values."""
-    index = int(values.argmax().item())
-    return time[index].item(), values[index].item()
+A_PRIORI_MESHES = (64, 128)
+A_PRIORI_COEFFICIENT = 0.17
+A_PRIORI_MOMENTS = {
+    "stress_exact_model": r"$\langle \tau_{ij} \tau^\mathrm{m}_{ij} \rangle$",
+    "stress_exact_exact": r"$\langle \tau_{ij} \tau_{ij} \rangle$",
+    "stress_model_model": (
+        r"$\langle \tau^\mathrm{m}_{ij} \tau^\mathrm{m}_{ij} \rangle$"
+    ),
+    "dissipation_exact": r"$\langle -\tau_{ij} \bar S_{ij} \rangle$",
+    "dissipation_model": r"$\langle -\tau^\mathrm{m}_{ij} \bar S_{ij} \rangle$",
+    "dissipation_exact_exact": r"$\langle (\tau_{ij} \bar S_{ij})^2 \rangle$",
+    "dissipation_exact_model": (
+        r"$\langle \tau_{ij} \bar S_{ij} \, \tau^\mathrm{m}_{kl} \bar S_{kl} \rangle$"
+    ),
+    "dissipation_model_model": (
+        r"$\langle (\tau^\mathrm{m}_{ij} \bar S_{ij})^2 \rangle$"
+    ),
+    "strain_rate_cube": r"$\langle \dot{\bar\gamma}^3 \rangle$",
+}
 
 
-def series_peak(path: Path, name: str) -> tuple[float, float]:
-    """Return the time and value of the peak of a diagnostic of a time series."""
-    with h5py.File(path / f"{TIME_SERIES}.h5", "r") as series:
-        time, values = (read_column(series, key) for key in ("time", name))
-    return peak(time, values)
-
-
-def read_column(series: h5py.File, name: str) -> torch.Tensor:
-    """Return one dataset of a time series."""
-    dataset = series[name]
-    if not isinstance(dataset, h5py.Dataset):
-        raise ValueError(f"time series entry {name!r} is not a dataset")
-    return torch.from_numpy(dataset[()])
-
-
-def requests(
-    state: State, equation: Equation, budget_terms: Mapping[str, Term]
+def a_priori_moments(
+    velocity: Expression, points: int, les_points: int
 ) -> dict[str, Expression]:
-    """Return the requests of the scalars time series, by dataset name."""
-    velocity = state[VELOCITY]
-    budgets = {
-        name: BudgetSpectrum(velocity, equation.contribution(term, state, state[TIME]))
-        for name, term in budget_terms.items()
-    }
-    derivatives_physical = LongitudinalDerivativesPhysical(velocity)
+    """Return the fields averaged for the a priori measures at ``les_points``."""
+    mask = SphericalMask(TwoThirdsRule.radius * les_points / points)
+    width = LENGTH / les_points
+    strain_physical = StrainRateTensorPhysical(velocity * mask)
+    exact_physical = ResidualStressPhysical(velocity, mask)
+    model_physical = SmagorinskyStressPhysical(
+        strain_physical, A_PRIORI_COEFFICIENT, width
+    )
+    exact_dissipation = ResidualDissipationPhysical(exact_physical, strain_physical)
+    model_dissipation = ResidualDissipationPhysical(model_physical, strain_physical)
+    strain_rate = StrainRatePhysical(strain_physical)
+    fields = (
+        Contraction(exact_physical, model_physical),
+        Contraction(exact_physical, exact_physical),
+        Contraction(model_physical, model_physical),
+        exact_dissipation,
+        model_dissipation,
+        exact_dissipation * exact_dissipation,
+        exact_dissipation * model_dissipation,
+        model_dissipation * model_dissipation,
+        strain_rate**3,
+    )
+    return dict(zip(A_PRIORI_MOMENTS, fields, strict=True))
+
+
+def a_priori_requests(velocity: Expression, points: int) -> Requests:
+    """Return the volume averages of the a priori moments on each coarser mesh."""
     return {
-        "energy": KineticEnergy(velocity),
-        "dissipation_rate": DissipationRate(velocity, VISCOSITY),
-        "enstrophy": Enstrophy(velocity),
-        "energy_spectrum": EnergySpectrum(velocity),
-        **{f"{name}_budget_spectrum": budget for name, budget in budgets.items()},
-        "longitudinal_derivative_moments": RawMoments(derivatives_physical),
-        "longitudinal_derivative_counts": Histogram(
-            derivatives_physical, DERIVATIVE_BOUND, DERIVATIVE_BINS
-        ),
-        "shell_wavenumbers": ShellWavenumbers(),
-        "shell_counts": ShellCounts(),
+        f"a_priori_{name}_{les_points}": Request(
+            VolumeAverage(moment), A_PRIORI_MOMENTS[name]
+        )
+        for les_points in A_PRIORI_MESHES
+        if les_points < points
+        for name, moment in a_priori_moments(velocity, points, les_points).items()
     }
-
-
-def planes(state: State) -> dict[str, Expression]:
-    """Return the requests of the planes time series, by dataset name."""
-    velocity = state[VELOCITY]
-    vorticity_physical = ToPhysical(VorticitySpectral(velocity))
-    gradient_physical = VelocityGradientPhysical(velocity)
-    fields: dict[str, Expression] = {
-        "velocity": ToPhysical(velocity),
-        "vorticity": vorticity_physical,
-        "dissipation": DissipationPhysical(gradient_physical, VISCOSITY),
-        "enstrophy": EnstrophyPhysical(vorticity_physical),
-    }
-    return {f"{name}_plane": Plane(field) for name, field in fields.items()}
 
 
 def main() -> None:
-    """Run the case, or resume it, and log its peak dissipation."""
+    """Run the vortex on $N^3$ points, then gather and export its time series."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--resume", action="store_true")
     arguments = parser.parse_args()
     points: int = arguments.points
     output: Path = arguments.output or Path(f"taylor_green_3d_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    viscosity = 1 / REYNOLDS
     mesh = Mesh(points, LENGTH, 3, device=device)
-    diffusion = Diffusion(VISCOSITY)
-    advection = AdvectionDivergenceFormVector(
-        TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
-    )
-    equation = Equation(VELOCITY, [diffusion, advection], projection=Project)
-
-    budget_terms = {"advection": advection, "diffusion": diffusion}
+    terms: Mapping[str, Term] = {
+        "diffusion": Diffusion(viscosity),
+        "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
+    }
+    equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
-    time_series = requests(state, equation, budget_terms)
+    velocity = state[VELOCITY]
+    contributions = {
+        name: equation.contribution(term, state, state[TIME])
+        for name, term in terms.items()
+    }
+    diffusivity = total(
+        [
+            term.diffusivity(state)
+            for term in terms.values()
+            if isinstance(term, DiffusiveTerm)
+        ]
+    )
+    component = component_coordinate(3)
+    series: Requests = {
+        **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
+        **scales(velocity, viscosity, TwoThirdsRule.radius),
+        **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
+        **spectra(velocity, contributions),
+        "velocity_mean_squares": Request(
+            ParsevalSum(SquaredNormScalar(velocity)),
+            r"$\langle u_i^2 \rangle$",
+            (component,),
+        ),
+        "velocity_gradient_mean_squares": Request(
+            ParsevalSum(SquaredNormScalar(Gradient(velocity))),
+            r"$\langle (\partial_j u_i)^2 \rangle$",
+            (component, Coordinate("derivative_component", "$j$", component.values)),
+        ),
+        **a_priori_requests(velocity, points),
+    }
+    velocity_planes = planes(velocity, viscosity)
     outputs = Outputs(
         output,
-        SNAPSHOT_INTERVAL,
-        {
-            TIME_SERIES: TimeSeries(time_series, REQUESTS_INTERVAL),
-            PLANES: TimeSeries(planes(state), PLANES_INTERVAL),
-        },
+        RunInfo(
+            {
+                "equation": {
+                    "reynolds_number": REYNOLDS,
+                    "dealiasing_radius": TwoThirdsRule.radius,
+                },
+                "initial_state": {"flow": "taylor_green_3d"},
+                "time_stepping": {
+                    "integrator": "IFRK4",
+                    "cfl_target": CFL_TARGET,
+                    "initial_time_step": INITIAL_TIME_STEP,
+                },
+            }
+        ),
+        [
+            Diagnostics(series, REQUESTS_INTERVAL),
+            Diagnostics(velocity_planes, PLANES_INTERVAL),
+        ],
     )
-    if arguments.resume:
-        simulation.resume(END, outputs)
-    else:
-        velocity_physical = flows.taylor_green_3d_physical(mesh)
-        initial = {VELOCITY: mesh.decomposition.to_spectral(velocity_physical)}
-        simulation.run(initial, END, outputs)
-
-    peak_time, peak_dissipation = series_peak(output, "dissipation_rate")
-    reference_time, reference_dissipation = reference_peak()
-    logger.info(
-        f"peak dissipation {peak_dissipation:.5g} at t = {peak_time:.4g}; "
-        f"reference {reference_dissipation:.5g} at t = {reference_time:.4g}"
-    )
+    initial = mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
+    simulation.run({VELOCITY: initial}, END, outputs)
+    gather(output, "time_series.h5", series)
+    gather(output, "planes.h5", velocity_planes)
+    export(output, ["time_series.h5", "planes.h5"])
 
 
 if __name__ == "__main__":

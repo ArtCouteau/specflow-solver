@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import override
 
 from specflow.graph.expressions import Composite, Constant, Expression
+from specflow.graph.requests import Coordinate, Diagnostic
 from specflow.mesh import Mesh
 from specflow.numerics.components import (
     ComponentSum,
@@ -48,11 +49,11 @@ class VorticitySpectral(Composite):
 class StrainRateTensorPhysical(Composite):
     r"""The strain rate $S_{ij} = \tfrac12 (\partial_j u_i + \partial_i u_j)$."""
 
-    velocity_gradient_physical: Expression
+    velocity_spectral: Expression
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        return SymmetricPart(self.velocity_gradient_physical)
+        return ToPhysical(SymmetricPart(Gradient(self.velocity_spectral)))
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,7 @@ class CFLRate(Composite):
 
 
 @dataclass(frozen=True)
-class CFLNumber(Composite):
+class CFLNumber(Diagnostic):
     r"""The CFL number $\Delta t \max \sum_i |u_i| / h$ at a 0-D time step."""
 
     velocity_spectral: Expression
@@ -122,6 +123,14 @@ class CFLNumber(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return self.time_step * CFLRate(self.velocity_spectral)
+
+    @override
+    def label(self) -> str:
+        return r"$\mathrm{CFL}$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()
 
 
 @dataclass(frozen=True)
@@ -142,7 +151,7 @@ class DiffusionRate(Composite):
 
 
 @dataclass(frozen=True)
-class DiffusionNumber(Composite):
+class DiffusionNumber(Diagnostic):
     r"""The diffusion number $\Delta t \max D / h^2$ at a 0-D time step."""
 
     diffusivity_physical: Expression
@@ -151,3 +160,11 @@ class DiffusionNumber(Composite):
     @override
     def expand(self, mesh: Mesh) -> Expression:
         return self.time_step * DiffusionRate(self.diffusivity_physical)
+
+    @override
+    def label(self) -> str:
+        return r"$\mathrm{D}$"
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return ()

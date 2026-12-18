@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from typing import override
 
 from specflow.graph.expressions import Expression, Multiply
-from specflow.numerics.components import Outer
-from specflow.numerics.dealiasing import DealiasedProduct
-from specflow.numerics.spectral import Divergence
+from specflow.numerics.components import Cross3D, Outer
+from specflow.numerics.dealiasing import QuadraticDealiasing
+from specflow.numerics.spectral import Curl3D, Divergence
 from specflow.terms.base import NonlinearTerm
 
 
@@ -15,12 +15,12 @@ class Advection(NonlinearTerm):
 
     def __init__(
         self,
-        dealiased_product: type[DealiasedProduct],
+        dealiasing: type[QuadraticDealiasing],
         *,
         variable: str,
         velocity: str,
     ) -> None:
-        self._dealiased_product = dealiased_product
+        self._dealiasing = dealiasing
         self._variable = variable
         self._velocity = velocity
 
@@ -32,10 +32,28 @@ class AdvectionDivergenceFormVector(Advection):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        flux_spectral = self._dealiased_product(
+        flux_spectral = self._dealiasing(
             state[self._variable], state[self._velocity], Outer
         )
         return -Divergence(flux_spectral)
+
+
+class AdvectionRotationalFormVector(Advection):
+    r"""Advection of the velocity in rotational form, $u \times \omega$, in 3D only.
+
+    It differs from the divergence form by the gradient $\nabla (u^2 / 2)$,
+    which only the incompressible projection of the equation removes.
+    """
+
+    def __init__(self, dealiasing: type[QuadraticDealiasing], *, velocity: str) -> None:
+        super().__init__(dealiasing, variable=velocity, velocity=velocity)
+
+    @override
+    def contribution(
+        self, state: Mapping[str, Expression], time: Expression
+    ) -> Expression:
+        velocity_spectral = state[self._velocity]
+        return self._dealiasing(velocity_spectral, Curl3D(velocity_spectral), Cross3D)
 
 
 class AdvectionDivergenceFormScalar(Advection):
@@ -45,7 +63,7 @@ class AdvectionDivergenceFormScalar(Advection):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        flux_spectral = self._dealiased_product(
+        flux_spectral = self._dealiasing(
             state[self._variable], state[self._velocity], Multiply
         )
         return -Divergence(flux_spectral)

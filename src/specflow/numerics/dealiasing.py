@@ -17,7 +17,7 @@ type Bilinear = Callable[[Expression, Expression], Expression]
 
 
 @dataclass(frozen=True)
-class DealiasedProduct(Composite):
+class QuadraticDealiasing(Composite):
     """A bilinear pointwise map of two spectral fields, free of aliasing errors.
 
     A field passed as both factors is transformed once. Each product keeps the
@@ -37,7 +37,7 @@ class DealiasedProduct(Composite):
 
 
 @dataclass(frozen=True)
-class TwoThirdsProduct(DealiasedProduct):
+class TwoThirdsRule(QuadraticDealiasing):
     """The 2/3 rule: a spherical truncation of the product to $|n| < N/3$."""
 
     radius: ClassVar[float] = 2 / 3
@@ -51,7 +51,7 @@ class TwoThirdsProduct(DealiasedProduct):
 
 
 @dataclass(frozen=True)
-class PhaseShiftProduct(DealiasedProduct):
+class PhaseShift(QuadraticDealiasing):
     r"""Phase shifting: the mean of the product and of the product shifted by $h/2$.
 
     The factors are shifted by $h/2$ in every direction and their product

@@ -37,11 +37,11 @@ class Mesh:
     dtype: torch.dtype
     device: torch.device
     integer_wavenumbers: torch.Tensor = field(repr=False)
+    integer_wavenumbers_squared: torch.Tensor = field(repr=False)
     wavenumbers: torch.Tensor = field(repr=False)
     wavenumbers_squared: torch.Tensor = field(repr=False)
     nyquist_mask: torch.Tensor = field(repr=False)
     parseval_weights: torch.Tensor = field(repr=False)
-    coordinates: torch.Tensor = field(repr=False)
 
     def __init__(
         self,
@@ -71,13 +71,11 @@ class Mesh:
             "dtype": dtype,
             "device": integers.device,
             "integer_wavenumbers": integers,
+            "integer_wavenumbers_squared": Mesh._squared_norm(integers),
             "wavenumbers": wavenumbers,
             "wavenumbers_squared": wavenumbers.square().sum(dim=0),
             "nyquist_mask": nyquist.any(dim=0).logical_not_().to(dtype),
             "parseval_weights": Mesh._parseval_weights(integers, nyquist, dtype),
-            "coordinates": Mesh._coordinates(
-                split, length / points, dtype, integers.device
-            ),
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
@@ -123,13 +121,17 @@ class Mesh:
         return 2 - on_plane.to(dtype)
 
     @staticmethod
-    def _coordinates(
-        decomposition: Decomposition,
-        spacing: float,
-        dtype: torch.dtype,
-        device: torch.device,
-    ) -> torch.Tensor:
-        indices = torch.arange(decomposition.points, device=device).to(dtype)
-        axes = [indices[s] for s in decomposition.physical_slices]
+    def _squared_norm(integers: torch.Tensor) -> torch.Tensor:
+        """Return the exact integers $|n|^2$, summed in place without a copy of $n$."""
+        components = integers.unbind(dim=0)
+        squared = components[0].square()
+        for component in components[1:]:
+            squared.addcmul_(component, component)
+        return squared
+
+    def coordinates(self) -> torch.Tensor:
+        """Return the coordinates $x$ of the local mesh points, built at each call."""
+        indices = torch.arange(self.points, device=self.device).to(self.dtype)
+        axes = [indices[s] for s in self.decomposition.physical_slices]
         grids = torch.meshgrid(*axes, indexing="ij")
-        return torch.stack(grids).mul_(spacing)
+        return torch.stack(grids).mul_(self.spacing)
