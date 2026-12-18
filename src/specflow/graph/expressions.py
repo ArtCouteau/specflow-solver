@@ -135,19 +135,6 @@ class ComponentwiseOperation(Operation):
 
 
 @dataclass(frozen=True)
-class StructuralOperation(Operation, ABC):
-    """An operation whose components are expressions of its operands' components."""
-
-    @abstractmethod
-    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
-        """Return the component at a nonempty ``index``."""
-
-    def axes(self, operands: tuple[int, ...]) -> int:
-        """Return a lower bound on the result's component axes from its operands'."""
-        return max(1, *operands)
-
-
-@dataclass(frozen=True)
 class Multiply(ComponentwiseOperation):
     """The product $a b$."""
 
