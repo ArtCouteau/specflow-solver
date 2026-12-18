@@ -13,7 +13,7 @@ from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
-from specflow.logs import configure_logging, logger
+from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import (
@@ -143,10 +143,15 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
             "resolution": (resolution_number, resolution),
         },
     )
-    logger.info(
-        f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
-        f"dissipation {dissipation[0].item():.5g} +- {dissipation[1].item():.2g}, "
-        f"Re_lambda {reynolds.item():.4g}, kappa_max eta {resolution.item():.4g}"
+    log_window_statistics(
+        WINDOW_START,
+        END,
+        [
+            ("Injection rate", injection[0].item(), injection[1].item()),
+            ("Dissipation", dissipation[0].item(), dissipation[1].item()),
+            ("Re_lambda", reynolds.item(), None),
+            ("kappa_max eta", resolution.item(), None),
+        ],
     )
 
 
@@ -262,7 +267,6 @@ def main() -> None:
         )
     write_scales(mesh, statistics, viscosity)
     export(output, ["time_series.h5", "planes.h5", statistics.name])
-    logger.info(f"finished at t = {END:.6g}")
 
 
 if __name__ == "__main__":

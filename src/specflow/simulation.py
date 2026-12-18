@@ -231,14 +231,20 @@ class Simulation:
                         integrator.time_step,
                     )
         finally:
+            wall = clock.perf_counter() - run_start
+            seconds = int(wall)
+            lines = [
+                f"The run reached t = {time:.6g} after {step - start.step} steps in "
+                f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}."
+            ]
             if self.timed:
                 plans = integrator.plans
                 if writer is not None:
                     plans += writer.plans
-                wall = clock.perf_counter() - run_start
-                logger.info(Simulation._timing_table(plans, wall))
+                lines.append(Simulation._timing_table(plans, wall))
             if self.mesh.device.type == "cuda":
-                Simulation._log_cuda_memory(self.mesh.device)
+                lines.extend(Simulation._cuda_memory(self.mesh.device))
+            logger.info("\n".join(lines))
         return values
 
     def _log_start(self, resumed: bool, outputs: Outputs | None) -> None:
@@ -274,8 +280,8 @@ class Simulation:
         )
 
     @staticmethod
-    def _log_cuda_memory(device: torch.device) -> None:
-        """Log the memory summary and peak of a CUDA device.
+    def _cuda_memory(device: torch.device) -> list[str]:
+        """Return the peak memory line of a CUDA device, and log its summary at DEBUG.
 
         A CUDA error while reading them, such as after a device-side assert, is
         logged as a warning instead of raised, so it never masks the error of a
@@ -286,9 +292,9 @@ class Simulation:
             peak = torch.cuda.max_memory_allocated(device) / 1e9
         except RuntimeError:
             logger.warning("No CUDA memory report", exc_info=True)
-            return
-        logger.info(summary)
-        logger.info(f"peak memory allocated {peak:.3f} GB")
+            return []
+        logger.debug(summary)
+        return [f"Peak memory allocated: {peak:.3f} GB."]
 
     @staticmethod
     def _timing_table(plans: Sequence[Plan], wall: float) -> str:

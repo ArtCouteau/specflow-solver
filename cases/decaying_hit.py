@@ -12,7 +12,7 @@ from specflow.graph.expressions import total
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
-from specflow.logs import configure_logging, logger
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import ShellWavenumbers
@@ -173,7 +173,6 @@ def main() -> None:
     simulation.run({VELOCITY: initial}, END, outputs, START)
     gather(output, "time_series.h5", series)
     export(output, ["time_series.h5"])
-    logger.info(f"finished at t = {END:.6g} s")
 
 
 if __name__ == "__main__":
