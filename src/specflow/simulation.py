@@ -263,13 +263,13 @@ class Simulation:
         integrator = self.integrator
         rows = [
             ("Step", f"{step}"),
-            ("Time", f"{time:.4f}"),
+            ("Time", f"{time:.6g}"),
             (
                 "Time step",
                 f"{integrator.time_step:.2e}, set by {integrator.proposed_by}",
             ),
             *(
-                (name.capitalize(), f"{limit.value:.2f}")
+                (name, f"{limit.value:.2f}")
                 for name, limit in integrator.limits.items()
             ),
             ("Per step", f"{per_step:.3f} s"),

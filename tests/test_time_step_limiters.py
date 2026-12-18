@@ -138,8 +138,7 @@ def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> 
     assert plans == {"Plan step", "Plan limiter_rates"}
     lines = progress_lines(caplog)[-1].split("\n")
     labels = [line.split(":")[0] for line in lines]
-    names = [name.capitalize() for name in integrator.limits]
-    assert labels == ["Step", "Time", "Time step", *names, "Per step"]
+    assert labels == ["Step", "Time", "Time step", *integrator.limits, "Per step"]
     assert lines[2].endswith(f", set by {integrator.proposed_by}")
     columns = {len(line) - len(line.split(":", 1)[1].lstrip()) for line in lines}
     assert len(columns) == 1
