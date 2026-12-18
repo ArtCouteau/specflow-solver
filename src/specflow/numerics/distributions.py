@@ -7,7 +7,7 @@ from typing import override
 import torch
 
 from specflow.graph.expressions import (
-    ComponentwiseReduction,
+    ComponentwiseOperation,
     Expression,
     Operation,
 )
@@ -16,7 +16,7 @@ from specflow.mesh import Mesh
 
 
 @dataclass(frozen=True)
-class RawMoments(ComponentwiseReduction):
+class RawMoments(ComponentwiseOperation):
     r"""The raw moments $\langle f^p \rangle$ for $p = 1, \dots, P$."""
 
     field_physical: Expression
@@ -35,7 +35,7 @@ class RawMoments(ComponentwiseReduction):
         return moments.div_(mesh.points**mesh.dimension)
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 0
 
 
@@ -66,7 +66,7 @@ class HistogramCentres(Operation):
 
 
 @dataclass(frozen=True)
-class Histogram(ComponentwiseReduction):
+class Histogram(ComponentwiseOperation):
     """The integer counts of a field over the bins of ``HistogramEdges``."""
 
     field_physical: Expression
@@ -83,7 +83,7 @@ class Histogram(ComponentwiseReduction):
         )
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 1
 
 

@@ -10,7 +10,6 @@ from specflow.graph.expressions import (
     Capture,
     Component,
     ComponentwiseOperation,
-    ComponentwiseReduction,
     Composite,
     Constant,
     Derivative,
@@ -204,7 +203,7 @@ class SmoothingFilter(Composite):
 
 
 @dataclass(frozen=True)
-class Plane(ComponentwiseReduction):
+class Plane(ComponentwiseOperation):
     """A copy of the plane at ``index`` along a spatial axis of a 3D field."""
 
     field_physical: Expression
@@ -220,7 +219,7 @@ class Plane(ComponentwiseReduction):
         )
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return mesh.dimension - 1
 
 
@@ -264,7 +263,7 @@ class ConvolutionPartner(ComponentwiseOperation):
 
 
 @dataclass(frozen=True)
-class ModeValue(ComponentwiseReduction):
+class ModeValue(ComponentwiseOperation):
     """The coefficient $f(n)$ of a spectral field at the integer wavevector $n$."""
 
     field_spectral: Expression
@@ -281,12 +280,12 @@ class ModeValue(ComponentwiseReduction):
         return value.conj_physical() if mirrored else value
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 0
 
 
 @dataclass(frozen=True)
-class ZeroPlane(ComponentwiseReduction):
+class ZeroPlane(ComponentwiseOperation):
     """The plane $n_3 = 0$ of a 3D spectral field, over every $n_1, n_2$, on rank 0."""
 
     field_spectral: Expression
@@ -296,12 +295,12 @@ class ZeroPlane(ComponentwiseReduction):
         return mesh.decomposition.gather(field_spectral)[..., 0].clone()
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 2
 
 
 @dataclass(frozen=True)
-class BothHalves(ComponentwiseReduction):
+class BothHalves(ComponentwiseOperation):
     """The 2D field at every $n$, from its values at $n$ and $-n$ on one half."""
 
     direct_spectral: Expression
@@ -322,5 +321,5 @@ class BothHalves(ComponentwiseReduction):
         return torch.cat([direct, mirrored], dim=-1)
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 2

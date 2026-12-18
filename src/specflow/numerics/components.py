@@ -109,7 +109,7 @@ class OffDiagonal(Composite):
     def expand(self, mesh: Mesh) -> Expression:
         d = mesh.dimension
         if d == 1:
-            return NoComponents(Component(self.t, (0, 0)))
+            raise ValueError("OffDiagonal needs a 2D or 3D mesh, got 1D")
         return Stack(
             tuple(
                 Component(self.t, (i, j)) for i in range(d) for j in range(d) if i != j
@@ -140,18 +140,6 @@ class SymmetricComponents(Composite):
     def expand(self, mesh: Mesh) -> Expression:
         pairs = symmetric_pairs(mesh.dimension)
         return Stack(tuple(Component(self.t, pair) for pair in pairs))
-
-
-@dataclass(frozen=True)
-class NoComponents(Operation):
-    """The field with an empty last component axis, shaped as the scalar ``like``."""
-
-    like: Expression
-
-    @override
-    def compute(self, mesh: Mesh, like: torch.Tensor) -> torch.Tensor:
-        d = mesh.dimension
-        return like.new_empty((*like.shape[:-d], 0, *like.shape[-d:]))
 
 
 @dataclass(frozen=True)

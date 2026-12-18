@@ -10,7 +10,6 @@ from specflow.graph.expressions import (
     Capture,
     Component,
     ComponentwiseOperation,
-    ComponentwiseReduction,
     Composite,
     Constant,
     Expression,
@@ -221,16 +220,15 @@ class Lowering:
             return known
         node = self._source.nodes[index]
         operands = self._source.operands(index)
-        if isinstance(node, ComponentwiseReduction):
-            after = node.axes_after(self._mesh)
-        elif isinstance(node, Constant):
+        if isinstance(node, Constant):
             after = 0
         elif isinstance(node, Component | Stack | ComponentwiseOperation):
             split = [operand for operand in operands if self._splits(operand)]
-            after = max(
-                (self._axes_after(operand) for operand in split or operands),
-                default=self._mesh.dimension,
-            )
+            counts = tuple(self._axes_after(operand) for operand in split or operands)
+            if isinstance(node, ComponentwiseOperation):
+                after = node.axes_after(self._mesh, counts)
+            else:
+                after = max(counts, default=self._mesh.dimension)
         else:
             after = self._mesh.dimension
         self._after[index] = after
