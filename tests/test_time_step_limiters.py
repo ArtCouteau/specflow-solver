@@ -120,7 +120,25 @@ def test_the_cfl_number_reaches_its_target(
 
 
 def progress_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [m for m in caplog.messages if "s per step" in m]
+    return [m for m in caplog.messages if m.startswith("Step:")]
+
+
+def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> None:
+    mesh = make_mesh()
+    integrator = make_integrator()
+    simulation = make_simulation(mesh, integrator)
+    simulation.log_every = 3
+
+    with caplog.at_level(logging.INFO, logger="specflow"):
+        simulation.run(taylor_green_with_mean_flow(mesh), 1)
+
+    lines = progress_lines(caplog)[-1].split("\n")
+    labels = [line.split(":")[0] for line in lines]
+    names = [name.capitalize() for name in integrator.limits]
+    assert labels == ["Step", "Time", "Time step", *names, "Per step"]
+    assert lines[2].endswith(f", set by {integrator.proposed_by}")
+    columns = {len(line) - len(line.split(":", 1)[1].lstrip()) for line in lines}
+    assert len(columns) == 1
 
 
 def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
