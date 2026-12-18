@@ -1,7 +1,6 @@
 """The 3D Taylor-Green vortex at Re 1250 without a model, as one script."""
 
 import argparse
-import logging
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -68,8 +67,6 @@ A_PRIORI_MOMENTS = {
     ),
     "strain_rate_cube": r"$\langle \dot{\bar\gamma}^3 \rangle$",
 }
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def a_priori_moments(
@@ -190,7 +187,6 @@ def main() -> None:
     gather(output, "time_series.h5", series)
     gather(output, "planes.h5", velocity_planes)
     export(output, ["time_series.h5", "planes.h5"])
-    logger.info(f"finished at t = {END}")
 
 
 if __name__ == "__main__":

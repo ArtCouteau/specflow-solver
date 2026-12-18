@@ -37,7 +37,7 @@ naming it; netCDF forbids mixing scaled and unscaled axes, so a dataset missing 
 coordinate gets no dimension scale at all, and its axes read as ``phony_dim``s.
 """
 
-import logging
+from specflow.logs import logger
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,8 +60,6 @@ STEP_LABEL = "$n$"
 COORDINATE_NAMES = "coordinate_names"
 COORDINATE_LABELS = "coordinate_labels"
 COORDINATE_VALUES = "coordinate_values_"
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -126,7 +124,7 @@ def _write_group(file: h5py.File, path: Path) -> None:
     for entry in copied:
         described = path.name == INFO_NAME or entry.name in RESERVED_NAMES
         if not described and "label" not in entry.dataset.attrs:
-            logger.warning(f"{entry.dataset.name} has no label")
+            logger.warning(f"Dataset {entry.dataset.name} has no label")
         _attach(group, entry, scales)
 
 
@@ -185,7 +183,8 @@ def _coordinates(attributes: dict[str, Any], name: str) -> tuple[_Coordinate, ..
     missing = [coordinate for coordinate in names if coordinate not in values]
     if len(labels) != len(names) or missing:
         logger.warning(
-            f"{name} stores incomplete coordinates; exported without dimension scales"
+            f"Dataset {name} stores incomplete coordinates; "
+            "exported without dimension scales"
         )
         return ()
     return tuple(
@@ -201,7 +200,7 @@ def _attach(group: h5py.Group, entry: _Copied, scales: dict[str, h5py.Dataset]) 
     axes = dataset.ndim - len(leading)
     if len(entry.coordinates) != axes:
         logger.warning(
-            f"{name} has {len(entry.coordinates)} coordinates for {axes} axes"
+            f"Dataset {name} has {len(entry.coordinates)} coordinates for {axes} axes"
             f"{' besides time' if leading else ''}; exported without dimension scales"
         )
         return
@@ -215,7 +214,7 @@ def _attach(group: h5py.Group, entry: _Copied, scales: dict[str, h5py.Dataset]) 
             return
         if scale.shape != (dataset.shape[axis],):
             logger.warning(
-                f"{name} has {dataset.shape[axis]} values on axis {axis}, its "
+                f"Dataset {name} has {dataset.shape[axis]} values on axis {axis}, its "
                 f"coordinate {scale.name} {scale.shape[0]}; exported without "
                 "dimension scales"
             )
@@ -235,7 +234,7 @@ def _scale(
     if name not in scales:
         if name in group or name in RESERVED_NAMES:
             logger.warning(
-                f"coordinate {name!r} of {dataset} clashes with a dataset "
+                f"Coordinate {name!r} of {dataset} clashes with a dataset "
                 f"of {group.name}; exported without dimension scales"
             )
             return None
@@ -254,7 +253,7 @@ def _scale(
         coordinate.values
     ):
         logger.warning(
-            f"coordinate {name!r} of {dataset} differs from the one of the "
+            f"Coordinate {name!r} of {dataset} differs from the one of the "
             f"same name in {group.name}; exported without dimension scales"
         )
         return None

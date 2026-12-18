@@ -81,6 +81,15 @@ def append_resume(path: Path, commit: str, time: float) -> None:
         commits[rows] = commit
 
 
+def run_info_rows(run_info: RunInfo, mesh: Mesh) -> list[tuple[str, str, str]]:
+    """Return the group, name and value of each run-info entry, the mesh first."""
+    return [
+        (group, name, f"{value:.6g}" if isinstance(value, float) else f"{value}")
+        for group, attributes in _groups(run_info, mesh).items()
+        for name, value in attributes.items()
+    ]
+
+
 def _groups(run_info: RunInfo, mesh: Mesh) -> dict[str, Mapping[str, Any]]:
     return {
         MESH_GROUP: {

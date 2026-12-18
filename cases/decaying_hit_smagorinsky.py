@@ -1,7 +1,6 @@
 """Decaying grid turbulence of Comte-Bellot and Corrsin (1971), with Smagorinsky."""
 
 import argparse
-import logging
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -92,8 +91,6 @@ INITIAL_SPECTRUM = (
     1.34,
     0.80,
 )
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def initial_spectrum(mesh: Mesh) -> torch.Tensor:
@@ -193,7 +190,6 @@ def main() -> None:
     simulation.run({VELOCITY: initial}, END, outputs, START)
     gather(output, "time_series.h5", series)
     export(output, ["time_series.h5"])
-    logger.info(f"finished at t = {END:.6g} s")
 
 
 if __name__ == "__main__":

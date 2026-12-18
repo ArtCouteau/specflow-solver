@@ -1,7 +1,6 @@
 """Validate the case scripts on their prescribed meshes against their references."""
 
 import argparse
-import logging
 import re
 import subprocess
 import sys
@@ -14,7 +13,7 @@ import h5py
 import numpy as np
 import numpy.typing as npt
 
-from specflow.logs import configure_logging
+from specflow.logs import configure_logging, logger, table
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import band_edge
 from specflow.processing.export import (
@@ -109,8 +108,6 @@ REFERENCE_LABELS = {
 type Columns = dict[str, npt.NDArray[np.float64]]
 type Coordinates = Sequence[tuple[str, str, npt.NDArray[np.float64]]]
 type Row = tuple[str, str, str, str, str]
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 class Verdict(StrEnum):
@@ -543,12 +540,12 @@ def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
 def launch(run: Run, directory: Path, flow: Flow) -> bool:
     """Skip a finished run, launch a missing one, and return whether it finished."""
     if finished(directory, flow.end, flow.files):
-        logger.info(f"{run.name} is finished, skipped")
+        logger.info(f"Run {run.name} is finished, skipped")
         return True
     if directory.exists():
-        logger.error(f"{run.name} did not finish, delete {directory} to launch it")
+        logger.error(f"Run {run.name} did not finish, delete {directory} to launch it")
         return False
-    logger.info(f"launching {run.name}")
+    logger.info(f"Launching {run.name}")
     command = [sys.executable, str(HERE / run.script), str(run.points)]
     command += ["--output", str(directory)]
     completed = subprocess.run(command, cwd=HERE, check=False)
@@ -611,7 +608,7 @@ def write_validation(
         add_to_export(directory, VALIDATION_NAME)
     else:
         logger.warning(
-            f"{directory.name} has no {EXPORT_NAME}; validation not exported"
+            f"Directory {directory.name} has no {EXPORT_NAME}; validation not exported"
         )
 
 
@@ -620,16 +617,6 @@ def describe(value: npt.NDArray[np.float64]) -> str:
     if value.ndim == 0:
         return f"{float(value):.4e}"
     return f"{float(value.min()):.4e} to {float(value.max()):.4e}"
-
-
-def table(rows: Sequence[Row]) -> str:
-    """Return the rows of run, check, value, criterion and verdict, aligned."""
-    header = ("run", "check", "value", "criterion", "verdict")
-    widths = [max(len(row[column]) for row in (header, *rows)) for column in range(5)]
-    return "\n".join(
-        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True))
-        for row in (header, *rows)
-    )
 
 
 def check_run(flow: Flow, run: Run, finished: Mapping[Run, Path]) -> list[Row]:
@@ -686,7 +673,9 @@ def main() -> None:
         for name in names
         for row in validate(FLOWS[name], output, arguments.largest_mesh)
     ]
-    print(table(rows))
+    logger.info(
+        table(("run", "check", "value", "criterion", "verdict"), rows, right=(2,))
+    )
     if any(row[-1] == Verdict.FAIL for row in rows):
         sys.exit(1)
 

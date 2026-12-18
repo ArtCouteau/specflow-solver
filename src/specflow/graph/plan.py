@@ -1,5 +1,6 @@
 """The plans that evaluate expressions: nodes ordered, merged and run in one pass."""
 
+from specflow.logs import logger, table
 import logging
 import time
 from collections import Counter
@@ -33,7 +34,6 @@ from specflow.mesh import Mesh
 
 PLAIN_TYPES = (bool, int, float, complex, str, tuple, type(None))
 
-logger = logging.getLogger(__name__)
 
 type _Step = tuple[str, int, int, int, Slot]
 
@@ -64,8 +64,8 @@ class Plan:
         mesh: Mesh,
         *,
         name: str,
-        log_level: int = logging.INFO,
         timed: bool = False,
+        one_off: bool = False,
     ) -> None:
         self.name = name
         self.evaluations = 0
@@ -104,8 +104,11 @@ class Plan:
         self.captures = frozenset(
             node for node in self._nodes if isinstance(node, Capture)
         )
-        logger.log(log_level, self.description())
-        logger.debug(self.description(full=True))
+        level = logging.DEBUG if one_off else logging.INFO
+        logger.log(level, f"Plan {self.name}: {len(self._nodes)} nodes.")
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(self._summary())
+            logger.debug(self._table())
 
     def evaluate(self, values: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """Return the tensor of each request from the arguments' values, by name.
@@ -315,12 +318,6 @@ class Plan:
             for tensor in chain(computed.values(), others)
         )
 
-    def description(self, *, full: bool = False) -> str:
-        """Return the plan's summary per composite, or its table of nodes if `full`."""
-        if full:
-            return self._table()
-        return self._summary()
-
     def _summary(self) -> str:
         counts: dict[str, int] = {}
         for built_by in self._built_by:
@@ -331,15 +328,13 @@ class Plan:
             for composite in {self._built_by[i] for i in self._reachable(output)}:
                 if composite:
                     served[composite].append(request)
-        rows = [("composite", "nodes", "requests")]
-        rows += [
+        rows = [
             (composite, str(count), ", ".join(served[composite]))
             for composite, count in counts.items()
         ]
-        return self._render(rows, f"plan {self.name}: {len(self._nodes)} nodes")
+        return table(("composite", "nodes", "requests"), rows, right=(1,))
 
     def _table(self) -> str:
-        rows = [("#", "node", "built by", "output", "accumulates", "frees")]
         accumulates: list[list[str]] = [[] for _ in self._nodes]
         for kind, index, total, count, slot in self._schedule:
             if kind in (OPEN, TAKE_OVER, ADD):
@@ -347,6 +342,7 @@ class Plan:
                 fused = " fused" if index in self._fused else ""
                 into = f"#{total}{list(slot) if slot else ''}"
                 accumulates[index].append(f"{kind} {into}{times}{fused}")
+        rows: list[tuple[str, ...]] = []
         for index in range(len(self._nodes)):
             outputs = [r for r, output in self._outputs.items() if output == index]
             rows.append(
@@ -359,18 +355,11 @@ class Plan:
                     ", ".join(map(str, self._frees[index])),
                 )
             )
-        return self._render(rows, f"plan {self.name}: {len(self._nodes)} nodes")
-
-    @staticmethod
-    def _render(rows: list[tuple[str, ...]], title: str) -> str:
-        widths = [
-            max(len(row[column]) for row in rows) for column in range(len(rows[0]))
-        ]
-        lines = [title]
-        for row in rows:
-            cells = (cell.ljust(width) for cell, width in zip(row, widths))
-            lines.append(" | ".join(cells).rstrip())
-        return "\n".join(lines)
+        return table(
+            ("#", "node", "built by", "output", "accumulates", "frees"),
+            rows,
+            right=(0,),
+        )
 
     def _reachable(self, output: int) -> set[int]:
         found: set[int] = set()
@@ -624,7 +613,5 @@ def evaluate(
     values: Mapping[str, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Return the tensor of one expression from the arguments' values, by name."""
-    plan = Plan(
-        {"expression": expression}, mesh, name="evaluate", log_level=logging.DEBUG
-    )
+    plan = Plan({"expression": expression}, mesh, name="evaluate", one_off=True)
     return plan.evaluate({} if values is None else values)["expression"]

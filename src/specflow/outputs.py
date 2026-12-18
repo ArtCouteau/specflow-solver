@@ -1,6 +1,6 @@
 """The outputs of a simulation in one directory: its snapshots and gathered files."""
 
-import logging
+from specflow.logs import logger
 import math
 import shutil
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -40,7 +40,6 @@ from specflow.snapshots import (
     write_state,
 )
 
-logger = logging.getLogger(__name__)
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 
@@ -249,7 +248,7 @@ class OutputWriter:
                 if later > index:
                     folder = snapshot_path(self._path, later)
                     shutil.rmtree(folder)
-                    logger.info(f"deleted snapshot {folder}")
+                    logger.info(f"Deleted snapshot {folder}")
             append_resume(self._path / INFO_NAME, code_commit(), time)
         self._index = index + 1
 
@@ -324,10 +323,10 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
     steps: list[int] = []
     rows: dict[str, list[npt.NDArray[Any]]] = {path: [] for path in paths}
     attributes: dict[str, dict[str, Any]] = {}
-    for folder in snapshot_paths(directory):
+    folders = snapshot_paths(directory)
+    for folder in folders:
         file_path = folder / DIAGNOSTICS_NAME
         if not file_path.is_file():
-            logger.warning(f"snapshot {folder.name} holds no diagnostics; skipped")
             continue
         try:
             with h5py.File(file_path, "r") as file:
@@ -341,12 +340,14 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
                         row[path] = (np.asarray(dataset[()]), dict(dataset.attrs))
         except OSError:
             logger.warning(
-                f"snapshot {folder.name} diagnostics cannot be read; skipped"
+                f"Snapshot {folder.name} diagnostics cannot be read; skipped"
             )
+            continue
+        if len(missing) == len(paths):
             continue
         if missing:
             logger.warning(
-                f"snapshot {folder.name} holds no {', '.join(missing)}; skipped"
+                f"Snapshot {folder.name} holds no {', '.join(missing)}; skipped"
             )
             continue
         times.append(time)
@@ -374,3 +375,4 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
         for path in paths:
             dataset = series.create_dataset(path, data=np.stack(rows[path]))
             dataset.attrs.update(attributes[path])
+    logger.info(f"Gathered {name} from {len(times)} of {len(folders)} snapshots.")

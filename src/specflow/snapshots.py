@@ -1,6 +1,6 @@
 """The snapshots of a run: their folders, their loading and the offline pass."""
 
-import logging
+from specflow.logs import logger
 import re
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping
@@ -22,8 +22,6 @@ SNAPSHOT_NAME = re.compile("[0-9]+")
 DIAGNOSTICS_NAME = "diagnostics.h5"
 STATE_NAME = "state.h5"
 RESERVED_NAMES = ("time", "step")
-
-logger = logging.getLogger(__name__)
 
 
 class Snapshot:
@@ -179,7 +177,7 @@ def snapshots(directory: Path | str, mesh: Mesh) -> Iterator[Snapshot]:
         try:
             snapshot = load_snapshot(path, mesh)
         except OSError:
-            logger.warning(f"snapshot {path.name} cannot be read; skipped")
+            logger.warning(f"Snapshot {path.name} cannot be read; skipped")
             continue
         yield snapshot
 

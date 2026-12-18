@@ -4,7 +4,7 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 
 ## Design
 
-- Explicit dependencies through constructors; no global context. Module loggers (`logging.getLogger(__name__)`) are the only accepted global; the library configures only the `specflow` logger, and only when asked (`specflow.logs.configure_logging`), and adds no handler on import. Cases call it and log under the `specflow` hierarchy.
+- Explicit dependencies through constructors; no global context. The `specflow` logger (`specflow.logs.logger`) is the only accepted global and the only logger: no module or case keeps one of its own. The library configures it only when asked (`specflow.logs.configure_logging`) and adds no handler on import.
 - What the primitive operations can express is a Composite of them, never a public helper function on tensors.
 - A private helper serving one class is a private (static) method of that class; a helper shared by several classes stays a module-level private function.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s), never a `typing.Protocol`, so a missing method fails at instantiation and `isinstance` needs no `runtime_checkable`; an implementation inherits its base explicitly and marks its methods `@override`.

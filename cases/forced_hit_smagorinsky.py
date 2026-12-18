@@ -1,7 +1,6 @@
 """Forced HIT with Smagorinsky's closure, at the viscosity of the $N = 128$ DNS."""
 
 import argparse
-import logging
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,7 +13,7 @@ from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
-from specflow.logs import configure_logging
+from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import histogram, raw_moments
@@ -112,8 +111,6 @@ WINDOW = (
     "viscosity_counts",
 )
 
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
-
 
 def viscosity_for(points: int) -> float:
     """Return the viscosity giving the target resolution at the target dissipation."""
@@ -160,14 +157,19 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
             "resolution": (resolution_number, resolution),
         },
     )
-    shares = ", ".join(
-        f"{name} {mean.item():.5g} +- {error.item():.2g}"
-        for name, (mean, error) in zip(parts, dissipations, strict=True)
-    )
-    logger.info(
-        f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
-        f"dissipation {dissipation.item():.5g} ({shares}), "
-        f"Re_lambda {reynolds.item():.4g}, kappa_max eta {resolution.item():.4g}"
+    log_window_statistics(
+        WINDOW_START,
+        END,
+        [
+            ("Injection rate", injection[0].item(), injection[1].item()),
+            ("Dissipation", dissipation.item(), None),
+            *(
+                (name.replace("_", " ").capitalize(), mean.item(), error.item())
+                for name, (mean, error) in zip(parts, dissipations, strict=True)
+            ),
+            ("Re_lambda", reynolds.item(), None),
+            ("kappa_max eta", resolution.item(), None),
+        ],
     )
 
 
@@ -319,7 +321,6 @@ def main() -> None:
         )
     write_scales(mesh, statistics, viscosity)
     export(output, ["time_series.h5", "planes.h5", statistics.name])
-    logger.info(f"finished at t = {END:.6g}")
 
 
 if __name__ == "__main__":

@@ -1,11 +1,13 @@
 """The time integration of a set of equations from an initial state."""
 
-import logging
+from specflow.logs import duration, logger, table
 import math
+import sys
 import time as clock
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 import torch
 
@@ -16,9 +18,8 @@ from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
 from specflow.outputs import Output, Outputs, OutputWriter, Restart
 from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
-from specflow.snapshots import Snapshot
-
-logger = logging.getLogger(__name__)
+from specflow.run_info import run_info_rows
+from specflow.snapshots import Snapshot, code_commit
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,9 @@ class Simulation:
     A run builds timed plans if ``timed`` is set when it starts, and then logs
     the share of each plan in its wall time, which spans the whole run, the
     building of the plans included; that building counts as outside the plans.
-    A run logs its progress line every ``log_every`` steps.
+    A run opens its log with a sentence naming its case, the script launched,
+    and its commit, followed by the table of its run info if it has outputs,
+    and logs its progress every ``log_every`` steps.
     """
 
     def __init__(
@@ -69,7 +72,7 @@ class Simulation:
         self.equations = tuple(equations)
         self.integrator = integrator
         self.timed = False
-        self.log_every = 1
+        self.log_every = 100
         self.state = State(mesh, self._check_variables())
         self._check_linear_operators()
 
@@ -123,9 +126,7 @@ class Simulation:
 
     def _check_linear_operators(self) -> None:
         operators = {e.variable: e.linear_operator() for e in self.equations}
-        plan = Plan(
-            operators, self.mesh, name="linear operators", log_level=logging.DEBUG
-        )
+        plan = Plan(operators, self.mesh, name="linear operators", one_off=True)
         names = sorted([*plan.arguments, *(capture.name for capture in plan.captures)])
         if names:
             raise ValueError(
@@ -165,6 +166,7 @@ class Simulation:
         time, step = start.time, start.step
         restart = start.resumed
         run_start = clock.perf_counter()
+        self._log_start(restart is not None, outputs)
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
         writer: OutputWriter | None = None
         stops = [_Stop(end, frozenset())]
@@ -229,29 +231,56 @@ class Simulation:
                         integrator.time_step,
                     )
         finally:
+            wall = clock.perf_counter() - run_start
+            lines = [
+                f"The run reached t = {time:.6g} after {step - start.step} steps in "
+                f"{duration(wall)}."
+            ]
             if self.timed:
                 plans = integrator.plans
                 if writer is not None:
                     plans += writer.plans
-                wall = clock.perf_counter() - run_start
-                logger.info(Simulation._timing_table(plans, wall))
+                lines.append(Simulation._timing_table(plans, wall))
             if self.mesh.device.type == "cuda":
-                Simulation._log_cuda_memory(self.mesh.device)
+                lines.extend(Simulation._cuda_memory(self.mesh.device))
+            logger.info("\n".join(lines))
         return values
+
+    def _log_start(self, resumed: bool, outputs: Outputs | None) -> None:
+        """Log the sentence that opens a run and, with outputs, its run info."""
+        case = Path(sys.argv[0]).stem
+        commit = code_commit()
+        at_commit = f" at commit {commit[:7]}" if commit else ""
+        state = "resumed" if resumed else "fresh"
+        message = f"Starting a {state} run of {case}{at_commit}."
+        if outputs is not None:
+            rows = run_info_rows(outputs.run_info, self.mesh)
+            message += "\n" + table(("group", "name", "value"), rows)
+        logger.info(message)
 
     def _log_progress(self, step: int, time: float, per_step: float) -> None:
         integrator = self.integrator
-        limits = "".join(
-            f"{name} {limit.value:.3g}, " for name, limit in integrator.limits.items()
-        )
+        rows = [
+            ("Step", f"{step}"),
+            ("Time", f"{time:.6g}"),
+            (
+                "Time step",
+                f"{integrator.time_step:.2e}, set by {integrator.proposed_by}",
+            ),
+            *(
+                (name, f"{limit.value:.2f}")
+                for name, limit in integrator.limits.items()
+            ),
+            ("Per step", f"{per_step:.3f} s"),
+        ]
+        width = max(len(label) for label, _ in rows) + 2
         logger.info(
-            f"step {step}, time {time:.6g}, time_step {integrator.time_step:.6g} "
-            f"set by {integrator.proposed_by}, {limits}{per_step:.3g} s per step"
+            "\n".join(f"{label + ':':<{width}}{value}" for label, value in rows)
         )
 
     @staticmethod
-    def _log_cuda_memory(device: torch.device) -> None:
-        """Log the memory summary and peak of a CUDA device.
+    def _cuda_memory(device: torch.device) -> list[str]:
+        """Return the peak memory line of a CUDA device, and log its summary at DEBUG.
 
         A CUDA error while reading them, such as after a device-side assert, is
         logged as a warning instead of raised, so it never masks the error of a
@@ -261,23 +290,28 @@ class Simulation:
             summary = torch.cuda.memory_summary(device)
             peak = torch.cuda.max_memory_allocated(device) / 1e9
         except RuntimeError:
-            logger.warning("no CUDA memory report", exc_info=True)
-            return
-        logger.info(summary)
-        logger.info(f"peak memory allocated {peak:.3f} GB")
+            logger.warning("No CUDA memory report", exc_info=True)
+            return []
+        logger.debug(summary)
+        return [f"Peak memory allocated: {peak:.3f} GB."]
 
     @staticmethod
     def _timing_table(plans: Sequence[Plan], wall: float) -> str:
         rows = [(plan.name, plan.evaluations, plan.total_time) for plan in plans]
         rows.append(("outside plans", 0, wall - sum(row[2] for row in rows)))
-        lines = ["timing of the plans: name | evaluations | time | share of wall time"]
-        lines += [
-            f"{name} | {evaluations} | {seconds:.6f} s | "
-            f"{100 * seconds / wall if wall > 0 else 0.0:.2f} %"
-            for name, evaluations, seconds in rows
-        ]
-        lines.append(f"wall time {wall:.6f} s")
-        return "\n".join(lines)
+        return table(
+            ("plan", "evaluations", "time (s)", "share"),
+            [
+                (
+                    name,
+                    str(evaluations) if evaluations else "",
+                    f"{seconds:.3f}",
+                    f"{100 * seconds / wall if wall > 0 else 0.0:.1f} %",
+                )
+                for name, evaluations, seconds in rows
+            ],
+            right=(1, 2, 3),
+        )
 
     @staticmethod
     @contextmanager
