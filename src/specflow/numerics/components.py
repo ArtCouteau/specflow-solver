@@ -3,14 +3,11 @@
 from dataclasses import dataclass
 from typing import override
 
-import torch
-
 from specflow.graph.expressions import (
     Component,
     Composite,
     Expression,
     Multiply,
-    Operation,
     Stack,
     total,
 )
