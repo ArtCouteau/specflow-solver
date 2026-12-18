@@ -13,7 +13,7 @@ import h5py
 import numpy as np
 import numpy.typing as npt
 
-from specflow.logs import configure_logging, logger
+from specflow.logs import configure_logging, logger, table
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import band_edge
 from specflow.processing.export import (
@@ -619,16 +619,6 @@ def describe(value: npt.NDArray[np.float64]) -> str:
     return f"{float(value.min()):.4e} to {float(value.max()):.4e}"
 
 
-def table(rows: Sequence[Row]) -> str:
-    """Return the rows of run, check, value, criterion and verdict, aligned."""
-    header = ("run", "check", "value", "criterion", "verdict")
-    widths = [max(len(row[column]) for row in (header, *rows)) for column in range(5)]
-    return "\n".join(
-        "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True))
-        for row in (header, *rows)
-    )
-
-
 def check_run(flow: Flow, run: Run, finished: Mapping[Run, Path]) -> list[Row]:
     """Check a finished run, write its checks, and return its rows of the table."""
     directory = finished[run]
@@ -683,7 +673,9 @@ def main() -> None:
         for name in names
         for row in validate(FLOWS[name], output, arguments.largest_mesh)
     ]
-    logger.info(table(rows))
+    logger.info(
+        table(("run", "check", "value", "criterion", "verdict"), rows, right=(2,))
+    )
     if any(row[-1] == Verdict.FAIL for row in rows):
         sys.exit(1)
 

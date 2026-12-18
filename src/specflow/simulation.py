@@ -1,7 +1,6 @@
 """The time integration of a set of equations from an initial state."""
 
-from specflow.logs import logger
-import logging
+from specflow.logs import logger, table
 import math
 import time as clock
 from collections.abc import Generator, Iterator, Mapping, Sequence
@@ -122,9 +121,7 @@ class Simulation:
 
     def _check_linear_operators(self) -> None:
         operators = {e.variable: e.linear_operator() for e in self.equations}
-        plan = Plan(
-            operators, self.mesh, name="linear operators", log_level=logging.DEBUG
-        )
+        plan = Plan(operators, self.mesh, name="linear operators")
         names = sorted([*plan.arguments, *(capture.name for capture in plan.captures)])
         if names:
             raise ValueError(
@@ -279,14 +276,19 @@ class Simulation:
     def _timing_table(plans: Sequence[Plan], wall: float) -> str:
         rows = [(plan.name, plan.evaluations, plan.total_time) for plan in plans]
         rows.append(("outside plans", 0, wall - sum(row[2] for row in rows)))
-        lines = ["timing of the plans: name | evaluations | time | share of wall time"]
-        lines += [
-            f"{name} | {evaluations} | {seconds:.6f} s | "
-            f"{100 * seconds / wall if wall > 0 else 0.0:.2f} %"
-            for name, evaluations, seconds in rows
-        ]
-        lines.append(f"wall time {wall:.6f} s")
-        return "\n".join(lines)
+        return table(
+            ("plan", "evaluations", "time (s)", "share"),
+            [
+                (
+                    name,
+                    str(evaluations) if evaluations else "",
+                    f"{seconds:.3f}",
+                    f"{100 * seconds / wall if wall > 0 else 0.0:.1f} %",
+                )
+                for name, evaluations, seconds in rows
+            ],
+            right=(1, 2, 3),
+        )
 
     @staticmethod
     @contextmanager

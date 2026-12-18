@@ -2,6 +2,7 @@
 
 import logging
 import time
+from collections.abc import Collection, Iterable, Sequence
 from typing import override
 
 logger = logging.getLogger("specflow")
@@ -50,3 +51,22 @@ def configure_logging(level: int = logging.INFO) -> None:
     console.set_name(HANDLER_NAME)
     console.setFormatter(ElapsedFormatter(console.stream.isatty()))
     logger.addHandler(console)
+
+
+def table(
+    header: Sequence[str], rows: Iterable[Sequence[str]], *, right: Collection[int] = ()
+) -> str:
+    """Return a header, a dashed rule and the rows, `right` columns right-aligned."""
+    body = [tuple(row) for row in rows]
+    widths = [
+        max(len(line[column]) for line in (tuple(header), *body))
+        for column in range(len(header))
+    ]
+    rule = tuple("-" * width for width in widths)
+    return "\n".join(
+        "  ".join(
+            cell.rjust(width) if column in right else cell.ljust(width)
+            for column, (cell, width) in enumerate(zip(line, widths, strict=False))
+        ).rstrip()
+        for line in (tuple(header), rule, *body)
+    )
