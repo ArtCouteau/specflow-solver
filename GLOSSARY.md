@@ -193,6 +193,18 @@ _Avoid_: evaluator, schedule
 An operation that sums any number of operands.
 _Avoid_: sum, accumulator
 
+**Component**:
+One scalar field of a field, indexed from its last component axis.
+_Avoid_: entry, element
+
+**Componentwise operation**:
+An operation whose every component reads only that component of its operands.
+_Avoid_: pointwise operation
+
+**Reduction**:
+An operation that replaces the axes after a field's components, such as a volume average, a shell sum or a plane.
+_Avoid_: contraction
+
 ## Parallelism
 
 **Decomposition**:
