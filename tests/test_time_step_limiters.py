@@ -274,13 +274,15 @@ def test_each_output_lands_on_the_multiples_of_its_interval(
             times, expected, rtol=0, atol=LANDING_TOLERANCE * interval
         )
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="specflow"):
+    with caplog.at_level(logging.INFO, logger="specflow"):
         gather(tmp_path, "both.h5", ["kinetic_energy", "velocity_counts", "enstrophy"])
     both = read_dataset(tmp_path / "both.h5", "time")
     torch.testing.assert_close(
         both, torch.tensor([0, 0.3, 0.6, 0.9], dtype=torch.float64), rtol=0, atol=1e-10
     )
-    assert len(caplog.records) == 11
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 10
+    assert caplog.messages[-1] == "Gathered both.h5 from 4 of 15 snapshots."
     with h5py.File(tmp_path / "both.h5", "r") as series:
         edges = series["velocity_counts"].attrs["edges"]
     torch.testing.assert_close(

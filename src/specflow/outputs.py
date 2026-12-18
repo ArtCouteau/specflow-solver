@@ -323,10 +323,10 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
     steps: list[int] = []
     rows: dict[str, list[npt.NDArray[Any]]] = {path: [] for path in paths}
     attributes: dict[str, dict[str, Any]] = {}
-    for folder in snapshot_paths(directory):
+    folders = snapshot_paths(directory)
+    for folder in folders:
         file_path = folder / DIAGNOSTICS_NAME
         if not file_path.is_file():
-            logger.warning(f"Snapshot {folder.name} holds no diagnostics; skipped")
             continue
         try:
             with h5py.File(file_path, "r") as file:
@@ -342,6 +342,8 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
             logger.warning(
                 f"Snapshot {folder.name} diagnostics cannot be read; skipped"
             )
+            continue
+        if len(missing) == len(paths):
             continue
         if missing:
             logger.warning(
@@ -373,3 +375,4 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
         for path in paths:
             dataset = series.create_dataset(path, data=np.stack(rows[path]))
             dataset.attrs.update(attributes[path])
+    logger.info(f"Gathered {name} from {len(times)} of {len(folders)} snapshots.")
