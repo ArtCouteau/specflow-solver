@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from specflow.graph.expressions import Capture
-from specflow.graph.plan import Plan
+from specflow.graph.plan import Plan, evaluate
 from specflow.logs import configure_logging, log_window_statistics, logger, table
 from specflow.mesh import Mesh
 
@@ -96,6 +96,7 @@ def test_a_plan_logs_one_line_at_info_and_its_tables_at_debug(
     requests = {"energy": Capture("velocity", torch.zeros(3, 8, 8, 8))}
     with caplog.at_level(logging.INFO, logger="specflow"):
         Plan(requests, mesh, name="energy")
+        evaluate(requests["energy"], mesh)
     assert caplog.messages == ["Plan energy: 1 nodes."]
     caplog.clear()
     with caplog.at_level(logging.DEBUG, logger="specflow"):

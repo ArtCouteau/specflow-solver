@@ -65,6 +65,7 @@ class Plan:
         *,
         name: str,
         timed: bool = False,
+        one_off: bool = False,
     ) -> None:
         self.name = name
         self.evaluations = 0
@@ -103,7 +104,8 @@ class Plan:
         self.captures = frozenset(
             node for node in self._nodes if isinstance(node, Capture)
         )
-        logger.info(f"Plan {self.name}: {len(self._nodes)} nodes.")
+        level = logging.DEBUG if one_off else logging.INFO
+        logger.log(level, f"Plan {self.name}: {len(self._nodes)} nodes.")
         if logger.isEnabledFor(logging.DEBUG):
             logger.debug(self._summary())
             logger.debug(self._table())
@@ -611,5 +613,5 @@ def evaluate(
     values: Mapping[str, torch.Tensor] | None = None,
 ) -> torch.Tensor:
     """Return the tensor of one expression from the arguments' values, by name."""
-    plan = Plan({"expression": expression}, mesh, name="evaluate")
+    plan = Plan({"expression": expression}, mesh, name="evaluate", one_off=True)
     return plan.evaluate({} if values is None else values)["expression"]

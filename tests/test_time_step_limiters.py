@@ -127,12 +127,14 @@ def progress_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
 def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> None:
     mesh = make_mesh()
     integrator = make_integrator()
-    simulation = make_simulation(mesh, integrator)
-    simulation.log_every = 3
 
     with caplog.at_level(logging.INFO, logger="specflow"):
+        simulation = make_simulation(mesh, integrator)
+        simulation.log_every = 3
         simulation.run(taylor_green_with_mean_flow(mesh), 1)
 
+    plans = {m.split(":")[0] for m in caplog.messages if m.startswith("Plan ")}
+    assert plans == {"Plan step", "Plan limiter_rates"}
     lines = progress_lines(caplog)[-1].split("\n")
     labels = [line.split(":")[0] for line in lines]
     names = [name.capitalize() for name in integrator.limits]

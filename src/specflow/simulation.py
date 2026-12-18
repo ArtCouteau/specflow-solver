@@ -126,7 +126,7 @@ class Simulation:
 
     def _check_linear_operators(self) -> None:
         operators = {e.variable: e.linear_operator() for e in self.equations}
-        plan = Plan(operators, self.mesh, name="linear operators")
+        plan = Plan(operators, self.mesh, name="linear operators", one_off=True)
         names = sorted([*plan.arguments, *(capture.name for capture in plan.captures)])
         if names:
             raise ValueError(
