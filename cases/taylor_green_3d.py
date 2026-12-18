@@ -12,7 +12,7 @@ from specflow.graph.expressions import Expression, total
 from specflow.graph.requests import Coordinate, Request, component_coordinate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
-from specflow.logs import configure_logging, logger
+from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.components import Contraction
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -187,7 +187,6 @@ def main() -> None:
     gather(output, "time_series.h5", series)
     gather(output, "planes.h5", velocity_planes)
     export(output, ["time_series.h5", "planes.h5"])
-    logger.info(f"finished at t = {END}")
 
 
 if __name__ == "__main__":

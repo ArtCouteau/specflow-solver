@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 from pathlib import Path
 
 import h5py
@@ -139,6 +140,24 @@ def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> 
     assert lines[2].endswith(f", set by {integrator.proposed_by}")
     columns = {len(line) - len(line.split(":", 1)[1].lstrip()) for line in lines}
     assert len(columns) == 1
+
+
+def test_the_end_of_a_run_is_one_record(caplog: pytest.LogCaptureFixture) -> None:
+    mesh = make_mesh()
+    simulation = make_simulation(mesh, make_integrator())
+    simulation.timed = True
+
+    with caplog.at_level(logging.INFO, logger="specflow"):
+        simulation.run(taylor_green_with_mean_flow(mesh), 1)
+
+    ends = [m for m in caplog.messages if m.startswith("The run reached")]
+    assert len(ends) == 1
+    sentence, header, *_ = ends[0].split("\n")
+    assert re.fullmatch(
+        r"The run reached t = 1 after \d+ steps in \d+:\d\d:\d\d\.", sentence
+    )
+    assert header.split() == ["plan", "evaluations", "time", "(s)", "share"]
+    assert not any(m.startswith("plan ") for m in caplog.messages)
 
 
 def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(

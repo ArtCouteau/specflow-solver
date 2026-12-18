@@ -262,7 +262,6 @@ def main() -> None:
         )
     write_scales(mesh, statistics, viscosity)
     export(output, ["time_series.h5", "planes.h5", statistics.name])
-    logger.info(f"finished at t = {END:.6g}")
 
 
 if __name__ == "__main__":
