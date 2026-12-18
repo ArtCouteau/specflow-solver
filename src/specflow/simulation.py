@@ -72,7 +72,7 @@ class Simulation:
         self.equations = tuple(equations)
         self.integrator = integrator
         self.timed = False
-        self.log_every = 1
+        self.log_every = 100
         self.state = State(mesh, self._check_variables())
         self._check_linear_operators()
 

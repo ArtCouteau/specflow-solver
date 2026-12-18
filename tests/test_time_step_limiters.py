@@ -130,6 +130,7 @@ def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> 
 
     with caplog.at_level(logging.INFO, logger="specflow"):
         simulation = make_simulation(mesh, integrator)
+        assert simulation.log_every == 100
         simulation.log_every = 3
         simulation.run(taylor_green_with_mean_flow(mesh), 1)
 
@@ -165,8 +166,12 @@ def test_a_run_opens_its_log_with_a_sentence_and_its_run_info(
         caplog.clear()
         with caplog.at_level(logging.INFO, logger="specflow"):
             launch()
-        first_progress = caplog.messages.index(progress_lines(caplog)[0])
-        starts = [m for m in caplog.messages[:first_progress] if m.startswith("Start")]
+        end = next(
+            index
+            for index, message in enumerate(caplog.messages)
+            if message.startswith("The run reached")
+        )
+        starts = [m for m in caplog.messages[:end] if m.startswith("Start")]
         assert len(starts) == 1
         sentence, *lines = starts[0].split("\n")
         state = "resumed" if kind == "resumed" else "fresh"
