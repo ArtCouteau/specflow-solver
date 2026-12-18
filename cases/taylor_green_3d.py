@@ -1,7 +1,6 @@
 """The 3D Taylor-Green vortex at Re 1250 without a model, as one script."""
 
 import argparse
-import logging
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,7 +12,7 @@ from specflow.graph.expressions import Expression, total
 from specflow.graph.requests import Coordinate, Request, component_coordinate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
-from specflow.logs import configure_logging
+from specflow.logs import configure_logging, logger
 from specflow.mesh import Mesh
 from specflow.numerics.components import Contraction
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -68,8 +67,6 @@ A_PRIORI_MOMENTS = {
     ),
     "strain_rate_cube": r"$\langle \dot{\bar\gamma}^3 \rangle$",
 }
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def a_priori_moments(

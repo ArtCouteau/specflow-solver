@@ -1,5 +1,6 @@
 """The time integration of a set of equations from an initial state."""
 
+from specflow.logs import logger
 import logging
 import math
 import time as clock
@@ -17,8 +18,6 @@ from specflow.mesh import Mesh
 from specflow.outputs import Output, Outputs, OutputWriter, Restart
 from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
 from specflow.snapshots import Snapshot
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

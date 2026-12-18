@@ -1,7 +1,6 @@
 """Validate the case scripts on their prescribed meshes against their references."""
 
 import argparse
-import logging
 import re
 import subprocess
 import sys
@@ -14,7 +13,7 @@ import h5py
 import numpy as np
 import numpy.typing as npt
 
-from specflow.logs import configure_logging
+from specflow.logs import configure_logging, logger
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import band_edge
 from specflow.processing.export import (
@@ -109,8 +108,6 @@ REFERENCE_LABELS = {
 type Columns = dict[str, npt.NDArray[np.float64]]
 type Coordinates = Sequence[tuple[str, str, npt.NDArray[np.float64]]]
 type Row = tuple[str, str, str, str, str]
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 class Verdict(StrEnum):
@@ -686,7 +683,7 @@ def main() -> None:
         for name in names
         for row in validate(FLOWS[name], output, arguments.largest_mesh)
     ]
-    print(table(rows))
+    logger.info(table(rows))
     if any(row[-1] == Verdict.FAIL for row in rows):
         sys.exit(1)
 

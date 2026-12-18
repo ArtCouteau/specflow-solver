@@ -1,6 +1,6 @@
 """The outputs of a simulation in one directory: its snapshots and gathered files."""
 
-import logging
+from specflow.logs import logger
 import math
 import shutil
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -40,7 +40,6 @@ from specflow.snapshots import (
     write_state,
 )
 
-logger = logging.getLogger(__name__)
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 

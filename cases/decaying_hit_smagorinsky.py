@@ -1,7 +1,6 @@
 """Decaying grid turbulence of Comte-Bellot and Corrsin (1971), with Smagorinsky."""
 
 import argparse
-import logging
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -13,7 +12,7 @@ from specflow.graph.expressions import total
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
-from specflow.logs import configure_logging
+from specflow.logs import configure_logging, logger
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import ShellWavenumbers
@@ -92,8 +91,6 @@ INITIAL_SPECTRUM = (
     1.34,
     0.80,
 )
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def initial_spectrum(mesh: Mesh) -> torch.Tensor:

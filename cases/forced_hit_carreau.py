@@ -1,7 +1,6 @@
 r"""Forced HIT in a Carreau fluid, with $\nu_\infty$ in `Diffusion`."""
 
 import argparse
-import logging
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,7 +13,7 @@ from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
-from specflow.logs import configure_logging
+from specflow.logs import configure_logging, logger
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import histogram, raw_moments
@@ -118,8 +117,6 @@ WINDOW = (
     "mean_viscosity_budget_spectrum",
     "fluctuating_viscosity_budget_spectrum",
 )
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:

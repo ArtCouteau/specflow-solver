@@ -1,5 +1,6 @@
 """The plans that evaluate expressions: nodes ordered, merged and run in one pass."""
 
+from specflow.logs import logger
 import logging
 import time
 from collections import Counter
@@ -33,7 +34,6 @@ from specflow.mesh import Mesh
 
 PLAIN_TYPES = (bool, int, float, complex, str, tuple, type(None))
 
-logger = logging.getLogger(__name__)
 
 type _Step = tuple[str, int, int, int, Slot]
 

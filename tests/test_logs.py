@@ -1,0 +1,69 @@
+import io
+import re
+import sys
+from collections.abc import Iterator
+from typing import override
+
+import pytest
+
+from specflow.logs import configure_logging, logger
+
+
+class Terminal(io.StringIO):
+    @override
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.fixture(autouse=True)
+def restore_logger() -> Iterator[None]:
+    handlers, level, propagate = list(logger.handlers), logger.level, logger.propagate
+    yield
+    logger.handlers[:] = handlers
+    logger.setLevel(level)
+    logger.propagate = propagate
+
+
+def test_records_are_prefixed_with_the_elapsed_time(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging()
+    logger.info("Hello")
+    logger.warning("Careful")
+    lines = capsys.readouterr().err.split("\n")
+    assert re.fullmatch(r"\d:\d\d:\d\d  Hello", lines[0])
+    assert lines[1] == ""
+    assert re.fullmatch(r"\d:\d\d:\d\d  WARNING Careful", lines[2])
+    assert lines[3] == ""
+
+
+def test_later_lines_are_indented_under_the_message(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging()
+    logger.info("First\nsecond\nthird")
+    first, second, third, blank = capsys.readouterr().err.split("\n")[:4]
+    assert first.endswith("  First")
+    indent = len(first) - len("First")
+    assert second == " " * indent + "second"
+    assert third == " " * indent + "third"
+    assert blank == ""
+
+
+def test_the_level_is_coloured_on_a_terminal_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stderr", terminal)
+    configure_logging()
+    logger.warning("Careful")
+    logger.error("Broken")
+    written = terminal.getvalue()
+    assert "\x1b[33mWARNING\x1b[0m" in written
+    assert "\x1b[31mERROR\x1b[0m" in written
+
+
+def test_configuring_twice_attaches_one_handler() -> None:
+    configure_logging()
+    configure_logging()
+    assert len(logger.handlers) == 1

@@ -1,7 +1,6 @@
 """Homogeneous isotropic turbulence forced at its largest scales, without a model."""
 
 import argparse
-import logging
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,7 +13,7 @@ from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter
-from specflow.logs import configure_logging
+from specflow.logs import configure_logging, logger
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import (
@@ -99,8 +98,6 @@ WINDOW = (
     *(f"{term}_budget_spectrum" for term in BUDGET_TERMS),
     *(f"{term}_enstrophy_budget_spectrum" for term in BUDGET_TERMS),
 )
-
-logger = logging.getLogger("specflow.cases." + Path(__file__).stem)
 
 
 def viscosity_for(points: int) -> float:

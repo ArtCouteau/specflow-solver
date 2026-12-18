@@ -1,38 +1,52 @@
 """Logging switch of the library."""
 
 import logging
-from pathlib import Path
+import time
+from typing import override
 
-FORMAT = "%(name)s: %(message)s"
-CONSOLE_NAME = "specflow.console"
-FILE_NAME = "specflow.file"
+logger = logging.getLogger("specflow")
+
+HANDLER_NAME = "specflow.console"
+YELLOW = "\x1b[33m"
+RED = "\x1b[31m"
+RESET = "\x1b[0m"
 
 
-def configure_logging(level: int = logging.INFO, file: Path | None = None) -> None:
-    """Attach specflow's handlers and format to the `specflow` logger.
+class ElapsedFormatter(logging.Formatter):
+    """Prefix each record with the time elapsed since creation, as `h:mm:ss`."""
 
-    The logger stops propagating to the root logger, so no record is printed
-    twice. Calling it again replaces the handlers it attached, so none is
-    duplicated.
+    def __init__(self, colour: bool) -> None:
+        super().__init__()
+        self.colour = colour
+        self.start = time.monotonic()
 
-    Args:
-        level: Level of the `specflow` logger.
-        file: Optional file that receives the log records as well.
-    """
-    logger = logging.getLogger("specflow")
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        elapsed = int(time.monotonic() - self.start)
+        hours, remainder = divmod(elapsed, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        prefix = f"{hours}:{minutes:02d}:{seconds:02d}  "
+        indent = " " * len(prefix)
+        if record.levelno >= logging.WARNING:
+            label = record.levelname
+            if self.colour:
+                colour = RED if record.levelno >= logging.ERROR else YELLOW
+                label = f"{colour}{label}{RESET}"
+            prefix += f"{label} "
+        first, *rest = super().format(record).split("\n")
+        body = "\n".join([first, *(indent + line for line in rest)])
+        return f"{prefix}{body}\n"
+
+
+def configure_logging(level: int = logging.INFO) -> None:
+    """Attach specflow's handler and formatter to the `specflow` logger."""
     for handler in list(logger.handlers):
-        if handler.get_name() in (CONSOLE_NAME, FILE_NAME):
+        if handler.get_name() == HANDLER_NAME:
             logger.removeHandler(handler)
             handler.close()
     logger.setLevel(level)
     logger.propagate = False
-    formatter = logging.Formatter(FORMAT)
     console = logging.StreamHandler()
-    console.set_name(CONSOLE_NAME)
-    console.setFormatter(formatter)
+    console.set_name(HANDLER_NAME)
+    console.setFormatter(ElapsedFormatter(console.stream.isatty()))
     logger.addHandler(console)
-    if file is not None:
-        file_handler = logging.FileHandler(file)
-        file_handler.set_name(FILE_NAME)
-        file_handler.setFormatter(formatter)
-        logger.addHandler(file_handler)

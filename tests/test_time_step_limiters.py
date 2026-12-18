@@ -97,7 +97,7 @@ def test_the_cfl_number_reaches_its_target(
     simulation = make_simulation(mesh, integrator)
     simulation.log_every = 3
 
-    with caplog.at_level(logging.INFO, logger="specflow.simulation"):
+    with caplog.at_level(logging.INFO, logger="specflow"):
         simulation.run(
             taylor_green_with_mean_flow(mesh),
             1,
@@ -198,7 +198,7 @@ def test_each_output_lands_on_the_multiples_of_its_interval(
             times, expected, rtol=0, atol=LANDING_TOLERANCE * interval
         )
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="specflow.outputs"):
+    with caplog.at_level(logging.WARNING, logger="specflow"):
         gather(tmp_path, "both.h5", ["kinetic_energy", "velocity_counts", "enstrophy"])
     both = read_dataset(tmp_path / "both.h5", "time")
     torch.testing.assert_close(

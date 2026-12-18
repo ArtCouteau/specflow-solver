@@ -37,7 +37,7 @@ naming it; netCDF forbids mixing scaled and unscaled axes, so a dataset missing 
 coordinate gets no dimension scale at all, and its axes read as ``phony_dim``s.
 """
 
-import logging
+from specflow.logs import logger
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,8 +60,6 @@ STEP_LABEL = "$n$"
 COORDINATE_NAMES = "coordinate_names"
 COORDINATE_LABELS = "coordinate_labels"
 COORDINATE_VALUES = "coordinate_values_"
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
