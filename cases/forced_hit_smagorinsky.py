@@ -13,7 +13,7 @@ from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
-from specflow.logs import configure_logging, logger
+from specflow.logs import configure_logging, log_window_statistics, logger
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import histogram, raw_moments
@@ -157,14 +157,19 @@ def write_scales(mesh: Mesh, path: Path, viscosity: float) -> None:
             "resolution": (resolution_number, resolution),
         },
     )
-    shares = ", ".join(
-        f"{name} {mean.item():.5g} +- {error.item():.2g}"
-        for name, (mean, error) in zip(parts, dissipations, strict=True)
-    )
-    logger.info(
-        f"injection rate {injection[0].item():.5g} +- {injection[1].item():.2g}, "
-        f"dissipation {dissipation.item():.5g} ({shares}), "
-        f"Re_lambda {reynolds.item():.4g}, kappa_max eta {resolution.item():.4g}"
+    log_window_statistics(
+        WINDOW_START,
+        END,
+        [
+            ("Injection rate", injection[0].item(), injection[1].item()),
+            ("Dissipation", dissipation.item(), None),
+            *(
+                (name.replace("_", " ").capitalize(), mean.item(), error.item())
+                for name, (mean, error) in zip(parts, dissipations, strict=True)
+            ),
+            ("Re_lambda", reynolds.item(), None),
+            ("kappa_max eta", resolution.item(), None),
+        ],
     )
 
 

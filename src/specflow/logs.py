@@ -70,3 +70,18 @@ def table(
         ).rstrip()
         for line in (tuple(header), rule, *body)
     )
+
+
+def log_window_statistics(
+    start: float,
+    end: float,
+    rows: Iterable[tuple[str, float, float | None]],
+) -> None:
+    """Log the (quantity, mean, standard error) rows of the window `start` to `end`."""
+    cells = [
+        (name, f"{mean:.5g}", "" if error is None else f"{error:.2g}")
+        for name, mean, error in rows
+    ]
+    header = ("quantity", "mean", "standard error")
+    sentence = f"Statistics of the window from t = {start:.6g} to t = {end:.6g}:"
+    logger.info(f"{sentence}\n{table(header, cells, right=(1, 2))}")

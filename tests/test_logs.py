@@ -11,7 +11,7 @@ import torch
 
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan
-from specflow.logs import configure_logging, logger, table
+from specflow.logs import configure_logging, log_window_statistics, logger, table
 from specflow.mesh import Mesh
 
 
@@ -104,3 +104,26 @@ def test_a_plan_logs_one_line_at_info_and_its_tables_at_debug(
     assert len(caplog.messages) == 3
     assert caplog.messages[1].startswith("composite")
     assert caplog.messages[2].startswith("#")
+
+
+def test_window_statistics_log_a_sentence_and_a_table_with_empty_missing_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="specflow"):
+        log_window_statistics(
+            10.0,
+            20.0,
+            [
+                ("Injection rate", 0.10213, 0.0031),
+                ("Dissipation", 0.10187, 0.0029),
+                ("Re_lambda", 142.3, None),
+            ],
+        )
+    assert caplog.messages == [
+        "Statistics of the window from t = 10 to t = 20:\n"
+        "quantity           mean  standard error\n"
+        "--------------  -------  --------------\n"
+        "Injection rate  0.10213          0.0031\n"
+        "Dissipation     0.10187          0.0029\n"
+        "Re_lambda         142.3"
+    ]
