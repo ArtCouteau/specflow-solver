@@ -260,7 +260,7 @@ class Simulation:
             summary = torch.cuda.memory_summary(device)
             peak = torch.cuda.max_memory_allocated(device) / 1e9
         except RuntimeError:
-            logger.warning("no CUDA memory report", exc_info=True)
+            logger.warning("No CUDA memory report", exc_info=True)
             return
         logger.info(summary)
         logger.info(f"peak memory allocated {peak:.3f} GB")
