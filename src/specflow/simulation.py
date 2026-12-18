@@ -240,12 +240,22 @@ class Simulation:
 
     def _log_progress(self, step: int, time: float, per_step: float) -> None:
         integrator = self.integrator
-        limits = "".join(
-            f"{name} {limit.value:.3g}, " for name, limit in integrator.limits.items()
-        )
+        rows = [
+            ("Step", f"{step}"),
+            ("Time", f"{time:.4f}"),
+            (
+                "Time step",
+                f"{integrator.time_step:.2e}, set by {integrator.proposed_by}",
+            ),
+            *(
+                (name.capitalize(), f"{limit.value:.2f}")
+                for name, limit in integrator.limits.items()
+            ),
+            ("Per step", f"{per_step:.3f} s"),
+        ]
+        width = max(len(label) for label, _ in rows) + 2
         logger.info(
-            f"step {step}, time {time:.6g}, time_step {integrator.time_step:.6g} "
-            f"set by {integrator.proposed_by}, {limits}{per_step:.3g} s per step"
+            "\n".join(f"{label + ':':<{width}}{value}" for label, value in rows)
         )
 
     @staticmethod
