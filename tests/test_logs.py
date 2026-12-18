@@ -1,12 +1,18 @@
 import io
+import logging
+import math
 import re
 import sys
 from collections.abc import Iterator
 from typing import override
 
 import pytest
+import torch
 
-from specflow.logs import configure_logging, logger
+from specflow.graph.expressions import Capture
+from specflow.graph.plan import Plan
+from specflow.logs import configure_logging, logger, table
+from specflow.mesh import Mesh
 
 
 class Terminal(io.StringIO):
@@ -67,3 +73,34 @@ def test_configuring_twice_attaches_one_handler() -> None:
     configure_logging()
     configure_logging()
     assert len(logger.handlers) == 1
+
+
+def test_a_table_has_a_header_a_dashed_rule_and_aligned_columns() -> None:
+    text = table(
+        ("name", "count", "note"),
+        [("alpha", "7", "first"), ("be", "120", "")],
+        right=(1,),
+    )
+    assert text.split("\n") == [
+        "name   count  note",
+        "-----  -----  -----",
+        "alpha      7  first",
+        "be       120",
+    ]
+
+
+def test_a_plan_logs_one_line_at_info_and_its_tables_at_debug(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    mesh = Mesh(8, 2 * math.pi, 3)
+    requests = {"energy": Capture("velocity", torch.zeros(3, 8, 8, 8))}
+    with caplog.at_level(logging.INFO, logger="specflow"):
+        Plan(requests, mesh, name="energy")
+    assert caplog.messages == ["Plan energy: 1 nodes."]
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="specflow"):
+        Plan(requests, mesh, name="energy")
+    assert caplog.messages[0] == "Plan energy: 1 nodes."
+    assert len(caplog.messages) == 3
+    assert caplog.messages[1].startswith("composite")
+    assert caplog.messages[2].startswith("#")
