@@ -16,6 +16,7 @@ dev = [
     "ruff",
     "pyright",
     "pre-commit>=4.7.0",
+    "vulture>=2.16",
 ]
 
 [build-system]
@@ -29,8 +30,11 @@ module-name = "specflow"
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "N", "D", "B024", "B027", "TID251"]
+select = ["E", "W", "F", "N", "D", "B024", "B027", "TID251", "ARG", "C90"]
 ignore = ["D105", "D107"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -40,7 +44,7 @@ convention = "google"
 "typing.runtime_checkable".msg = "An interface is an abstract base class (abc.ABC)."
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["D"]
+"tests/**" = ["D", "ARG"]
 
 [tool.pyright]
 include = ["src", "tests", "cases", "scripts"]
@@ -71,3 +75,7 @@ explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }]
+
+[tool.vulture]
+paths = ["src", "cases", "tests"]
+min_confidence = 60
