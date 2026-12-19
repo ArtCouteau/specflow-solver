@@ -10,7 +10,6 @@ from specflow.graph.expressions import (
     Capture,
     Component,
     ComponentwiseOperation,
-    ComponentwiseReduction,
     Composite,
     Constant,
     Expression,
@@ -18,7 +17,6 @@ from specflow.graph.expressions import (
     Multiply,
     Operation,
     Stack,
-    StructuralOperation,
     Total,
 )
 from specflow.mesh import Mesh
@@ -144,35 +142,17 @@ class Lowering:
         return index
 
     def _lower_bounds(self) -> list[int]:
-        axes: list[int] = []
-        probed: dict[int, int] = {}
+        axes = [0] * len(self._source.nodes)
         changed = True
         while changed:
             changed = False
-            index = 0
-            while index < len(self._source.nodes):
-                axes.extend([0] * (len(self._source.nodes) - len(axes)))
-                changed |= self._probe(index, axes, probed)
-                axes.extend([0] * (len(self._source.nodes) - len(axes)))
+            for index in range(len(axes)):
                 bounds = ((index, self._raised(index, axes)),)
                 for node, bound in (*bounds, *self._required(index, axes)):
                     if bound > axes[node]:
                         axes[node] = bound
                         changed = True
-                index += 1
         return axes
-
-    def _probe(self, index: int, axes: list[int], probed: dict[int, int]) -> bool:
-        node = self._source.nodes[index]
-        if not isinstance(node, StructuralOperation):
-            return False
-        length = max(axes[index], 1)
-        if probed.get(index, 0) >= length:
-            return False
-        probed[index] = length
-        expression = node.component((0,) * length, self._mesh)
-        self._visit(expression, self._source.built_by[index])
-        return True
 
     def _raised(self, index: int, axes: list[int]) -> int:
         node = self._source.nodes[index]
@@ -181,8 +161,6 @@ class Lowering:
             return max(operands[0] - len(node.index), 0)
         if isinstance(node, Stack):
             return 1 + max(operands)
-        if isinstance(node, StructuralOperation):
-            return node.axes(tuple(operands))
         if isinstance(node, ComponentwiseOperation):
             return max(operands, default=0)
         return 0
@@ -199,24 +177,17 @@ class Lowering:
         ):
             yield from ((operand, axes[index]) for operand in operands)
 
-    def _axis_count(self, index: int) -> int:
-        while len(self._axes) <= index:
-            self._axes.append(self._raised(len(self._axes), self._axes))
-        return self._axes[index]
-
     def _splits(self, index: int) -> bool:
         known = self._splitting.get(index)
         if known is not None:
             return known
         node = self._source.nodes[index]
         operands = self._source.operands(index)
-        if isinstance(node, Stack | StructuralOperation):
+        if isinstance(node, Stack):
             splits = True
         elif isinstance(node, Component):
             field = operands[0]
-            splits = (
-                self._splits(field) and self._axis_count(field) - len(node.index) >= 1
-            )
+            splits = self._splits(field) and self._axes[field] - len(node.index) >= 1
         elif isinstance(node, Total):
             splits = all(self._splits(term) for term in operands)
         elif isinstance(node, ComponentwiseOperation):
@@ -235,14 +206,11 @@ class Lowering:
             return known
         node = self._source.nodes[index]
         operands = self._source.operands(index)
+        stackable = all(
+            self._stackable(operand) for operand in operands if self._splits(operand)
+        )
         if isinstance(node, Stack):
-            stackable = len(operands) == self._mesh.dimension
-        else:
-            stackable = all(
-                self._stackable(operand)
-                for operand in operands
-                if self._splits(operand)
-            )
+            stackable &= len(operands) == self._mesh.dimension
         self._enumerable[index] = stackable
         return stackable
 
@@ -252,25 +220,22 @@ class Lowering:
             return known
         node = self._source.nodes[index]
         operands = self._source.operands(index)
-        if isinstance(node, ComponentwiseReduction):
-            after = node.axes_after(self._mesh)
-        elif isinstance(node, Constant):
+        if isinstance(node, Constant):
             after = 0
-        elif isinstance(
-            node, Component | Stack | ComponentwiseOperation | StructuralOperation
-        ):
+        elif isinstance(node, Component | Stack | ComponentwiseOperation):
             split = [operand for operand in operands if self._splits(operand)]
-            after = max(
-                (self._axes_after(operand) for operand in split or operands),
-                default=self._mesh.dimension,
-            )
+            counts = tuple(self._axes_after(operand) for operand in split or operands)
+            if isinstance(node, ComponentwiseOperation):
+                after = node.axes_after(self._mesh, counts)
+            else:
+                after = max(counts, default=self._mesh.dimension)
         else:
             after = self._mesh.dimension
         self._after[index] = after
         return after
 
     def _stacked(self, index: int) -> int:
-        slots = product(range(self._mesh.dimension), repeat=self._axis_count(index))
+        slots = product(range(self._mesh.dimension), repeat=self._axes[index])
         entries = Counter((self._component(index, slot), slot) for slot in slots)
         node = Total((self._source.nodes[index],))
         built_by = self._source.built_by[index]
@@ -334,9 +299,6 @@ class Lowering:
             result = self._component_of(operands[component[-1]], component[:-1])
         elif isinstance(node, Component):
             result = self._component_of(operands[0], component + node.index)
-        elif isinstance(node, StructuralOperation):
-            expression = node.component(component, self._mesh)
-            result = self._realize(self._visit(expression, built_by))
         elif isinstance(node, Total):
             entries: Counter[Entry] = Counter()
             for (term, slot), count in self._source.counts[index].items():
@@ -361,7 +323,7 @@ class Lowering:
     def _part(self, index: int, component: Slot) -> int:
         if self._splits(index):
             return self._component_of(index, component)
-        axes = min(self._axis_count(index), len(component))
+        axes = min(self._axes[index], len(component))
         return self._component_of(index, component[len(component) - axes :])
 
 

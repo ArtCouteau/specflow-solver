@@ -6,7 +6,7 @@ from typing import override
 import torch
 
 from specflow.graph.expressions import (
-    ComponentwiseReduction,
+    ComponentwiseOperation,
     Expression,
     Operation,
 )
@@ -14,7 +14,7 @@ from specflow.mesh import Mesh
 
 
 @dataclass(frozen=True)
-class VolumeAverage(ComponentwiseReduction):
+class VolumeAverage(ComponentwiseOperation):
     r"""The mean $\langle f \rangle$ of a field over the mesh points."""
 
     field_physical: Expression
@@ -24,12 +24,12 @@ class VolumeAverage(ComponentwiseReduction):
         return mesh.decomposition.sum(field_physical).div_(mesh.points**mesh.dimension)
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 0
 
 
 @dataclass(frozen=True)
-class ParsevalSum(ComponentwiseReduction):
+class ParsevalSum(ComponentwiseOperation):
     r"""The sum $\sum_n f(n)$ over every wavenumber of one value per wavenumber."""
 
     field_spectral: Expression
@@ -39,7 +39,7 @@ class ParsevalSum(ComponentwiseReduction):
         return mesh.decomposition.sum(field_spectral * mesh.parseval_weights)
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 0
 
 

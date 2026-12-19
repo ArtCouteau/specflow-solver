@@ -129,27 +129,9 @@ class Composite(Expression, ABC):
 class ComponentwiseOperation(Operation):
     """An operation whose components read that component of each operand that splits."""
 
-
-@dataclass(frozen=True)
-class ComponentwiseReduction(ComponentwiseOperation, ABC):
-    """A componentwise operation that replaces the spatial axes after the components."""
-
-    @abstractmethod
-    def axes_after(self, mesh: Mesh) -> int:
-        """Return how many axes the result has after its component axes."""
-
-
-@dataclass(frozen=True)
-class StructuralOperation(Operation, ABC):
-    """An operation whose components are expressions of its operands' components."""
-
-    @abstractmethod
-    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
-        """Return the component at a nonempty ``index``."""
-
-    def axes(self, operands: tuple[int, ...]) -> int:
-        """Return a lower bound on the result's component axes from its operands'."""
-        return max(1, *operands)
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
+        """Return how many axes follow the result's components."""
+        return max(operands, default=mesh.dimension)
 
 
 @dataclass(frozen=True)

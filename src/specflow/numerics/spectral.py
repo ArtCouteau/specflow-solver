@@ -10,7 +10,6 @@ from specflow.graph.expressions import (
     Capture,
     Component,
     ComponentwiseOperation,
-    ComponentwiseReduction,
     Composite,
     Constant,
     Derivative,
@@ -18,7 +17,7 @@ from specflow.graph.expressions import (
     Operation,
     Power,
     Scale,
-    StructuralOperation,
+    Stack,
     total,
 )
 from specflow.graph.requests import Coordinate, Request, component_coordinate
@@ -64,25 +63,18 @@ class ToSpectral(ComponentwiseOperation):
 
 
 @dataclass(frozen=True)
-class Gradient(StructuralOperation):
+class Gradient(Composite):
     r"""The gradient $\partial_j f_i$ of a spectral field, $j$ the last component."""
 
     field_spectral: Expression
 
     @override
-    def component(self, index: tuple[int, ...], mesh: Mesh) -> Expression:
-        operand = Component(self.field_spectral, index[:-1])
-        return Derivative(operand, axis=index[-1])
-
-    @override
-    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
-        derivative_axis = -mesh.dimension - 1
-        gradient_spectral = field_spectral.unsqueeze(derivative_axis) * mesh.wavenumbers
-        return gradient_spectral.mul_(1j)
-
-    @override
-    def axes(self, operands: tuple[int, ...]) -> int:
-        return operands[0] + 1
+    def expand(self, mesh: Mesh) -> Expression:
+        return Stack(
+            tuple(
+                Derivative(self.field_spectral, axis=j) for j in range(mesh.dimension)
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -211,7 +203,7 @@ class SmoothingFilter(Composite):
 
 
 @dataclass(frozen=True)
-class Plane(ComponentwiseReduction):
+class Plane(ComponentwiseOperation):
     """A copy of the plane at ``index`` along a spatial axis of a 3D field."""
 
     field_physical: Expression
@@ -227,7 +219,7 @@ class Plane(ComponentwiseReduction):
         )
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return mesh.dimension - 1
 
 
@@ -271,7 +263,7 @@ class ConvolutionPartner(ComponentwiseOperation):
 
 
 @dataclass(frozen=True)
-class ModeValue(ComponentwiseReduction):
+class ModeValue(ComponentwiseOperation):
     """The coefficient $f(n)$ of a spectral field at the integer wavevector $n$."""
 
     field_spectral: Expression
@@ -288,12 +280,12 @@ class ModeValue(ComponentwiseReduction):
         return value.conj_physical() if mirrored else value
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 0
 
 
 @dataclass(frozen=True)
-class ZeroPlane(ComponentwiseReduction):
+class ZeroPlane(ComponentwiseOperation):
     """The plane $n_3 = 0$ of a 3D spectral field, over every $n_1, n_2$, on rank 0."""
 
     field_spectral: Expression
@@ -303,12 +295,12 @@ class ZeroPlane(ComponentwiseReduction):
         return mesh.decomposition.gather(field_spectral)[..., 0].clone()
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 2
 
 
 @dataclass(frozen=True)
-class BothHalves(ComponentwiseReduction):
+class BothHalves(ComponentwiseOperation):
     """The 2D field at every $n$, from its values at $n$ and $-n$ on one half."""
 
     direct_spectral: Expression
@@ -329,5 +321,5 @@ class BothHalves(ComponentwiseReduction):
         return torch.cat([direct, mirrored], dim=-1)
 
     @override
-    def axes_after(self, mesh: Mesh) -> int:
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
         return 2
