@@ -207,3 +207,24 @@ class MeanViscosityBudgetSpectrum(Diagnostic):
     @override
     def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
         return (WAVENUMBER,)
+
+
+@dataclass(frozen=True)
+class RelativeSpectrum(Diagnostic):
+    r"""A function of the shell wavenumber over a rate, $f(\kappa_m) / r$."""
+
+    function: Expression
+    rate: Expression
+    symbol: str
+
+    @override
+    def expand(self, mesh: Mesh) -> Expression:
+        return self.function / self.rate
+
+    @override
+    def label(self) -> str:
+        return self.symbol
+
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (WAVENUMBER,)

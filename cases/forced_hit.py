@@ -38,6 +38,10 @@ from specflow.physics.spectra import (
     ReynoldsStressSpectrum,
 )
 from specflow.processing.export import export
+from specflow.processing.relative import (
+    write_relative_dissipation,
+    write_relative_flux,
+)
 from specflow.processing.statistics import (
     read_window_statistic,
     window_statistic,
@@ -76,8 +80,8 @@ INITIAL_TIME_STEP = 1e-3
 SERIES_INTERVAL = LARGE_EDDY_TIME / 2
 PLANES_INTERVAL = LARGE_EDDY_TIME
 WINDOW_START = 10 * LARGE_EDDY_TIME
-END = WINDOW_START + 20 * LARGE_EDDY_TIME
-BLOCK_LENGTH = 4
+END = WINDOW_START + 5 * LARGE_EDDY_TIME
+BLOCK_LENGTH = 2
 BUDGET_TERMS = ("advection", "diffusion", "forcing")
 WINDOW = (
     "kinetic_energy",
@@ -265,6 +269,22 @@ def main() -> None:
             block_length=BLOCK_LENGTH,
         )
     write_scales(mesh, statistics, viscosity)
+    write_relative_flux(
+        statistics,
+        mesh,
+        "relative_flux",
+        r"$\langle\Pi\rangle / \langle\varepsilon\rangle$",
+        "flux",
+        "dissipation_rate",
+    )
+    write_relative_dissipation(
+        statistics,
+        mesh,
+        "relative_dissipation",
+        r"$\langle D\rangle / \langle\varepsilon\rangle$",
+        "diffusion_budget_spectrum",
+        "dissipation_rate",
+    )
     export(output, ["time_series.h5", "planes.h5", statistics.name])
 
 
