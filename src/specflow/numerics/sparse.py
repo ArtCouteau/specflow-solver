@@ -1,9 +1,9 @@
 r"""Spectral data on a list of modes: its tables, and the operations that shape it.
 
-The modes are those with $0 < |\kappa| \le$ ``radius`` of the real FFT's half
-space, listed once each as the $S$ stored modes. The paired modes, those with
-$\kappa_z = 0$, have their conjugate modes $-n$ stored too, as their partners.
-Each table is a geometry node with the radius as parameter, on the CPU but for
+The modes are those with ``inner_radius`` $< |\kappa| \le$ ``radius`` of the real
+FFT's half space, listed once each as the $S$ stored modes. The paired modes, those
+with $\kappa_z = 0$, have their conjugate modes $-n$ stored too, as their partners.
+Each table is a geometry node with the two radii as parameters, on the CPU but for
 the local indices, which are on the mesh's device.
 """
 
@@ -21,23 +21,27 @@ from specflow.mesh import Mesh, integer_wavenumbers
 class SparseIndices(Geometry):
     """The global integer indices of the stored modes, of shape $(d, S)$."""
 
+    inner_radius: float
     radius: float
 
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
-        return _selected(mesh, self.radius).nonzero().T
+        return _selected(mesh, self.inner_radius, self.radius).nonzero().T
 
 
 @dataclass(frozen=True)
 class SparseDirections(Geometry):
     r"""The unit directions $\hat\kappa$ of the stored modes, of shape $(d, S)$."""
 
+    inner_radius: float
     radius: float
 
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
         integers = integer_wavenumbers(mesh.points, mesh.dimension)
-        vectors = integers[:, _selected(mesh, self.radius)].to(mesh.dtype)
+        vectors = integers[:, _selected(mesh, self.inner_radius, self.radius)].to(
+            mesh.dtype
+        )
         return vectors.div_(vectors.square().sum(dim=0).sqrt_())
 
 
@@ -45,11 +49,12 @@ class SparseDirections(Geometry):
 class SparsePaired(Geometry):
     """The positions, among the stored modes, of the paired modes."""
 
+    inner_radius: float
     radius: float
 
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
-        indices = _selected(mesh, self.radius).nonzero()
+        indices = _selected(mesh, self.inner_radius, self.radius).nonzero()
         return (indices[:, -1] == 0).nonzero().squeeze(1)
 
 
@@ -57,11 +62,12 @@ class SparsePaired(Geometry):
 class SparsePartners(Geometry):
     """The positions, among the stored modes, of the partners of the paired modes."""
 
+    inner_radius: float
     radius: float
 
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
-        selected = _selected(mesh, self.radius)
+        selected = _selected(mesh, self.inner_radius, self.radius)
         positions = torch.full(selected.shape, -1, dtype=torch.int64)
         positions[selected] = torch.arange(int(selected.sum().item()))
         indices = selected.nonzero()
@@ -75,11 +81,14 @@ class SparsePartners(Geometry):
 class SparseLocalModes(Geometry):
     """The positions, among the stored modes, of this rank's modes."""
 
+    inner_radius: float
     radius: float
 
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
-        return _local_modes(mesh, _selected(mesh, self.radius).nonzero())
+        return _local_modes(
+            mesh, _selected(mesh, self.inner_radius, self.radius).nonzero()
+        )
 
 
 @dataclass(frozen=True)
@@ -89,11 +98,12 @@ class SparseLocalIndices(Geometry):
     They are on the mesh's device.
     """
 
+    inner_radius: float
     radius: float
 
     @override
     def read(self, mesh: Mesh) -> torch.Tensor:
-        indices = _selected(mesh, self.radius).nonzero()
+        indices = _selected(mesh, self.inner_radius, self.radius).nonzero()
         slices = mesh.decomposition.spectral_slices
         starts = torch.tensor([block.start for block in slices]).unsqueeze(1)
         local = indices[_local_modes(mesh, indices)].T.sub(starts)
@@ -187,13 +197,17 @@ class Scatter(Operation):
         return field_spectral
 
 
-def _selected(mesh: Mesh, radius: float) -> torch.Tensor:
+def _selected(mesh: Mesh, inner_radius: float, radius: float) -> torch.Tensor:
     integers = integer_wavenumbers(mesh.points, mesh.dimension)
     magnitudes = integers.square().sum(dim=0).to(torch.float64).sqrt_()
-    limit = radius * (1 + 1e-10) * mesh.length / (2 * math.pi)
-    selected = (magnitudes > 0).logical_and_(magnitudes <= limit)
+    scale = (1 + 1e-10) * mesh.length / (2 * math.pi)
+    selected = (magnitudes > inner_radius * scale).logical_and_(
+        magnitudes <= radius * scale
+    )
     if not bool(selected.any().item()):
-        raise ValueError(f"selects no mode within wavenumber {radius}")
+        raise ValueError(
+            f"selects no mode between wavenumbers {inner_radius} and {radius}"
+        )
     nyquist = (integers.abs() == mesh.points // 2).any(dim=0)
     if bool(selected.logical_and(nyquist).any().item()):
         nyquist_wavenumber = math.pi * mesh.points / mesh.length

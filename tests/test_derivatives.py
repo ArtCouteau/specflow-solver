@@ -29,7 +29,7 @@ def mode(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
 
 
 def phase(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
-    return (mode(mesh, integers) * mesh.coordinates).sum(0)
+    return (mode(mesh, integers) * mesh.coordinates()).sum(0)
 
 
 def spectral(mesh: Mesh, field_physical: torch.Tensor) -> torch.Tensor:
@@ -83,7 +83,7 @@ def test_projection_removes_gradients(dimension: int) -> None:
 
 def test_projection_preserves_a_divergence_free_field_in_2d() -> None:
     mesh = make_mesh(16, 2)
-    x, y = mesh.coordinates
+    x, y = mesh.coordinates()
     velocity_physical = torch.stack(
         [torch.sin(x) * torch.cos(3 * y), -torch.cos(x) * torch.sin(3 * y) / 3]
     )

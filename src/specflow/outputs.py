@@ -1,7 +1,9 @@
-"""The outputs of a simulation in one directory: its snapshots and time series."""
+"""The outputs of a simulation in one directory: its snapshots and gathered files."""
 
+from specflow.logs import logger
 import math
-from collections.abc import Collection, Iterable, Mapping
+import shutil
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,94 +15,115 @@ import torch
 
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
+from specflow.graph.requests import Diagnostic, Request
 from specflow.mesh import Mesh
+from specflow.processing.export import dataset_attributes
+from specflow.run_info import (
+    INFO_NAME,
+    RunInfo,
+    append_resume,
+    check_run_info,
+    write_run_info,
+)
 from specflow.snapshots import (
-    RESERVED_NAMES,
-    SNAPSHOT_NAME,
+    DIAGNOSTICS_NAME,
+    STATE_NAME,
     Snapshot,
     check_name,
     code_commit,
-    latest_snapshot_path,
     load_snapshot,
     read_dataset,
     read_number,
     snapshot_indices,
     snapshot_path,
-    write_snapshot,
+    snapshot_paths,
+    write_state,
 )
+
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 
-TIME_STATISTICS_NAME = "time_statistics.h5"
-
 
 @dataclass(frozen=True)
-class TimeSeries:
-    """The requests of one time series, by dataset name, and its interval in time."""
+class Diagnostics:
+    """Requests by dataset name, written at the multiples of ``interval``."""
 
-    requests: Mapping[str, Expression]
+    requests: Mapping[str, Request | Diagnostic]
     interval: float
 
 
+@dataclass(frozen=True)
+class Restart:
+    """The restart of a run, written at the multiples of ``interval`` and at its end."""
+
+    interval: float
+
+
+type Output = Diagnostics | Restart
+
+
 class Outputs:
-    """The output directory of a simulation, its snapshot interval and time series."""
+    """The output directory of a simulation and the outputs written to it."""
 
     def __init__(
-        self,
-        path: Path | str,
-        snapshot_interval: float,
-        time_series: Mapping[str, TimeSeries] | None = None,
+        self, path: Path | str, run_info: RunInfo, outputs: Sequence[Output]
     ) -> None:
         self.path = Path(path)
-        self.snapshot_interval = snapshot_interval
-        self.time_series = dict(time_series or {})
-        Outputs._check_interval("snapshot", snapshot_interval)
+        self.run_info = run_info
+        self.outputs = tuple(outputs)
+        if sum(isinstance(output, Restart) for output in self.outputs) > 1:
+            raise ValueError("the outputs hold more than one restart")
         seen: set[str] = set()
-        for name, series in self.time_series.items():
-            check_name("time series", name)
-            file_name = f"{name}.h5"
-            if file_name == TIME_STATISTICS_NAME or SNAPSHOT_NAME.fullmatch(file_name):
+        for output in self.outputs:
+            if not (math.isfinite(output.interval) and output.interval > 0):
                 raise ValueError(
-                    f"time series name {name!r} clashes with another output file"
+                    f"output interval must be positive and finite, "
+                    f"got {output.interval}"
                 )
-            Outputs._check_interval(f"time series {name!r}", series.interval)
-            if not series.requests:
-                raise ValueError(f"time series {name!r} holds no request")
-            for request in series.requests:
+            if isinstance(output, Restart):
+                continue
+            if not output.requests:
+                raise ValueError("diagnostics hold no request")
+            for request in output.requests:
                 check_name("request", request)
                 if request in seen:
                     raise ValueError(
-                        f"request name {request!r} appears in several time series"
+                        f"request name {request!r} appears in several diagnostics"
                     )
                 seen.add(request)
 
-    def latest_snapshot(self, mesh: Mesh) -> Snapshot:
-        """Return the latest snapshot of the directory, loaded onto the mesh."""
-        return load_snapshot(latest_snapshot_path(self.path), mesh)
+    def snapshot(self, index: int, mesh: Mesh) -> Snapshot:
+        """Return the restart of the snapshot of an index, loaded onto the mesh."""
+        folder = snapshot_path(self.path, index)
+        if not folder.is_dir():
+            raise FileNotFoundError(f"snapshot {folder} does not exist")
+        if not (folder / STATE_NAME).is_file():
+            raise ValueError(f"snapshot {folder} holds no restart to resume from")
+        return load_snapshot(folder, mesh)
 
     def open(
         self,
         mesh: Mesh,
-        due: Iterable[Collection[str]],
+        due: Iterable[Collection[int]],
         values: Mapping[str, torch.Tensor],
-        resumed: bool = False,
         *,
+        resumed: bool = False,
         timed: bool = False,
     ) -> "OutputWriter":
-        """Return the writer of a run, checking the directory and every request.
-
-        The requests may read only the arguments of ``values``, the run's first.
-        Besides the sets of time series due, the writer plans all of them at once.
-        Their plans are timed if ``timed``.
-        """
-        series = {
-            name: _SeriesWriter(self.path / f"{name}.h5", time_series)
-            for name, time_series in self.time_series.items()
+        """Return a run's writer, with one plan per set of diagnostics due together."""
+        sets = {
+            frozenset(
+                position
+                for position in positions
+                if isinstance(self.outputs[position], Diagnostics)
+            )
+            for positions in due
         }
-        sets = {frozenset(names) for names in due if names}
-        if series:
-            sets.add(frozenset(series))
-        plans = {names: self._plan(names, mesh, timed) for names in sets}
+        plans = {
+            positions: self._plan(positions, mesh, timed)
+            for positions in sets
+            if positions
+        }
         for plan in plans.values():
             unknown = sorted(plan.arguments - values.keys())
             if unknown:
@@ -108,62 +131,109 @@ class Outputs:
                     f"the {plan.name} reads arguments the state does not have: "
                     f"{', '.join(unknown)}"
                 )
-        indices = snapshot_indices(self.path)
-        commit = code_commit()
         if resumed:
-            return OutputWriter(self.path, mesh, series, plans, indices[-1] + 1, commit)
-        if indices:
+            check_run_info(self.path / INFO_NAME, self.run_info, mesh)
+        elif snapshot_indices(self.path):
             raise FileExistsError(
-                f"{self.path} already holds snapshots; resume or choose another "
-                f"directory"
+                f"{self.path} already holds snapshots; choose another directory"
             )
-        for writer in series.values():
-            if writer.path.exists():
-                raise FileExistsError(
-                    f"{self.path} already holds the time series {writer.path.name}; "
-                    f"resume or choose another directory"
-                )
-        return OutputWriter(self.path, mesh, series, plans, 0, commit)
+        elif mesh.decomposition.rank == 0:
+            self.path.mkdir(parents=True, exist_ok=True)
+            write_run_info(self.path / INFO_NAME, self.run_info, mesh, code_commit())
+        return OutputWriter(
+            self.path, mesh, self.outputs, plans, self._attributes(mesh)
+        )
 
-    def _plan(self, names: frozenset[str], mesh: Mesh, timed: bool) -> Plan:
+    def _plan(self, positions: frozenset[int], mesh: Mesh, timed: bool) -> Plan:
+        diagnostics = [self.outputs[position] for position in sorted(positions)]
         requests = {
-            request: value
-            for name in sorted(names)
-            for request, value in self.time_series[name].requests.items()
+            request: self._expression(value)
+            for output in diagnostics
+            if isinstance(output, Diagnostics)
+            for request, value in output.requests.items()
         }
-        name = f"time series {', '.join(sorted(names))}"
-        return Plan(requests, mesh, name=name, timed=timed)
+        intervals = ", ".join(f"{output.interval:g}" for output in diagnostics)
+        return Plan(requests, mesh, name=f"diagnostics every {intervals}", timed=timed)
+
+    def _attributes(self, mesh: Mesh) -> dict[str, dict[str, Any]]:
+        requests = {
+            name: self._request(value, mesh)
+            for output in self.outputs
+            if isinstance(output, Diagnostics)
+            for name, value in output.requests.items()
+        }
+        expressions: dict[str, Expression] = {
+            f"{name}/coordinate/{coordinate.name}": coordinate.values
+            for name, request in requests.items()
+            for coordinate in request.coordinates
+            if isinstance(coordinate.values, Expression)
+        }
+        expressions |= {
+            f"{name}/{attribute}": expression
+            for name, request in requests.items()
+            for attribute, expression in request.attributes.items()
+        }
+        results = (
+            Plan(expressions, mesh, name="attributes").evaluate({})
+            if expressions
+            else {}
+        )
+        values = {key: result.cpu().numpy() for key, result in results.items()}
+        return {
+            name: dataset_attributes(
+                request.label,
+                [
+                    (
+                        coordinate.name,
+                        coordinate.label,
+                        values[f"{name}/coordinate/{coordinate.name}"]
+                        if isinstance(coordinate.values, Expression)
+                        else coordinate.values,
+                    )
+                    for coordinate in request.coordinates
+                ],
+            )
+            | {
+                attribute: values[f"{name}/{attribute}"]
+                for attribute in request.attributes
+            }
+            for name, request in requests.items()
+        }
 
     @staticmethod
-    def _check_interval(kind: str, interval: float) -> None:
-        if not (math.isfinite(interval) and interval > 0):
-            raise ValueError(
-                f"{kind} interval must be positive and finite, got {interval}"
-            )
+    def _request(value: Request | Diagnostic, mesh: Mesh) -> Request:
+        if isinstance(value, Diagnostic):
+            return Request(value, value.label(), value.coordinates(mesh))
+        return value
+
+    @staticmethod
+    def _expression(value: Request | Diagnostic) -> Expression:
+        if isinstance(value, Request):
+            return value.expression
+        return value
 
 
 class OutputWriter:
-    """The outputs of one run: snapshot numbering and buffered request results."""
+    """The outputs of one run, each stop writing the next snapshot."""
 
     def __init__(
         self,
         path: Path,
         mesh: Mesh,
-        series: "Mapping[str, _SeriesWriter]",
-        plans: Mapping[frozenset[str], Plan],
-        index: int,
-        commit: str,
+        outputs: Sequence[Output],
+        plans: Mapping[frozenset[int], Plan],
+        attributes: Mapping[str, Mapping[str, Any]],
     ) -> None:
         self._path = path
         self._mesh = mesh
-        self._series = series
+        self._outputs = outputs
         self._plans = plans
-        self._index = index
-        self._commit = commit
+        self._attributes = attributes
+        self._index = 0
 
     @property
     def plans(self) -> tuple[Plan, ...]:
-        """The plans of the time series, sorted by name."""
+        """The plans of the diagnostics, sorted by name."""
         return tuple(sorted(self._plans.values(), key=lambda plan: plan.name))
 
     @property
@@ -171,162 +241,162 @@ class OutputWriter:
         """The captures the plans of the requests read."""
         return frozenset().union(*(plan.captures for plan in self._plans.values()))
 
-    def resume(self, values: Mapping[str, torch.Tensor]) -> None:
-        """Check the time series at the first ``values`` of a resumed run.
-
-        Their rows after the latest snapshot are cut off.
-        """
-        with h5py.File(latest_snapshot_path(self._path), "r") as snapshot:
-            latest_step = int(read_number(snapshot.attrs, "step"))
-        if self._series:
-            results = self._plans[frozenset(self._series)].evaluate(values)
-            for writer in self._series.values():
-                writer.check(results)
+    def resume(self, index: int, time: float) -> None:
+        """Delete the snapshots after ``index``, record the resume, continue past it."""
         if self._mesh.decomposition.rank == 0:
-            for writer in self._series.values():
-                writer.cut_back(latest_step)
-
-    def sample(
-        self,
-        names: Collection[str],
-        values: Mapping[str, torch.Tensor],
-        time: float,
-        step: int,
-    ) -> None:
-        """Buffer the results of chosen time series, at an output time of theirs."""
-        results = self._plans[frozenset(names)].evaluate(values)
-        for name in names:
-            self._series[name].sample(results, time, step)
+            for later in snapshot_indices(self._path):
+                if later > index:
+                    folder = snapshot_path(self._path, later)
+                    shutil.rmtree(folder)
+                    logger.info(f"Deleted snapshot {folder}")
+            append_resume(self._path / INFO_NAME, code_commit(), time)
+        self._index = index + 1
 
     def write(
         self,
+        due: Collection[int],
+        values: Mapping[str, torch.Tensor],
         state: Mapping[str, torch.Tensor],
         stochastic_processes: SavedProcesses,
         time: float,
         step: int,
         time_step: float,
     ) -> None:
-        """Append the buffered results, then write the snapshot of an output time."""
-        columns = [(series, series.columns()) for series in self._series.values()]
-        mesh = self._mesh
-        gathered = {key: mesh.decomposition.gather(t) for key, t in state.items()}
-        if mesh.decomposition.rank == 0:
-            self._path.mkdir(parents=True, exist_ok=True)
-            for series, series_columns in columns:
-                series.append(series_columns, self._commit)
-            write_snapshot(
-                snapshot_path(self._path, self._index),
-                mesh,
-                gathered,
-                stochastic_processes,
-                time,
-                step,
-                time_step,
-                self._commit,
-            )
-        self._index += 1
-        for series in self._series.values():
-            series.clear()
-
-
-class _SeriesWriter:
-    """The file of one time series, its interval and its rows buffered on the CPU."""
-
-    def __init__(self, path: Path, series: TimeSeries) -> None:
-        self.path = path
-        self._interval = series.interval
-        self._times: list[float] = []
-        self._steps: list[int] = []
-        self._buffers: dict[str, list[torch.Tensor]] = {
-            name: [] for name in series.requests
-        }
-
-    def sample(
-        self, results: Mapping[str, torch.Tensor], time: float, step: int
-    ) -> None:
-        self._times.append(time)
-        self._steps.append(step)
-        for name, buffer in self._buffers.items():
-            buffer.append(results[name].to("cpu", copy=True))
-
-    def check(self, results: Mapping[str, torch.Tensor]) -> None:
-        shapes: dict[str, tuple[int, ...]] = {}
-        if self.path.exists():
-            with h5py.File(self.path, "r") as series:
-                interval = read_number(series.attrs, "interval")
-                if interval != self._interval:
-                    raise ValueError(
-                        f"the time series {self.path.name} has the interval "
-                        f"{interval}, expected {self._interval}"
-                    )
-                shapes = {
-                    name: tuple(read_dataset(series, name).shape[1:])
-                    for name in map(str, series)
-                    if name not in RESERVED_NAMES
-                }
-        if shapes.keys() != self._buffers.keys():
-            raise ValueError(
-                f"the time series {self.path.name} holds the requests "
-                f"{sorted(shapes)}, expected {sorted(self._buffers)}"
-            )
-        for name in self._buffers:
-            result = results[name]
-            if tuple(result.shape) != shapes[name]:
-                raise ValueError(
-                    f"the time series {self.path.name} holds the request {name!r} "
-                    f"in rows of shape {shapes[name]}, expected {tuple(result.shape)}"
-                )
-
-    def cut_back(self, latest_step: int) -> None:
-        with h5py.File(self.path, "r+") as series:
-            steps = read_dataset(series, "step")[()]
-            rows = int((steps <= latest_step).sum())
-            for name in series:
-                read_dataset(series, str(name)).resize(rows, axis=0)
-
-    def columns(self) -> dict[str, torch.Tensor]:
-        if not self._steps:
-            return {}
-        columns = {name: torch.stack(buffer) for name, buffer in self._buffers.items()}
-        for row, step in enumerate(self._steps):
-            for name, column in columns.items():
-                if not torch.isfinite(column[row]).all():
+        """Write the snapshot of the outputs due, each diagnostic checked finite."""
+        diagnostics = frozenset(
+            position
+            for position in due
+            if isinstance(self._outputs[position], Diagnostics)
+        )
+        restart = any(isinstance(self._outputs[position], Restart) for position in due)
+        if not (diagnostics or restart):
+            return
+        results: dict[str, torch.Tensor] = {}
+        if diagnostics:
+            evaluated = self._plans[diagnostics].evaluate(values)
+            results = {
+                name: result.to("cpu", copy=True) for name, result in evaluated.items()
+            }
+            for name, result in results.items():
+                if not torch.isfinite(result).all():
                     raise FloatingPointError(
                         f"request {name!r} is not finite at step {step}, "
-                        f"time {self._times[row]:.6g}"
+                        f"time {time:.6g}"
                     )
-        return columns
+        mesh = self._mesh
+        gathered = (
+            {key: mesh.decomposition.gather(t) for key, t in state.items()}
+            if restart
+            else {}
+        )
+        if mesh.decomposition.rank == 0:
+            folder = snapshot_path(self._path, self._index)
+            folder.mkdir(parents=True)
+            if results:
+                with h5py.File(folder / DIAGNOSTICS_NAME, "w-") as file:
+                    file.attrs.update({"time": time, "step": step})
+                    for name, result in results.items():
+                        dataset = file.create_dataset(name, data=result.numpy())
+                        dataset.attrs.update(self._attributes.get(name, {}))
+            if restart:
+                write_state(
+                    folder / STATE_NAME,
+                    mesh,
+                    gathered,
+                    stochastic_processes,
+                    time,
+                    step,
+                    time_step,
+                )
+        self._index += 1
 
-    def append(self, columns: Mapping[str, torch.Tensor], commit: str) -> None:
-        if not self._steps:
-            return
-        commits = len(self._steps) * [commit]
-        with h5py.File(self.path, "a") as series:
-            series.attrs["interval"] = self._interval
-            _SeriesWriter._append(
-                series, "time", np.array(self._times, dtype=np.float64)
-            )
-            _SeriesWriter._append(series, "step", np.array(self._steps, dtype=np.int64))
-            _SeriesWriter._append(
-                series, "commit", np.array(commits, dtype=h5py.string_dtype())
-            )
-            for name, column in columns.items():
-                _SeriesWriter._append(series, name, column.numpy())
 
-    def clear(self) -> None:
-        self._times.clear()
-        self._steps.clear()
-        for buffer in self._buffers.values():
-            buffer.clear()
+Row = dict[str, tuple[npt.NDArray[Any], dict[str, Any]]]
 
-    @staticmethod
-    def _append(series: h5py.File, name: str, column: npt.NDArray[Any]) -> None:
-        if name not in series:
-            series.create_dataset(
-                name, data=column, maxshape=(None, *column.shape[1:]), chunks=True
-            )
-            return
-        dataset = read_dataset(series, name)
-        rows = dataset.shape[0]
-        dataset.resize(rows + column.shape[0], axis=0)
-        dataset[rows:] = column
+
+def _read_row(folder: Path, paths: list[str]) -> tuple[float, int, Row] | None:
+    """Read one snapshot's row, or None when it is skipped."""
+    file_path = folder / DIAGNOSTICS_NAME
+    if not file_path.is_file():
+        return None
+    try:
+        with h5py.File(file_path, "r") as file:
+            missing = [path for path in paths if path not in file]
+            time = read_number(file.attrs, "time")
+            step = int(read_number(file.attrs, "step"))
+            row: Row = {}
+            for path in paths:
+                if path in file:
+                    dataset = read_dataset(file, path)
+                    row[path] = (np.asarray(dataset[()]), dict(dataset.attrs))
+    except OSError:
+        logger.warning(f"Snapshot {folder.name} diagnostics cannot be read; skipped")
+        return None
+    if len(missing) == len(paths):
+        return None
+    if missing:
+        logger.warning(f"Snapshot {folder.name} holds no {', '.join(missing)}; skipped")
+        return None
+    return time, step, row
+
+
+class _Series:
+    """The rows gathered so far, each checked against the first."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self._paths = paths
+        self._times: list[float] = []
+        self._steps: list[int] = []
+        self._rows: dict[str, list[npt.NDArray[Any]]] = {path: [] for path in paths}
+        self._attributes: dict[str, dict[str, Any]] = {}
+
+    def __len__(self) -> int:
+        return len(self._times)
+
+    def add(self, folder: Path, time: float, step: int, row: Row) -> None:
+        self._times.append(time)
+        self._steps.append(step)
+        for path, (value, stored) in row.items():
+            first = self._attributes.setdefault(path, stored)
+            if stored.keys() != first.keys() or not all(
+                np.array_equal(stored[key], first[key]) for key in stored
+            ):
+                raise ValueError(
+                    f"snapshot {folder.name} has other attributes on {path!r} "
+                    f"than the first snapshot gathered"
+                )
+            if self._rows[path] and value.shape != self._rows[path][0].shape:
+                raise ValueError(
+                    f"snapshot {folder.name} holds {path!r} of shape {value.shape}, "
+                    f"expected {self._rows[path][0].shape} "
+                    f"as in the first snapshot gathered"
+                )
+            self._rows[path].append(value)
+
+    def write(self, file_path: Path) -> None:
+        with h5py.File(file_path, "w") as series:
+            series.create_dataset("time", data=np.array(self._times, dtype=np.float64))
+            series.create_dataset("step", data=np.array(self._steps, dtype=np.int64))
+            for path in self._paths:
+                dataset = series.create_dataset(path, data=np.stack(self._rows[path]))
+                dataset.attrs.update(self._attributes[path])
+
+
+def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
+    """Write a time series of a row per snapshot whose diagnostics hold every path."""
+    directory = Path(directory)
+    paths = list(paths)
+    for path in paths:
+        check_name("gathered dataset", path)
+    if name == INFO_NAME:
+        raise ValueError(f"time series name {name!r} clashes with another output file")
+    series = _Series(paths)
+    folders = snapshot_paths(directory)
+    for folder in folders:
+        read = _read_row(folder, paths)
+        if read is not None:
+            series.add(folder, *read)
+    if not len(series):
+        raise ValueError(f"no snapshot of {directory} holds {', '.join(paths)}")
+    series.write(directory / name)
+    logger.info(f"Gathered {name} from {len(series)} of {len(folders)} snapshots.")

@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from typing import override
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression
+from specflow.graph.expressions import Expression, total
 from specflow.integrators.base import Integrator
 
 
@@ -28,7 +28,15 @@ class RK4(Integrator):
         shifted = self._shifted(state, k3, time_step)
         k4 = {e.variable: e.tendency(shifted, time + time_step) for e in equations}
         return {
-            v: u + time_step / 6 * (k1[v] + 2 * k2[v] + 2 * k3[v] + k4[v])
+            v: total(
+                [
+                    u,
+                    time_step / 6 * k1[v],
+                    time_step / 3 * k2[v],
+                    time_step / 3 * k3[v],
+                    time_step / 6 * k4[v],
+                ]
+            )
             for v, u in state.items()
         }
 
@@ -62,8 +70,15 @@ class IFRK4(Integrator):
         k3 = {e.variable: e.nonlinear_tendency(u3, time + half_step) for e in equations}
         u4 = {v: full[v] * u + time_step * half[v] * k3[v] for v, u in state.items()}
         k4 = {e.variable: e.nonlinear_tendency(u4, time + time_step) for e in equations}
-        slopes = {
-            v: full[v] * k1[v] + 2 * half[v] * k2[v] + 2 * half[v] * k3[v] + k4[v]
-            for v in state
+        return {
+            v: total(
+                [
+                    full[v] * u,
+                    time_step / 6 * full[v] * k1[v],
+                    time_step / 3 * half[v] * k2[v],
+                    time_step / 3 * half[v] * k3[v],
+                    time_step / 6 * k4[v],
+                ]
+            )
+            for v, u in state.items()
         }
-        return {v: full[v] * u + time_step / 6 * slopes[v] for v, u in state.items()}

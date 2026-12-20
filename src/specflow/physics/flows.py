@@ -19,7 +19,7 @@ def diffusion_1d_physical(
     """Return the exact solution of 1D diffusion from a sum of sines."""
     if mesh.dimension != 1:
         raise ValueError(f"1D diffusion needs a 1D mesh, got {mesh.dimension}D")
-    position = mesh.coordinates[0]
+    position = mesh.coordinates()[0]
     solution_physical = torch.zeros_like(position)
     for integer, amplitude in amplitudes.items():
         wavenumber = 2 * math.pi * integer / mesh.length
@@ -36,7 +36,7 @@ def taylor_green_2d_physical(mesh: Mesh, viscosity: float, time: float) -> torch
         raise ValueError(f"2D Taylor-Green needs a 2D mesh, got {mesh.dimension}D")
     wavenumber = 2 * math.pi / mesh.length
     decay = math.exp(-2 * viscosity * wavenumber**2 * time)
-    x, y = mesh.coordinates.mul(wavenumber)
+    x, y = mesh.coordinates().mul(wavenumber)
     velocity_physical = torch.stack(
         [torch.sin(x) * torch.cos(y), torch.cos(x) * torch.sin(y).neg_()]
     )
@@ -47,9 +47,9 @@ def taylor_green_3d_physical(mesh: Mesh) -> torch.Tensor:
     """Return the initial 3D Taylor-Green vortex."""
     if mesh.dimension != 3:
         raise ValueError(f"3D Taylor-Green needs a 3D mesh, got {mesh.dimension}D")
-    x, y, z = mesh.coordinates.mul(2 * math.pi / mesh.length)
+    x, y, z = mesh.coordinates().mul(2 * math.pi / mesh.length)
     cos_z = torch.cos(z)
-    velocity_physical = torch.zeros_like(mesh.coordinates)
+    velocity_physical = torch.zeros_like(mesh.coordinates())
     velocity_physical[0] = torch.sin(x).mul_(torch.cos(y)).mul_(cos_z)
     velocity_physical[1] = torch.cos(x).mul_(torch.sin(y)).mul_(cos_z).neg_()
     return velocity_physical

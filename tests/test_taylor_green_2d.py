@@ -1,23 +1,35 @@
 import math
 from pathlib import Path
 
+import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.integrators import IFRK4, RK4, Integrator
+from specflow.graph.state import TIME, State
+from specflow.integrators import IFRK4, RK4, CFLLimiter, Integrator
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.graph.plan import evaluate
 from specflow.numerics.spectral import Divergence, Project
-from specflow.outputs import Outputs
+from specflow.outputs import Diagnostics, Outputs, gather
+from specflow.processing.time_series import TIME_SERIES, read_column
+from specflow.request_sets import energetics
+from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionDivergenceFormVector, Diffusion
+from specflow.terms import (
+    AdvectionDivergenceFormVector,
+    Diffusion,
+)
 
 VELOCITY = "velocity"
 POINTS = 16
 LENGTH = 1.0
 VISCOSITY = 0.025
+CASE_VISCOSITY = 0.01
+CASE_POINTS = 32
+CASE_END = 1.0
+WAVENUMBER_SQUARED = 2
 
 
 def make_mesh() -> Mesh:
@@ -41,17 +53,18 @@ def run(
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
     simulation = Simulation(mesh, [equation], scheme(time_step))
-    outputs = Outputs(directory, end)
 
-    simulation.run({VELOCITY: exact_spectral(mesh, 0.0)}, end, outputs)
+    final = simulation.run(
+        {VELOCITY: exact_spectral(mesh, 0.0)}, end, Outputs(directory, RunInfo({}), [])
+    )
 
     expected_spectral = exact_spectral(mesh, end)
-    final_spectral = outputs.latest_snapshot(mesh).state[VELOCITY]
+    final_spectral = final[VELOCITY]
     error = norm(mesh, final_spectral - expected_spectral)
     divergence_spectral = evaluate(
         Divergence(simulation.state[VELOCITY]), mesh, {VELOCITY: final_spectral}
@@ -68,8 +81,49 @@ def test_ifrk4_is_exact_to_round_off(tmp_path: Path) -> None:
 
 
 def test_rk4_converges_at_fourth_order(tmp_path: Path) -> None:
-    coarse, _ = run(RK4, 0.02, 0.6, tmp_path / "coarse")
-    fine, divergence = run(RK4, 0.01, 0.6, tmp_path / "fine")
+    coarse, _ = run(RK4, 0.02, 0.6, tmp_path)
+    fine, divergence = run(RK4, 0.01, 0.6, tmp_path)
 
     assert abs(math.log2(coarse / fine) - 4) <= 0.1
     assert divergence <= 1e-12
+
+
+def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_time(
+    tmp_path: Path,
+) -> None:
+    mesh = Mesh(CASE_POINTS, 2 * math.pi, 2)
+    equation = Equation(
+        VELOCITY,
+        [
+            Diffusion(CASE_VISCOSITY),
+            AdvectionDivergenceFormVector(
+                TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
+            ),
+        ],
+        projection=Project,
+    )
+    arguments = State(mesh, [VELOCITY])
+    simulation = Simulation(
+        mesh, [equation], IFRK4(1e-3, [CFLLimiter(arguments[VELOCITY], 0.5)])
+    )
+    state = simulation.state
+    tendency = equation.tendency(state, state[TIME])
+    velocity = state[VELOCITY]
+    series = energetics(mesh, velocity, CASE_VISCOSITY, tendency)
+    outputs = Outputs(tmp_path, RunInfo({}), [Diagnostics(series, 0.05)])
+    initial = mesh.decomposition.to_spectral(
+        flows.taylor_green_2d_physical(mesh, CASE_VISCOSITY, 0.0)
+    )
+
+    simulation.run({VELOCITY: initial}, CASE_END, outputs)
+    gather(tmp_path, f"{TIME_SERIES}.h5", series)
+
+    with h5py.File(tmp_path / f"{TIME_SERIES}.h5", "r") as file:
+        energy, dissipation, rate = (
+            read_column(file, name)
+            for name in ("kinetic_energy", "dissipation_rate", "kinetic_energy_rate")
+        )
+    closed_form = -2 * CASE_VISCOSITY * WAVENUMBER_SQUARED * energy
+    assert len(rate) > 10
+    torch.testing.assert_close(rate, closed_form, rtol=1e-12, atol=0)
+    torch.testing.assert_close(rate, -dissipation, rtol=1e-12, atol=0)

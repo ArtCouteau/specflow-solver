@@ -7,7 +7,7 @@ import torch
 from specflow.graph.expressions import Expression, Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.physics.energetics import DissipationRate, FluctuationKineticEnergy
 from specflow.physics.scales import (
     IntegralLength,
@@ -31,7 +31,7 @@ def make_mesh() -> Mesh:
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
-    x, y, z = mesh.coordinates
+    x, y, z = mesh.coordinates()
     components = [
         torch.sin(x) * torch.cos(y) * torch.cos(z),
         -torch.cos(x) * torch.sin(y) * torch.cos(z),
@@ -79,7 +79,7 @@ def test_the_point_scales_match_the_taylor_green_vortex() -> None:
     time = scale(lambda energy, dissipation: KolmogorovTime(dissipation, VISCOSITY))
     resolution = scale(
         lambda energy, dissipation: Resolution(
-            dissipation, VISCOSITY, TwoThirdsProduct.radius
+            dissipation, VISCOSITY, TwoThirdsRule.radius
         )
     )
 
@@ -108,7 +108,7 @@ def test_the_large_scales_match_the_taylor_green_vortex() -> None:
 def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> None:
     length = 3.0
     mesh = Mesh(POINTS, length, 3)
-    x, y, z = mesh.coordinates.mul(2 * math.pi / length)
+    x, y, z = mesh.coordinates().mul(2 * math.pi / length)
     velocity_physical = torch.stack(
         [
             torch.sin(x) * torch.cos(y) * torch.cos(z),

@@ -77,7 +77,7 @@ class Integrator(ABC):
             equations, variables, state[TIME], self.time_step_taken
         )
         self._step_plan = Plan(advanced, mesh, name="step", timed=timed)
-        rates = {limiter.name: limiter.rate(state) for limiter in self.limiters}
+        rates = {limiter.name: limiter.rate for limiter in self.limiters}
         self._limiter_rate_plan = (
             Plan(rates, mesh, name="limiter_rates", timed=timed) if rates else None
         )

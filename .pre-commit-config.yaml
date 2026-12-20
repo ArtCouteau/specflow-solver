@@ -39,9 +39,23 @@ repos:
         types: [python]
         pass_filenames: false
 
+      - id: check-docs
+        name: ADR citation and length check
+        entry: uv run python scripts/check_docs.py
+        language: system
+        types_or: [python, markdown]
+        pass_filenames: false
+
+      - id: pytest-quick
+        name: pytest quick tier
+        entry: uv run pytest -m quick -q
+        language: system
+        types: [python]
+        pass_filenames: false
+
       - id: pytest
         name: pytest
-        entry: uv run pytest -m "not gpu" -q
+        entry: uv run pytest -q
         language: system
         types: [python]
         pass_filenames: false

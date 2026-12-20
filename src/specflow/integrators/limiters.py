@@ -1,15 +1,12 @@
 """Time-step limiters, each bounding the time step an integrator proposes."""
 
 import math
-from collections.abc import Sequence
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import override
 
-from specflow.graph.expressions import Expression, total
-from specflow.graph.state import State
+from specflow.graph.expressions import Expression
 from specflow.physics.kinematics import CFLRate, DiffusionRate
-from specflow.terms.base import DiffusiveTerm
 
 
 class TimeStepLimiter(ABC):
@@ -29,18 +26,19 @@ class TimeStepLimiter(ABC):
     def target(self) -> float:
         """The value the limiter keeps the time step below."""
 
+    @property
     @abstractmethod
-    def rate(self, state: State) -> Expression:
-        """Return the rate, a 0-D expression in units of one over time."""
+    def rate(self) -> Expression:
+        """The rate, a 0-D expression in units of one over time."""
 
 
 class CFLLimiter(TimeStepLimiter):
     """A limiter keeping the CFL number of an advecting velocity below a target."""
 
-    def __init__(self, velocity: str, target: float) -> None:
+    def __init__(self, velocity_spectral: Expression, target: float) -> None:
         if not (math.isfinite(target) and target > 0):
             raise ValueError(f"CFL target must be positive and finite, got {target}")
-        self.velocity = velocity
+        self._rate = CFLRate(velocity_spectral)
         self._target = target
 
     @property
@@ -53,24 +51,24 @@ class CFLLimiter(TimeStepLimiter):
     def target(self) -> float:
         return self._target
 
+    @property
     @override
-    def rate(self, state: State) -> Expression:
-        return CFLRate(state[self.velocity])
+    def rate(self) -> Expression:
+        return self._rate
 
 
 class DiffusionLimiter(TimeStepLimiter):
-    """A limiter keeping the diffusion number of diffusive terms below a target.
+    """A limiter keeping the diffusion number of a diffusivity below a target.
 
-    Its rate takes one maximum over the sum of the diffusivities of its terms,
-    which all act on one variable.
+    The diffusivity is a field at the mesh points or a 0-D constant.
     """
 
-    def __init__(self, terms: Sequence[DiffusiveTerm], target: float) -> None:
+    def __init__(self, diffusivity_physical: Expression, target: float) -> None:
         if not (math.isfinite(target) and target > 0):
             raise ValueError(
                 f"Diffusion target must be positive and finite, got {target}"
             )
-        self.terms = list(terms)
+        self._rate = DiffusionRate(diffusivity_physical)
         self._target = target
 
     @property
@@ -83,9 +81,10 @@ class DiffusionLimiter(TimeStepLimiter):
     def target(self) -> float:
         return self._target
 
+    @property
     @override
-    def rate(self, state: State) -> Expression:
-        return DiffusionRate(total([term.diffusivity(state) for term in self.terms]))
+    def rate(self) -> Expression:
+        return self._rate
 
 
 @dataclass(frozen=True)

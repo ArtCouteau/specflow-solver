@@ -19,7 +19,7 @@ class Expression:
 
     def __add__(self, other: Expression | float) -> Expression:
         if isinstance(other, Expression):
-            return Add(self, other)
+            return Total((self, other))
         return Shift(self, offset=other)
 
     def __radd__(self, other: float) -> Expression:
@@ -27,7 +27,7 @@ class Expression:
 
     def __sub__(self, other: Expression | float) -> Expression:
         if isinstance(other, Expression):
-            return Subtract(self, other)
+            return Total((self, Scale(other, factor=-1.0)))
         return Shift(self, offset=-other)
 
     def __rsub__(self, other: float) -> Expression:
@@ -126,31 +126,16 @@ class Composite(Expression, ABC):
 
 
 @dataclass(frozen=True)
-class Add(Operation):
-    """The sum $a + b$."""
+class ComponentwiseOperation(Operation):
+    """An operation whose components read that component of each operand that splits."""
 
-    a: Expression
-    b: Expression
-
-    @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return a + b
+    def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
+        """Return how many axes follow the result's components."""
+        return max(operands, default=mesh.dimension)
 
 
 @dataclass(frozen=True)
-class Subtract(Operation):
-    """The difference $a - b$."""
-
-    a: Expression
-    b: Expression
-
-    @override
-    def compute(self, mesh: Mesh, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        return a - b
-
-
-@dataclass(frozen=True)
-class Multiply(Operation):
+class Multiply(ComponentwiseOperation):
     """The product $a b$."""
 
     a: Expression
@@ -162,7 +147,7 @@ class Multiply(Operation):
 
 
 @dataclass(frozen=True)
-class Divide(Operation):
+class Divide(ComponentwiseOperation):
     """The quotient $a / b$."""
 
     a: Expression
@@ -174,7 +159,7 @@ class Divide(Operation):
 
 
 @dataclass(frozen=True)
-class Negate(Operation):
+class Negate(ComponentwiseOperation):
     """The opposite $-x$."""
 
     x: Expression
@@ -185,7 +170,7 @@ class Negate(Operation):
 
 
 @dataclass(frozen=True)
-class Scale(Operation):
+class Scale(ComponentwiseOperation):
     """The product $x c$ by a number $c$, ``factor``."""
 
     x: Expression
@@ -197,7 +182,7 @@ class Scale(Operation):
 
 
 @dataclass(frozen=True)
-class Shift(Operation):
+class Shift(ComponentwiseOperation):
     """The sum $x + c$ with a number $c$, ``offset``."""
 
     x: Expression
@@ -209,7 +194,7 @@ class Shift(Operation):
 
 
 @dataclass(frozen=True)
-class Power(Operation):
+class Power(ComponentwiseOperation):
     """The power $x^p$ to a number $p$, ``exponent``."""
 
     x: Expression
@@ -220,11 +205,141 @@ class Power(Operation):
         return torch.pow(x, self.exponent)
 
 
+@dataclass(frozen=True)
+class Total(ComponentwiseOperation):
+    r"""The sum $\sum_k t_k$, which a plan accumulates in place as each term exists."""
+
+    terms: tuple[Expression, ...]
+
+    @override
+    def compute(self, mesh: Mesh, terms: tuple[torch.Tensor, ...]) -> torch.Tensor:
+        """Return the sum out of place, which a plan never calls."""
+        result = terms[0]
+        for term in terms[1:]:
+            result = result + term
+        return result
+
+    @staticmethod
+    def slot(
+        accumulator: torch.Tensor, slot: tuple[int, ...], axes_after: int
+    ) -> torch.Tensor:
+        """Return the view of a running sum that the terms at ``slot`` add into."""
+        for position in reversed(slot):
+            accumulator = accumulator.select(-axes_after - 1, position)
+        return accumulator
+
+    def open(
+        self,
+        term: torch.Tensor,
+        count: int,
+        slot: tuple[int, ...],
+        axes_after: int,
+        mesh: Mesh,
+        *,
+        owned: bool,
+    ) -> torch.Tensor:
+        """Return a new running sum of the term, written in the term when ``owned``."""
+        if slot:
+            shape = list(term.shape)
+            for _ in slot:
+                shape.insert(len(shape) - axes_after, mesh.dimension)
+            accumulator = term.new_zeros(shape)
+            Total.slot(accumulator, slot, axes_after).add_(term, alpha=count)
+            return accumulator
+        if not owned:
+            return term * count
+        return term.mul_(count) if count != 1 else term
+
+    def add(
+        self,
+        accumulator: torch.Tensor,
+        term: torch.Tensor,
+        alpha: complex,
+        slot: tuple[int, ...],
+        axes_after: int,
+    ) -> None:
+        """Add the term into the running sum, in place."""
+        Total.slot(accumulator, slot, axes_after).add_(term, alpha=alpha)
+
+    def add_product(
+        self,
+        accumulator: torch.Tensor,
+        factors: tuple[torch.Tensor, torch.Tensor],
+        count: int,
+        slot: tuple[int, ...],
+        axes_after: int,
+    ) -> None:
+        """Add the product of the factors into the running sum, fused and in place."""
+        a, b = factors
+        Total.slot(accumulator, slot, axes_after).addcmul_(a, b, value=count)
+
+    def widened(
+        self,
+        accumulator: torch.Tensor,
+        term: torch.Tensor,
+        alpha: complex,
+        slot: tuple[int, ...],
+        axes_after: int,
+    ) -> torch.Tensor:
+        """Return the running sum plus the term out of place, in a dtype wide enough."""
+        addend = term if alpha == 1 else term * alpha
+        if not slot:
+            return accumulator + addend
+        dtype = torch.result_type(accumulator, addend)
+        result = accumulator.to(dtype=dtype, copy=True)
+        Total.slot(result, slot, axes_after).add_(addend)
+        return result
+
+
+@dataclass(frozen=True)
+class Component(Operation):
+    """A component of a field, its index counted from the last component axis."""
+
+    field: Expression
+    index: tuple[int, ...]
+    axes_after: int | None = None
+
+    @override
+    def compute(self, mesh: Mesh, field: torch.Tensor) -> torch.Tensor:
+        axis = _component_axis(self.axes_after, mesh)
+        result = field
+        for position in reversed(self.index):
+            result = result.select(axis, position)
+        return result
+
+
+@dataclass(frozen=True)
+class Stack(Operation):
+    """The field of scalar components along a new last component axis."""
+
+    components: tuple[Expression, ...]
+    axes_after: int | None = None
+
+    @override
+    def compute(self, mesh: Mesh, components: tuple[torch.Tensor, ...]) -> torch.Tensor:
+        return torch.stack(components, dim=_component_axis(self.axes_after, mesh))
+
+
+@dataclass(frozen=True)
+class Derivative(ComponentwiseOperation):
+    r"""The derivative $i \kappa_j f$ of a spectral field along ``axis`` $j$."""
+
+    field_spectral: Expression
+    axis: int
+
+    @override
+    def compute(self, mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
+        return (field_spectral * mesh.wavenumbers[self.axis]).mul_(1j)
+
+
+def _component_axis(axes_after: int | None, mesh: Mesh) -> int:
+    return -(mesh.dimension if axes_after is None else axes_after) - 1
+
+
 def total(expressions: Sequence[Expression]) -> Expression:
-    """Return the sum of the expressions, left to right, zero for none."""
+    """Return the `Total` of the expressions, the expression for one, zero for none."""
     if not expressions:
         return Constant(0.0)
-    result = expressions[0]
-    for expression in expressions[1:]:
-        result = result + expression
-    return result
+    if len(expressions) == 1:
+        return expressions[0]
+    return Total(tuple(expressions))

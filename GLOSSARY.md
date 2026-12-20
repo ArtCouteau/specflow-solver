@@ -2,6 +2,8 @@
 
 Specflow simulates flows in a periodic domain with a pseudo-spectral method: variables evolve as Fourier coefficients, and nonlinear products are formed at the mesh points.
 
+The glossary holds the code's own model only: physics and numerics terms, such as a closure, a filter or dealiasing, keep the field's usual meaning and are not defined here.
+
 ## Domain
 
 **Periodic domain**:
@@ -37,10 +39,15 @@ The evolution law of one variable: a sum of terms, optionally followed by a proj
 _Avoid_: model, system
 
 **Term**:
-One additive piece of an equation's tendency: advection, diffusion, stress closure or forcing.
+One additive piece of an equation's tendency: advection, diffusion, drag, stress closure or forcing.
+_Avoid_: kind
+
+**Form**:
+One way of computing a term, such as the divergence form of advection; the forms of a term share its parameters.
+_Avoid_: kind, variant
 
 **Linear term**:
-A term that is linear in its equation's variable and diagonal in spectral space, fully described by one multiplier per wavenumber (e.g. diffusion).
+A term that is linear in its equation's variable and diagonal in spectral space, fully described by one multiplier per wavenumber (e.g. diffusion or drag).
 
 **Nonlinear term**:
 Any term that is not a linear term, evaluated from the state (advection, stress closures, forcing). Forcing is one, although it does not depend on the state.
@@ -83,15 +90,35 @@ _Avoid_: averaging period
 The values of a field at the mesh points where one coordinate $x_i$ is held fixed, kept to look at a run without its full state.
 _Avoid_: slice, cut
 
+**Coordinate**:
+The values along one axis of a stored diagnostic, with their name and label, such as the time of a time series or the shell wavenumbers of a spectrum.
+_Avoid_: scale, dimension scale, axis values
+
 ## Runs
 
 **Simulation**:
 The time integration of a set of equations from an initial state over a time interval, together with its outputs.
 _Avoid_: solver
 
+**Case**:
+A self-contained script of one flow, whose parameters but the mesh size are fixed for its validation.
+_Avoid_: setup, example, configuration
+
+**Reference**:
+Published data of a flow, from another code or an experiment, such as the Incompact3d Taylor-Green vortex or Comte-Bellot and Corrsin's spectra, that a run is compared with.
+_Avoid_: benchmark, ground truth
+
+**Benchmark**:
+The stored output of one of our own runs, which later runs with the same parameters must reproduce.
+_Avoid_: reference, golden file, baseline
+
+**Validation**:
+A case run on a prescribed mesh and compared with a reference or a benchmark under stated acceptance criteria.
+_Avoid_: verification, validation case
+
 **Run**:
-One integration of a simulation up to an end time: a fresh run from an initial state at time 0, or a resumed run from the latest snapshot.
-_Avoid_: restart, job
+One integration of a simulation up to an end time: a fresh run from an initial state at its start time, or a resumed run from a chosen snapshot holding a restart.
+_Avoid_: job
 
 **Time-step limiter**:
 A rule that caps each time step from the state, such as a CFL number or a diffusion number kept below a target. The integrator takes the smallest maximum time step of its limiters; without any, the time step is fixed.
@@ -101,20 +128,28 @@ _Avoid_: time-step controller, time stepper, step-size control
 The relative margin within which a time step is shortened to land exactly on an output time or the end of a run, rather than leaving a sliver of a step.
 
 **Snapshot**:
-The state and the stochastic processes saved by a run at one output time, to which the offline pass adds diagnostics; a resumed run starts from the state of the latest one.
-_Avoid_: dump, checkpoint, restart file
+Everything a run writes at one output time: the diagnostics due at that time and, where one is due, the restart.
+_Avoid_: dump, checkpoint
+
+**Restart**:
+The part of a snapshot a run can resume from: the state, the stochastic processes, the proposed time step and the step.
+_Avoid_: checkpoint, dump
 
 **Online pass**:
-The computation of the diagnostics planned before a run from its live state, at the output times of its time series.
+The computation of the diagnostics planned before a run from its live state, at the output times of each of its diagnostics.
 _Avoid_: in-run diagnostics
 
 **Time series**:
-The rows of chosen diagnostics that the online pass evaluates at the output times of one interval, one row per output time; a run may keep several.
+Chosen diagnostics of the snapshots, gathered after a run into one table with a row per snapshot.
 _Avoid_: history, log
 
 **Offline pass**:
-A loop over a run's snapshots, after the run, that computes diagnostics from each snapshot and adds them to it.
+A loop over the snapshots holding a restart, after the run, that computes diagnostics from it and adds them to the snapshot's diagnostics.
 _Avoid_: post-processing
+
+**Export**:
+The one file of a run written for reading outside the solver: the run info and the files the case lists, each with its labels and coordinates.
+_Avoid_: dump, archive
 
 ## Computation
 
@@ -131,7 +166,7 @@ A leaf whose value is handed in at each evaluation, identified by its name, such
 _Avoid_: input, placeholder
 
 **Capture**:
-A leaf that is the live tensor of its owner, such as the time step taken or a stochastic process's values; a stochastic process's capture leads the run to the process.
+A leaf that is the live tensor of the one object that owns and writes it, such as the time step taken or a stochastic process's values.
 _Avoid_: buffer, variable
 
 **Geometry**:
@@ -146,9 +181,29 @@ _Avoid_: primitive, kernel, operator
 A named expression that a plan expands into other expressions.
 _Avoid_: macro, formula
 
+**Request**:
+A named expression, with its label and one coordinate per axis of its value, that a plan computes and an output stores under that name.
+_Avoid_: query, output
+
 **Plan**:
-The ordered, merged nodes of named requests, evaluated in one pass.
+The ordered, merged expressions of a set of requests, evaluated in one pass.
 _Avoid_: evaluator, schedule
+
+**Total**:
+An operation that sums any number of operands.
+_Avoid_: sum, accumulator
+
+**Component**:
+One scalar field of a field, indexed from its last component axis.
+_Avoid_: entry, element
+
+**Componentwise operation**:
+An operation whose every component reads only that component of its operands.
+_Avoid_: pointwise operation
+
+**Reduction**:
+An operation that replaces the axes after a field's components, such as a volume average, a shell sum or a plane.
+_Avoid_: contraction
 
 ## Parallelism
 

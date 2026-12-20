@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import logging
+from specflow.logs import logger
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, override
 
@@ -14,8 +14,6 @@ if TYPE_CHECKING:
     from specflow.mesh import Mesh
 
 TIME = "time"
-
-logger = logging.getLogger(__name__)
 
 
 class State(Mapping[str, Argument]):
@@ -76,5 +74,5 @@ class State(Mapping[str, Argument]):
     def _masked(name: str, variable: torch.Tensor, mesh: Mesh) -> torch.Tensor:
         masked = variable * mesh.nyquist_mask
         if not torch.equal(masked, variable):
-            logger.warning("zeroed the Nyquist modes of %r", name)
+            logger.warning("Zeroed the Nyquist modes of %r", name)
         return masked

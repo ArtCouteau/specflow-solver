@@ -2,17 +2,19 @@ import math
 from pathlib import Path
 
 import h5py
+import pytest
 import torch
 
 from specflow.equation import Equation
 from specflow.graph import State
-from specflow.graph.expressions import Expression
 from specflow.graph.plan import Plan
+from specflow.graph.requests import Diagnostic
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
+from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Project
-from specflow.outputs import Outputs, TimeSeries
+from specflow.outputs import Diagnostics, Outputs, Restart, gather
+from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum
@@ -27,14 +29,15 @@ from specflow.terms import (
 LENGTH = 2 * math.pi
 
 
-def read_time_series(directory: Path) -> dict[str, torch.Tensor]:
-    with h5py.File(directory / "time_series.h5", "r") as series:
+def read_time_series(
+    directory: Path, name: str = "time_series.h5"
+) -> dict[str, torch.Tensor]:
+    with h5py.File(directory / name, "r") as series:
         values: dict[str, torch.Tensor] = {}
         for name in map(str, series):
             dataset = series[name]
             assert isinstance(dataset, h5py.Dataset)
-            if name != "commit":
-                values[name] = torch.as_tensor(dataset[()])
+            values[name] = torch.as_tensor(dataset[()])
         return values
 
 
@@ -46,7 +49,7 @@ def forced_equation(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> Equation:
     terms = [
         Diffusion(0.05),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable="velocity", velocity="velocity"
+            TwoThirdsRule, variable="velocity", velocity="velocity"
         ),
         forcing,
     ]
@@ -69,13 +72,15 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     state = simulation.state
     velocity = state["velocity"]
     forcing_spectral = equation.contribution(forcing, state, state["time"])
-    requests: dict[str, Expression] = {
+    requests: dict[str, Diagnostic] = {
         "kinetic_energy": KineticEnergy(velocity),
         "forcing_budget_spectrum": BudgetSpectrum(velocity, forcing_spectral),
     }
-    time_series = {"time_series": TimeSeries(requests, 0.05)}
-    outputs = Outputs(tmp_path, 0.1, time_series)
+    outputs = Outputs(
+        tmp_path, RunInfo({}), [Diagnostics(requests, 0.05), Restart(0.1)]
+    )
     simulation.run({"velocity": initial_velocity_spectral(mesh)}, 0.3, outputs)
+    gather(tmp_path, "time_series.h5", requests)
     online = read_time_series(tmp_path)
     plan = Plan(requests, mesh, name="offline")
     processes = offline_processes(plan)
@@ -89,5 +94,17 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         for name, value in offline.items():
             assert value.abs().max().item() > 0
             torch.testing.assert_close(value, online[name][row], rtol=1e-12, atol=1e-15)
+            snapshot.write(f"offline_{name}", value)
+        with pytest.raises(ValueError, match="kinetic_energy"):
+            snapshot.write("kinetic_energy", offline["kinetic_energy"])
 
-    assert steps == [0, 2, 4, 6]
+    gather(tmp_path, "offline.h5", [f"offline_{name}" for name in requests])
+    gathered = read_time_series(tmp_path, "offline.h5")
+    assert steps == [0, 2, 4, 6] == gathered["step"].tolist()
+    for name in requests:
+        torch.testing.assert_close(
+            gathered[f"offline_{name}"],
+            online[name][::2],
+            rtol=1e-12,
+            atol=1e-15,
+        )
