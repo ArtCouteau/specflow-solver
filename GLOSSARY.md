@@ -39,7 +39,7 @@ The evolution law of one variable: a sum of terms, optionally followed by a proj
 _Avoid_: model, system
 
 **Term**:
-One additive piece of an equation's tendency: advection, diffusion, stress closure or forcing.
+One additive piece of an equation's tendency: advection, diffusion, drag, stress closure or forcing.
 _Avoid_: kind
 
 **Form**:
@@ -47,7 +47,7 @@ One way of computing a term, such as the divergence form of advection; the forms
 _Avoid_: kind, variant
 
 **Linear term**:
-A term that is linear in its equation's variable and diagonal in spectral space, fully described by one multiplier per wavenumber (e.g. diffusion).
+A term that is linear in its equation's variable and diagonal in spectral space, fully described by one multiplier per wavenumber (e.g. diffusion or drag).
 
 **Nonlinear term**:
 Any term that is not a linear term, evaluated from the state (advection, stress closures, forcing). Forcing is one, although it does not depend on the state.
