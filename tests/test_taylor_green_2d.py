@@ -46,7 +46,9 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
     return math.sqrt(mesh.decomposition.sum(squares).sum().item())
 
 
-def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, float]:
+def run(
+    scheme: type[Integrator], time_step: float, end: float, directory: Path
+) -> tuple[float, float]:
     mesh = make_mesh()
     terms = [
         Diffusion(VISCOSITY),
@@ -57,7 +59,9 @@ def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, 
     equation = Equation(VELOCITY, terms, projection=Project)
     simulation = Simulation(mesh, [equation], scheme(time_step))
 
-    final = simulation.run({VELOCITY: exact_spectral(mesh, 0.0)}, end)
+    final = simulation.run(
+        {VELOCITY: exact_spectral(mesh, 0.0)}, end, Outputs(directory, RunInfo({}), [])
+    )
 
     expected_spectral = exact_spectral(mesh, end)
     final_spectral = final[VELOCITY]
@@ -69,16 +73,16 @@ def run(scheme: type[Integrator], time_step: float, end: float) -> tuple[float, 
     return error / norm(mesh, expected_spectral), divergence
 
 
-def test_ifrk4_is_exact_to_round_off() -> None:
-    error, divergence = run(IFRK4, 0.03, 0.8)
+def test_ifrk4_is_exact_to_round_off(tmp_path: Path) -> None:
+    error, divergence = run(IFRK4, 0.03, 0.8, tmp_path)
 
     assert error <= 1e-12
     assert divergence <= 1e-12
 
 
-def test_rk4_converges_at_fourth_order() -> None:
-    coarse, _ = run(RK4, 0.02, 0.6)
-    fine, divergence = run(RK4, 0.01, 0.6)
+def test_rk4_converges_at_fourth_order(tmp_path: Path) -> None:
+    coarse, _ = run(RK4, 0.02, 0.6, tmp_path)
+    fine, divergence = run(RK4, 0.01, 0.6, tmp_path)
 
     assert abs(math.log2(coarse / fine) - 4) <= 0.1
     assert divergence <= 1e-12

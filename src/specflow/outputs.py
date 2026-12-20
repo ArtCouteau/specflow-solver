@@ -3,11 +3,10 @@
 from specflow.logs import logger
 import math
 import shutil
-from abc import ABC, abstractmethod
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, override
+from typing import Any
 
 import h5py
 import numpy as np
@@ -141,7 +140,7 @@ class Outputs:
         elif mesh.decomposition.rank == 0:
             self.path.mkdir(parents=True, exist_ok=True)
             write_run_info(self.path / INFO_NAME, self.run_info, mesh, code_commit())
-        return SnapshotWriter(
+        return OutputWriter(
             self.path, mesh, self.outputs, plans, self._attributes(mesh)
         )
 
@@ -214,69 +213,7 @@ class Outputs:
         return value
 
 
-class OutputWriter(ABC):
-    """What a run asks of its outputs: plans, captures, resume and write."""
-
-    @property
-    @abstractmethod
-    def plans(self) -> tuple[Plan, ...]:
-        """The plans of the diagnostics, sorted by name."""
-
-    @property
-    @abstractmethod
-    def captures(self) -> frozenset[Capture]:
-        """The captures the plans of the requests read."""
-
-    @abstractmethod
-    def resume(self, index: int, time: float) -> None:
-        """Delete the snapshots after ``index``, record the resume, continue past it."""
-
-    @abstractmethod
-    def write(
-        self,
-        due: Collection[int],
-        values: Mapping[str, torch.Tensor],
-        state: Mapping[str, torch.Tensor],
-        stochastic_processes: SavedProcesses,
-        time: float,
-        step: int,
-        time_step: float,
-    ) -> None:
-        """Write the snapshot of the outputs due, each diagnostic checked finite."""
-
-
-class NoOutputWriter(OutputWriter):
-    """The writer of a run without outputs."""
-
-    @property
-    @override
-    def plans(self) -> tuple[Plan, ...]:
-        return ()
-
-    @property
-    @override
-    def captures(self) -> frozenset[Capture]:
-        return frozenset()
-
-    @override
-    def resume(self, index: int, time: float) -> None:
-        return
-
-    @override
-    def write(
-        self,
-        due: Collection[int],
-        values: Mapping[str, torch.Tensor],
-        state: Mapping[str, torch.Tensor],
-        stochastic_processes: SavedProcesses,
-        time: float,
-        step: int,
-        time_step: float,
-    ) -> None:
-        return
-
-
-class SnapshotWriter(OutputWriter):
+class OutputWriter:
     """The outputs of one run, each stop writing the next snapshot."""
 
     def __init__(
@@ -295,17 +232,17 @@ class SnapshotWriter(OutputWriter):
         self._index = 0
 
     @property
-    @override
     def plans(self) -> tuple[Plan, ...]:
+        """The plans of the diagnostics, sorted by name."""
         return tuple(sorted(self._plans.values(), key=lambda plan: plan.name))
 
     @property
-    @override
     def captures(self) -> frozenset[Capture]:
+        """The captures the plans of the requests read."""
         return frozenset().union(*(plan.captures for plan in self._plans.values()))
 
-    @override
     def resume(self, index: int, time: float) -> None:
+        """Delete the snapshots after ``index``, record the resume, continue past it."""
         if self._mesh.decomposition.rank == 0:
             for later in snapshot_indices(self._path):
                 if later > index:
@@ -315,7 +252,6 @@ class SnapshotWriter(OutputWriter):
             append_resume(self._path / INFO_NAME, code_commit(), time)
         self._index = index + 1
 
-    @override
     def write(
         self,
         due: Collection[int],
@@ -326,6 +262,7 @@ class SnapshotWriter(OutputWriter):
         step: int,
         time_step: float,
     ) -> None:
+        """Write the snapshot of the outputs due, each diagnostic checked finite."""
         diagnostics = frozenset(
             position
             for position in due

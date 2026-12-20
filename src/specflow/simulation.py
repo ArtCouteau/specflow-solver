@@ -16,13 +16,7 @@ from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import (
-    NoOutputWriter,
-    Output,
-    Outputs,
-    OutputWriter,
-    Restart,
-)
+from specflow.outputs import Output, Outputs, OutputWriter, Restart
 from specflow.physics.stochastic import (
     StochasticProcess,
     check_keys,
@@ -80,7 +74,7 @@ class Simulation:
     the share of each plan in its wall time, which spans the whole run, the
     building of the plans included; that building counts as outside the plans.
     A run opens its log with a sentence naming its case, the script launched,
-    and its commit, followed by the table of its run info if it has outputs,
+    and its commit, followed by the table of its run info,
     and logs its progress every ``log_every`` steps.
     """
 
@@ -113,7 +107,7 @@ class Simulation:
         self,
         initial: Mapping[str, torch.Tensor],
         end: float,
-        outputs: Outputs | None = None,
+        outputs: Outputs,
         start: float = 0.0,
     ) -> dict[str, torch.Tensor]:
         """Integrate from ``start`` to ``end``, holding no given tensor after a step."""
@@ -181,15 +175,18 @@ class Simulation:
 
     @torch.inference_mode()
     def _integrate(
-        self, start: _StartingPoint, end: float, outputs: Outputs | None
+        self, start: _StartingPoint, end: float, outputs: Outputs
     ) -> dict[str, torch.Tensor]:
         integrator = self.integrator
         values = start.release()
         position = _Position(start.time, start.step)
         run_start = clock.perf_counter()
-        self._log_start(start.resumed is not None, outputs)
+        resumed = start.resumed is not None
+        self._log_start(resumed, outputs)
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
-        stops, writer = self._open_outputs(start, end, outputs, values)
+        stops = Simulation._stops(start.time, end, outputs.outputs, resumed)
+        due = {stop.due for stop in stops}
+        writer = outputs.open(self.mesh, due, values, resumed=resumed, timed=self.timed)
         try:
             processes = self._start(values, start.resumed, writer)
             pace = _Pace(clock.perf_counter(), position.step)
@@ -207,21 +204,6 @@ class Simulation:
         finally:
             self._log_end(position, start.step, run_start, writer)
         return values
-
-    def _open_outputs(
-        self,
-        start: _StartingPoint,
-        end: float,
-        outputs: Outputs | None,
-        values: Mapping[str, torch.Tensor],
-    ) -> tuple[list[_Stop], OutputWriter]:
-        if outputs is None:
-            return [_Stop(end, frozenset())], NoOutputWriter()
-        resumed = start.resumed is not None
-        stops = Simulation._stops(start.time, end, outputs.outputs, resumed)
-        due = {stop.due for stop in stops}
-        writer = outputs.open(self.mesh, due, values, resumed=resumed, timed=self.timed)
-        return stops, writer
 
     def _start(
         self,
@@ -306,16 +288,16 @@ class Simulation:
             lines.extend(Simulation._cuda_memory(self.mesh.device))
         logger.info("\n".join(lines))
 
-    def _log_start(self, resumed: bool, outputs: Outputs | None) -> None:
-        """Log the sentence that opens a run and, with outputs, its run info."""
+    def _log_start(self, resumed: bool, outputs: Outputs) -> None:
+        """Log the sentence that opens a run and the table of its run info."""
         case = Path(sys.argv[0]).stem
         commit = code_commit()
         at_commit = f" at commit {commit[:7]}" if commit else ""
         state = "resumed" if resumed else "fresh"
-        message = f"Starting a {state} run of {case}{at_commit}."
-        if outputs is not None:
-            rows = run_info_rows(outputs.run_info, self.mesh)
-            message += "\n" + table(("group", "name", "value"), rows)
+        rows = run_info_rows(outputs.run_info, self.mesh)
+        message = f"Starting a {state} run of {case}{at_commit}.\n" + table(
+            ("group", "name", "value"), rows
+        )
         logger.info(message)
 
     def _log_progress(self, step: int, time: float, per_step: float) -> None:

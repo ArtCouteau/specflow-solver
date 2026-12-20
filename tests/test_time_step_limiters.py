@@ -86,6 +86,10 @@ def restarts(mesh: Mesh, directory: Path) -> list[Snapshot]:
     return list(snapshots(directory, mesh))
 
 
+def no_outputs(directory: Path) -> Outputs:
+    return Outputs(directory, RunInfo({}), [])
+
+
 def restart_outputs(directory: Path) -> Outputs:
     return Outputs(directory, RunInfo({}), [Restart(INTERVAL)])
 
@@ -108,7 +112,7 @@ def test_the_cfl_number_reaches_its_target(
         caplog.clear()
         bare = make_simulation(mesh, make_integrator())
         bare.log_every = 3
-        bare.run(taylor_green_with_mean_flow(mesh), 1)
+        bare.run(taylor_green_with_mean_flow(mesh), 1, no_outputs(tmp_path / "bare"))
         without_outputs = progress_lines(caplog)
 
     written = restarts(mesh, tmp_path)
@@ -124,7 +128,9 @@ def progress_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [m for m in caplog.messages if m.startswith("Step:")]
 
 
-def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> None:
+def test_the_progress_is_one_aligned_block(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     mesh = make_mesh()
     integrator = make_integrator()
 
@@ -132,7 +138,7 @@ def test_the_progress_is_one_aligned_block(caplog: pytest.LogCaptureFixture) -> 
         simulation = make_simulation(mesh, integrator)
         assert simulation.log_every == 100
         simulation.log_every = 3
-        simulation.run(taylor_green_with_mean_flow(mesh), 1)
+        simulation.run(taylor_green_with_mean_flow(mesh), 1, no_outputs(tmp_path))
 
     plans = {m.split(":")[0] for m in caplog.messages if m.startswith("Plan ")}
     assert plans == {"Plan step", "Plan limiter_rates"}
@@ -156,8 +162,10 @@ def test_a_run_opens_its_log_with_a_sentence_and_its_run_info(
             taylor_green_with_mean_flow(mesh), 0.5, outputs
         ),
         "resumed": lambda: make_simulation(mesh).resume(1, 0.75, outputs),
-        "bare": lambda: make_simulation(mesh).run(
-            taylor_green_with_mean_flow(mesh), 0.5
+        "without outputs": lambda: make_simulation(mesh).run(
+            taylor_green_with_mean_flow(mesh),
+            0.5,
+            Outputs(tmp_path / "without outputs", outputs.run_info, []),
         ),
     }
 
@@ -177,9 +185,6 @@ def test_a_run_opens_its_log_with_a_sentence_and_its_run_info(
         assert re.fullmatch(
             rf"Starting a {state} run of \S+( at commit [0-9a-f]+)?\.", sentence
         )
-        if kind == "bare":
-            assert lines == []
-            continue
         rows = [line.split() for line in lines]
         assert rows[0] == ["group", "name", "value"]
         assert ["mesh", "points", f"{POINTS}"] in rows
@@ -187,13 +192,15 @@ def test_a_run_opens_its_log_with_a_sentence_and_its_run_info(
         assert ["fluid", "viscosity", f"{VISCOSITY:g}"] in rows
 
 
-def test_the_end_of_a_run_is_one_record(caplog: pytest.LogCaptureFixture) -> None:
+def test_the_end_of_a_run_is_one_record(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     mesh = make_mesh()
     simulation = make_simulation(mesh, make_integrator())
     simulation.timed = True
 
     with caplog.at_level(logging.INFO, logger="specflow"):
-        simulation.run(taylor_green_with_mean_flow(mesh), 1)
+        simulation.run(taylor_green_with_mean_flow(mesh), 1, no_outputs(tmp_path))
 
     ends = [m for m in caplog.messages if m.startswith("The run reached")]
     assert len(ends) == 1
