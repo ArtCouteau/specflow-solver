@@ -29,18 +29,19 @@ class TimeStepLimiter(ABC):
     def target(self) -> float:
         """The value the limiter keeps the time step below."""
 
+    @property
     @abstractmethod
-    def rate(self, state: State) -> Expression:
-        """Return the rate, a 0-D expression in units of one over time."""
+    def rate(self) -> Expression:
+        """The rate, a 0-D expression in units of one over time."""
 
 
 class CFLLimiter(TimeStepLimiter):
     """A limiter keeping the CFL number of an advecting velocity below a target."""
 
-    def __init__(self, velocity: str, target: float) -> None:
+    def __init__(self, velocity_spectral: Expression, target: float) -> None:
         if not (math.isfinite(target) and target > 0):
             raise ValueError(f"CFL target must be positive and finite, got {target}")
-        self.velocity = velocity
+        self._rate = CFLRate(velocity_spectral)
         self._target = target
 
     @property
@@ -53,9 +54,10 @@ class CFLLimiter(TimeStepLimiter):
     def target(self) -> float:
         return self._target
 
+    @property
     @override
-    def rate(self, state: State) -> Expression:
-        return CFLRate(state[self.velocity])
+    def rate(self) -> Expression:
+        return self._rate
 
 
 class DiffusionLimiter(TimeStepLimiter):
@@ -65,12 +67,14 @@ class DiffusionLimiter(TimeStepLimiter):
     which all act on one variable.
     """
 
-    def __init__(self, terms: Sequence[DiffusiveTerm], target: float) -> None:
+    def __init__(
+        self, terms: Sequence[DiffusiveTerm], target: float, state: State
+    ) -> None:
         if not (math.isfinite(target) and target > 0):
             raise ValueError(
                 f"Diffusion target must be positive and finite, got {target}"
             )
-        self.terms = list(terms)
+        self._rate = DiffusionRate(total([term.diffusivity(state) for term in terms]))
         self._target = target
 
     @property
@@ -83,9 +87,10 @@ class DiffusionLimiter(TimeStepLimiter):
     def target(self) -> float:
         return self._target
 
+    @property
     @override
-    def rate(self, state: State) -> Expression:
-        return DiffusionRate(total([term.diffusivity(state) for term in self.terms]))
+    def rate(self) -> Expression:
+        return self._rate
 
 
 @dataclass(frozen=True)

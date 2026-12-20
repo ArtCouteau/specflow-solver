@@ -10,7 +10,7 @@ import torch
 from specflow.equation import Equation
 from specflow.graph.expressions import total
 from specflow.graph.plan import evaluate
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -126,9 +126,10 @@ def main() -> None:
     }
     diffusive = [term for term in terms.values() if isinstance(term, DiffusiveTerm)]
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
+    arguments = State(mesh, [VELOCITY])
     integrator = IFRK4(
         INITIAL_TIME_STEP,
-        [CFLLimiter(VELOCITY, CFL_TARGET)],
+        [CFLLimiter(arguments[VELOCITY], CFL_TARGET)],
     )
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state

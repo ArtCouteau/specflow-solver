@@ -159,7 +159,8 @@ def run(benchmark: Benchmark, output: Path, end: float = END) -> None:
     if closure_term is not None:
         terms["closure"] = closure_term
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    arguments = State(mesh, [VELOCITY])
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]

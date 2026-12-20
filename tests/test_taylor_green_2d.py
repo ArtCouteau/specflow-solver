@@ -5,7 +5,7 @@ import h5py
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, RK4, CFLLimiter, Integrator
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -102,7 +102,10 @@ def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_t
         ],
         projection=Project,
     )
-    simulation = Simulation(mesh, [equation], IFRK4(1e-3, [CFLLimiter(VELOCITY, 0.5)]))
+    arguments = State(mesh, [VELOCITY])
+    simulation = Simulation(
+        mesh, [equation], IFRK4(1e-3, [CFLLimiter(arguments[VELOCITY], 0.5)])
+    )
     state = simulation.state
     tendency = equation.tendency(state, state[TIME])
     velocity = state[VELOCITY]
