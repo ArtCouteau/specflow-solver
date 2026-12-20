@@ -33,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
 VALIDATION_NAME = "validation.h5"
 FORCED_HIT_STATISTICS = "forced_hit_statistics.h5"
+FORCED_2D_STATISTICS = "forced_2d_turbulence_statistics.h5"
 LARGEST_MESHES_3D = (128, 256, 512)
 LARGEST_MESHES_2D = (512, 1024, 2048, 4096, 8192)
 DEFAULT_LARGEST_MESH_2D = 4096
@@ -81,6 +82,9 @@ FORCED_HIT_MESHES = (64, 128, 256, 512)
 FORCED_HIT_END = 33.75
 FORCED_HIT_STANDARD_ERRORS = 2.0
 FORCED_HIT_TOLERANCE = 0.05
+FORCED_2D_MESHES = (512, 1024, 2048, 4096, 8192)
+FORCED_2D_DRAG = (2.0**2 * 0.1) ** (1 / 3)
+FORCED_2D_END = 25 / FORCED_2D_DRAG
 A_PRIORI_NAME = re.compile(r"a_priori_stress_exact_model_(\d+)")
 
 TAYLOR_GREEN_SOURCE = "Incompact3d, TGV_Re1250.dat"
@@ -133,7 +137,7 @@ class Check:
 
 @dataclass(frozen=True)
 class Run:
-    """One launch of a case script on $N^3$ points."""
+    """One launch of a case script on $N^d$ points."""
 
     script: str
     points: int
@@ -427,15 +431,14 @@ def decaying_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check
     return checks
 
 
-def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+def balance_checks(statistics: Path, dissipations: Sequence[str]) -> list[Check]:
     """Return a run's balance of injection and dissipation over its window."""
-    window = read_window_statistic(directories[run] / FORCED_HIT_STATISTICS)
-    injection, dissipation = (
-        window[f"mean/{name}"].item() for name in ("injection_rate", "dissipation_rate")
-    )
+    window = read_window_statistic(statistics)
+    injection = window["mean/injection_rate"].item()
+    dissipation = sum(window[f"mean/{name}"].item() for name in dissipations)
     errors = sum(
         window[f"standard_error/{name}"].item()
-        for name in ("injection_rate", "dissipation_rate")
+        for name in ("injection_rate", *dissipations)
     )
     bound = FORCED_HIT_STANDARD_ERRORS * errors + FORCED_HIT_TOLERANCE * dissipation
     difference = abs(injection - dissipation)
@@ -449,6 +452,21 @@ def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
             bound,
         )
     ]
+
+
+def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+    """Return a run's balance of injection and dissipation over its window."""
+    return balance_checks(
+        directories[run] / FORCED_HIT_STATISTICS, ("dissipation_rate",)
+    )
+
+
+def forced_2d_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+    """Return a run's balance of injection against viscous and drag dissipation."""
+    return balance_checks(
+        directories[run] / FORCED_2D_STATISTICS,
+        ("dissipation_rate", "drag_dissipation_rate"),
+    )
 
 
 def reference_label(name: str) -> str:
@@ -525,6 +543,14 @@ FLOWS: dict[str, Flow] = {
         FORCED_HIT_END,
         forced_hit_checks,
         (FORCED_HIT_STATISTICS,),
+    ),
+    "forced_2d_turbulence": Flow(
+        ("forced_2d_turbulence.py",),
+        FORCED_2D_MESHES,
+        FORCED_2D_END,
+        forced_2d_checks,
+        (FORCED_2D_STATISTICS,),
+        dimension=2,
     ),
 }
 
