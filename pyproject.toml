@@ -34,7 +34,7 @@ select = ["E", "W", "F", "N", "D", "B024", "B027", "TID251", "ARG", "C90"]
 ignore = ["D105", "D107"]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 15
+max-complexity = 10
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
