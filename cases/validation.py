@@ -556,7 +556,7 @@ FLOWS: dict[str, Flow] = {
 
 
 def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
-    """Return whether a run wrote its time series up to ``end`` and the ``files``."""
+    """Return whether a run wrote the ``files`` and a time series ending at ``end``."""
     if not all((directory / name).is_file() for name in files):
         return False
     path = directory / f"{TIME_SERIES}.h5"
@@ -564,7 +564,7 @@ def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
         return False
     with h5py.File(path, "r") as series:
         time = read_column(series, "time").numpy()
-    return len(time) > 0 and time[-1] >= end * (1 - LANDING_TOLERANCE)
+    return len(time) > 0 and abs(time[-1] - end) <= LANDING_TOLERANCE * end
 
 
 def launch(run: Run, directory: Path, flow: Flow) -> bool:
@@ -573,7 +573,10 @@ def launch(run: Run, directory: Path, flow: Flow) -> bool:
         logger.info(f"Run {run.name} is finished, skipped")
         return True
     if directory.exists():
-        logger.error(f"Run {run.name} did not finish, delete {directory} to launch it")
+        logger.error(
+            f"Run {run.name} does not end at t = {flow.end}, "
+            f"delete {directory} to launch it"
+        )
         return False
     logger.info(f"Launching {run.name}")
     command = [sys.executable, str(HERE / run.script), str(run.points)]
