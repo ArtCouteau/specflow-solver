@@ -33,7 +33,9 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
 VALIDATION_NAME = "validation.h5"
 FORCED_HIT_STATISTICS = "forced_hit_statistics.h5"
-LARGEST_MESHES = (256, 512)
+LARGEST_MESHES_3D = (128, 256, 512)
+LARGEST_MESHES_2D = (512, 1024, 2048, 4096, 8192)
+DEFAULT_LARGEST_MESH_2D = 4096
 UNDEFINED_TOLERANCE = 1e-12
 
 TAYLOR_GREEN_REFERENCE = DATA / "TGV_Re1250.dat"
@@ -167,9 +169,11 @@ class Flow:
     files: tuple[str, ...] = ()
     recorded: tuple[str, ...] = ()
     references: tuple[Callable[[], Reference], ...] = ()
+    dimension: int = 3
 
-    def runs(self, largest_mesh: int) -> tuple[Run, ...]:
-        """Return the runs on the meshes up to ``largest_mesh``."""
+    def runs(self, largest_meshes: Mapping[int, int]) -> tuple[Run, ...]:
+        """Return the runs on the meshes up to the cap of the flow's dimension."""
+        largest_mesh = largest_meshes[self.dimension]
         return tuple(
             Run(script, points)
             for script in self.scripts
@@ -641,9 +645,9 @@ def check_run(flow: Flow, run: Run, finished: Mapping[Run, Path]) -> list[Row]:
     ]
 
 
-def validate(flow: Flow, output: Path, largest_mesh: int) -> list[Row]:
+def validate(flow: Flow, output: Path, largest_meshes: Mapping[int, int]) -> list[Row]:
     """Launch a flow's runs, check each one that finished, and return the rows."""
-    runs = flow.runs(largest_mesh)
+    runs = flow.runs(largest_meshes)
     finished = {
         run: output / run.name for run in runs if launch(run, output / run.name, flow)
     }
@@ -660,18 +664,26 @@ def main() -> None:
     """Validate the chosen flows, print the table and exit non-zero on a failure."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--largest-mesh", type=int, choices=LARGEST_MESHES, default=LARGEST_MESHES[-1]
+        "--largest-mesh-3d",
+        type=int,
+        choices=LARGEST_MESHES_3D,
+        default=LARGEST_MESHES_3D[-1],
+    )
+    parser.add_argument(
+        "--largest-mesh-2d",
+        type=int,
+        choices=LARGEST_MESHES_2D,
+        default=DEFAULT_LARGEST_MESH_2D,
     )
     parser.add_argument("--output", type=Path, default=Path("validation"))
     parser.add_argument("--only", choices=sorted(FLOWS))
     arguments = parser.parse_args()
     configure_logging()
     output = arguments.output.resolve()
+    largest_meshes = {3: arguments.largest_mesh_3d, 2: arguments.largest_mesh_2d}
     names = sorted(FLOWS) if arguments.only is None else [arguments.only]
     rows = [
-        row
-        for name in names
-        for row in validate(FLOWS[name], output, arguments.largest_mesh)
+        row for name in names for row in validate(FLOWS[name], output, largest_meshes)
     ]
     logger.info(
         table(("run", "check", "value", "criterion", "verdict"), rows, right=(2,))
