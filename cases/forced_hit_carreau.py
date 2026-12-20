@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Capture, Constant
+from specflow.graph.expressions import Capture
 from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME, State
@@ -210,7 +210,7 @@ def main() -> None:
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     arguments = State(mesh, [VELOCITY])
-    diffusivity = Constant(viscosity) + closure.viscosity_physical(arguments[VELOCITY])
+    diffusivity = closure.viscosity_physical(arguments[VELOCITY])
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [

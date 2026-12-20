@@ -379,7 +379,7 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
     arguments = State(mesh, [VELOCITY])
-    diffusivity = Constant(VISCOSITY) + closure.viscosity_physical(arguments[VELOCITY])
+    diffusivity = closure.viscosity_physical(arguments[VELOCITY])
     integrator = IFRK4(INITIAL, [DiffusionLimiter(diffusivity, DIFFUSION_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
 
@@ -395,7 +395,7 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
         strain_physical = StrainRateTensorPhysical(
             Capture(VELOCITY, snapshot.state[VELOCITY])
         )
-        excess = CarreauViscosityPhysical(strain_physical, 2.0, VISCOSITY, 1.0, 0.5)
-        peak = evaluate(VISCOSITY + excess, mesh).max().item()
+        viscosity = CarreauViscosityPhysical(strain_physical, 2.0, VISCOSITY, 1.0, 0.5)
+        peak = evaluate(viscosity, mesh).max().item()
         number = snapshot.time_step * peak / mesh.spacing**2
         assert math.isclose(number, DIFFUSION_TARGET, rel_tol=1e-12)
