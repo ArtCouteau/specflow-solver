@@ -33,6 +33,7 @@ DIMENSIONS = [2, 3]
 CORRELATION_TIME = 0.5
 AMPLITUDE = 0.7
 FORCED_SHELLS = 2
+INNER_SHELLS = [0, 1]
 SEED = 3
 VISCOSITY = 0.05
 
@@ -51,7 +52,13 @@ def largest_wavenumber(mesh: Mesh) -> float:
     return FORCED_SHELLS * 2 * math.pi / mesh.length
 
 
-def make_forcing(mesh: Mesh, seed: int = SEED) -> ForcingOrnsteinUhlenbeck:
+def smallest_wavenumber(mesh: Mesh, inner_shells: int) -> float:
+    return inner_shells * 2 * math.pi / mesh.length
+
+
+def make_forcing(
+    mesh: Mesh, seed: int = SEED, inner_shells: int = 0
+) -> ForcingOrnsteinUhlenbeck:
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
         CORRELATION_TIME,
@@ -59,15 +66,17 @@ def make_forcing(mesh: Mesh, seed: int = SEED) -> ForcingOrnsteinUhlenbeck:
         largest_wavenumber(mesh),
         seed,
         name="forcing",
+        smallest_wavenumber=smallest_wavenumber(mesh, inner_shells),
     )
     forcing.stochastic_process.start()
     return forcing
 
 
-def forced_modes(mesh: Mesh) -> torch.Tensor:
+def forced_modes(mesh: Mesh, inner_shells: int) -> torch.Tensor:
     magnitudes = mesh.wavenumbers_squared.sqrt()
-    limit = largest_wavenumber(mesh) * (1 + 1e-10)
-    return (magnitudes > 0).logical_and_(magnitudes <= limit)
+    inner = smallest_wavenumber(mesh, inner_shells) * (1 + 1e-10)
+    outer = largest_wavenumber(mesh) * (1 + 1e-10)
+    return (magnitudes > inner).logical_and_(magnitudes <= outer)
 
 
 def random_velocity_spectral(mesh: Mesh, seed: int = 0) -> torch.Tensor:
@@ -96,13 +105,16 @@ def contribution(mesh: Mesh, forcing: ForcingOrnsteinUhlenbeck) -> torch.Tensor:
     return evaluate(expression, mesh)
 
 
-def test_the_contribution_is_zero_outside_the_forced_modes() -> None:
-    dimension = 3
+@pytest.mark.parametrize("inner_shells", INNER_SHELLS)
+@pytest.mark.parametrize("dimension", DIMENSIONS)
+def test_the_contribution_is_zero_outside_the_forced_modes(
+    dimension: int, inner_shells: int
+) -> None:
     length = 3.0
     mesh = make_mesh(dimension, length)
-    forced = forced_modes(mesh)
+    forced = forced_modes(mesh, inner_shells)
 
-    forcing_spectral = contribution(mesh, make_forcing(mesh))
+    forcing_spectral = contribution(mesh, make_forcing(mesh, SEED, inner_shells))
 
     assert forcing_spectral.shape == (dimension, *mesh.spectral_shape)
     assert forcing_spectral.dtype == mesh.complex_dtype
@@ -111,11 +123,14 @@ def test_the_contribution_is_zero_outside_the_forced_modes() -> None:
     assert bool((forcing_spectral[:, forced].abs().sum(dim=0) > 0).all().item())
 
 
+@pytest.mark.parametrize("inner_shells", INNER_SHELLS)
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_contribution_is_solenoidal_and_real(dimension: int) -> None:
+def test_the_contribution_is_solenoidal_and_real(
+    dimension: int, inner_shells: int
+) -> None:
     length = 3.0
     mesh = make_mesh(dimension, length)
-    forcing = make_forcing(mesh)
+    forcing = make_forcing(mesh, SEED, inner_shells)
     forcing.stochastic_process.advance(0.1)
 
     forcing_spectral = contribution(mesh, forcing)
@@ -218,14 +233,17 @@ def test_the_enstrophy_budget_spectra_sum_to_the_enstrophy_rate_of_the_tendency(
     torch.testing.assert_close(total, rate, rtol=0, atol=TOLERANCE * abs(rate.item()))
 
 
+@pytest.mark.parametrize("inner_shells", INNER_SHELLS)
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-def test_the_steady_mean_square_force_is_the_amplitude_squared(dimension: int) -> None:
+def test_the_steady_mean_square_force_is_the_amplitude_squared(
+    dimension: int, inner_shells: int
+) -> None:
     mesh = make_mesh(dimension, points=8)
     draws = 400
     samples = torch.empty(draws, dtype=mesh.dtype)
 
     for seed in range(draws):
-        forcing = make_forcing(mesh, seed)
+        forcing = make_forcing(mesh, seed, inner_shells)
         forcing.stochastic_process.advance(0.5)
         force = Capture("force", contribution(mesh, forcing))
         energy = evaluate(KineticEnergy(force), mesh)
