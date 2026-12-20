@@ -33,7 +33,10 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / "data"
 VALIDATION_NAME = "validation.h5"
 FORCED_HIT_STATISTICS = "forced_hit_statistics.h5"
-LARGEST_MESHES = (256, 512)
+FORCED_2D_STATISTICS = "forced_2d_turbulence_statistics.h5"
+LARGEST_MESHES_3D = (128, 256, 512)
+LARGEST_MESHES_2D = (512, 1024, 2048, 4096, 8192)
+DEFAULT_LARGEST_MESH_2D = 4096
 UNDEFINED_TOLERANCE = 1e-12
 
 TAYLOR_GREEN_REFERENCE = DATA / "TGV_Re1250.dat"
@@ -75,10 +78,13 @@ HIT_TIME_UNIT = 5.08 / 1000.0
 HIT_END = HIT_STATIONS[-1] * HIT_TIME_UNIT
 HIT_MAX_ERROR = 0.2
 HIT_MISSING = "-"
-FORCED_HIT_MESHES = (64, 128)
-FORCED_HIT_END = 67.5
+FORCED_HIT_MESHES = (64, 128, 256, 512)
+FORCED_HIT_END = 33.75
 FORCED_HIT_STANDARD_ERRORS = 2.0
 FORCED_HIT_TOLERANCE = 0.05
+FORCED_2D_MESHES = (512, 1024, 2048, 4096, 8192)
+FORCED_2D_DRAG = (2.0**2 * 0.1) ** (1 / 3)
+FORCED_2D_END = 25 / FORCED_2D_DRAG
 A_PRIORI_NAME = re.compile(r"a_priori_stress_exact_model_(\d+)")
 
 TAYLOR_GREEN_SOURCE = "Incompact3d, TGV_Re1250.dat"
@@ -131,7 +137,7 @@ class Check:
 
 @dataclass(frozen=True)
 class Run:
-    """One launch of a case script on $N^3$ points."""
+    """One launch of a case script on $N^d$ points."""
 
     script: str
     points: int
@@ -167,9 +173,11 @@ class Flow:
     files: tuple[str, ...] = ()
     recorded: tuple[str, ...] = ()
     references: tuple[Callable[[], Reference], ...] = ()
+    dimension: int = 3
 
-    def runs(self, largest_mesh: int) -> tuple[Run, ...]:
-        """Return the runs on the meshes up to ``largest_mesh``."""
+    def runs(self, largest_meshes: Mapping[int, int]) -> tuple[Run, ...]:
+        """Return the runs on the meshes up to the cap of the flow's dimension."""
+        largest_mesh = largest_meshes[self.dimension]
         return tuple(
             Run(script, points)
             for script in self.scripts
@@ -423,15 +431,14 @@ def decaying_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check
     return checks
 
 
-def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+def balance_checks(statistics: Path, dissipations: Sequence[str]) -> list[Check]:
     """Return a run's balance of injection and dissipation over its window."""
-    window = read_window_statistic(directories[run] / FORCED_HIT_STATISTICS)
-    injection, dissipation = (
-        window[f"mean/{name}"].item() for name in ("injection_rate", "dissipation_rate")
-    )
+    window = read_window_statistic(statistics)
+    injection = window["mean/injection_rate"].item()
+    dissipation = sum(window[f"mean/{name}"].item() for name in dissipations)
     errors = sum(
         window[f"standard_error/{name}"].item()
-        for name in ("injection_rate", "dissipation_rate")
+        for name in ("injection_rate", *dissipations)
     )
     bound = FORCED_HIT_STANDARD_ERRORS * errors + FORCED_HIT_TOLERANCE * dissipation
     difference = abs(injection - dissipation)
@@ -445,6 +452,21 @@ def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
             bound,
         )
     ]
+
+
+def forced_hit_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+    """Return a run's balance of injection and dissipation over its window."""
+    return balance_checks(
+        directories[run] / FORCED_HIT_STATISTICS, ("dissipation_rate",)
+    )
+
+
+def forced_2d_checks(run: Run, directories: Mapping[Run, Path]) -> list[Check]:
+    """Return a run's balance of injection against viscous and drag dissipation."""
+    return balance_checks(
+        directories[run] / FORCED_2D_STATISTICS,
+        ("dissipation_rate", "drag_dissipation_rate"),
+    )
 
 
 def reference_label(name: str) -> str:
@@ -522,11 +544,19 @@ FLOWS: dict[str, Flow] = {
         forced_hit_checks,
         (FORCED_HIT_STATISTICS,),
     ),
+    "forced_2d_turbulence": Flow(
+        ("forced_2d_turbulence.py",),
+        FORCED_2D_MESHES,
+        FORCED_2D_END,
+        forced_2d_checks,
+        (FORCED_2D_STATISTICS,),
+        dimension=2,
+    ),
 }
 
 
 def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
-    """Return whether a run wrote its time series up to ``end`` and the ``files``."""
+    """Return whether a run wrote the ``files`` and a time series ending at ``end``."""
     if not all((directory / name).is_file() for name in files):
         return False
     path = directory / f"{TIME_SERIES}.h5"
@@ -534,7 +564,7 @@ def finished(directory: Path, end: float, files: Sequence[str]) -> bool:
         return False
     with h5py.File(path, "r") as series:
         time = read_column(series, "time").numpy()
-    return len(time) > 0 and time[-1] >= end * (1 - LANDING_TOLERANCE)
+    return len(time) > 0 and abs(time[-1] - end) <= LANDING_TOLERANCE * end
 
 
 def launch(run: Run, directory: Path, flow: Flow) -> bool:
@@ -543,7 +573,10 @@ def launch(run: Run, directory: Path, flow: Flow) -> bool:
         logger.info(f"Run {run.name} is finished, skipped")
         return True
     if directory.exists():
-        logger.error(f"Run {run.name} did not finish, delete {directory} to launch it")
+        logger.error(
+            f"Run {run.name} does not end at t = {flow.end}, "
+            f"delete {directory} to launch it"
+        )
         return False
     logger.info(f"Launching {run.name}")
     command = [sys.executable, str(HERE / run.script), str(run.points)]
@@ -641,9 +674,9 @@ def check_run(flow: Flow, run: Run, finished: Mapping[Run, Path]) -> list[Row]:
     ]
 
 
-def validate(flow: Flow, output: Path, largest_mesh: int) -> list[Row]:
+def validate(flow: Flow, output: Path, largest_meshes: Mapping[int, int]) -> list[Row]:
     """Launch a flow's runs, check each one that finished, and return the rows."""
-    runs = flow.runs(largest_mesh)
+    runs = flow.runs(largest_meshes)
     finished = {
         run: output / run.name for run in runs if launch(run, output / run.name, flow)
     }
@@ -660,18 +693,26 @@ def main() -> None:
     """Validate the chosen flows, print the table and exit non-zero on a failure."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--largest-mesh", type=int, choices=LARGEST_MESHES, default=LARGEST_MESHES[-1]
+        "--largest-mesh-3d",
+        type=int,
+        choices=LARGEST_MESHES_3D,
+        default=LARGEST_MESHES_3D[-1],
+    )
+    parser.add_argument(
+        "--largest-mesh-2d",
+        type=int,
+        choices=LARGEST_MESHES_2D,
+        default=DEFAULT_LARGEST_MESH_2D,
     )
     parser.add_argument("--output", type=Path, default=Path("validation"))
     parser.add_argument("--only", choices=sorted(FLOWS))
     arguments = parser.parse_args()
     configure_logging()
     output = arguments.output.resolve()
+    largest_meshes = {3: arguments.largest_mesh_3d, 2: arguments.largest_mesh_2d}
     names = sorted(FLOWS) if arguments.only is None else [arguments.only]
     rows = [
-        row
-        for name in names
-        for row in validate(FLOWS[name], output, arguments.largest_mesh)
+        row for name in names for row in validate(FLOWS[name], output, largest_meshes)
     ]
     logger.info(
         table(("run", "check", "value", "criterion", "verdict"), rows, right=(2,))

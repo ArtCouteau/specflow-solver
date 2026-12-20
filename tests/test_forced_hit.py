@@ -3,6 +3,8 @@ import shutil
 from pathlib import Path
 
 import h5py
+import numpy as np
+import pytest
 import torch
 
 from output_files import assert_same_output
@@ -14,7 +16,12 @@ from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.shells import ShellIntegral, ShellWavenumbers
+from specflow.numerics.shells import (
+    WAVENUMBER,
+    ShellIntegral,
+    ShellWavenumbers,
+    SpectralFlux,
+)
 from specflow.numerics.spectral import Project, band_edge
 from specflow.outputs import (
     Diagnostics,
@@ -24,6 +31,10 @@ from specflow.outputs import (
 )
 from specflow.physics import flows
 from specflow.physics.spectra import BudgetSpectrum
+from specflow.processing.relative import (
+    write_relative_dissipation,
+    write_relative_flux,
+)
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.processing.time_series import TIME_SERIES
 from specflow.request_sets import Requests, energetics, planes, spectra
@@ -56,6 +67,7 @@ SNAPSHOT_PAST_THE_END = 13
 BALANCE_POINTS = 32
 BALANCE_END = 30.0
 WINDOW_START = 10.0
+RELATIVE_WINDOW_START = 2.0
 BLOCK_LENGTH = 4
 
 
@@ -97,6 +109,11 @@ def run(points: int, output: Path, end: float, resume: int | None = None) -> Non
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **spectra(velocity, contributions),
+        "flux": Request(
+            SpectralFlux(BudgetSpectrum(velocity, contributions["advection"])),
+            r"$\Pi(\kappa)$",
+            (WAVENUMBER,),
+        ),
         "injection_rate": Request(
             ShellIntegral(BudgetSpectrum(velocity, contributions["forcing"])),
             r"$\varepsilon_\mathrm{inj}$",
@@ -163,3 +180,47 @@ def test_the_forced_flow_balances_injection_and_dissipation(tmp_path: Path) -> N
     )
     assert math.isfinite(injection)
     assert abs(injection - dissipation) <= 2 * errors
+
+
+def test_the_relative_flux_and_dissipation_are_ratios_of_window_means(
+    tmp_path: Path,
+) -> None:
+    run(RESUME_POINTS, tmp_path, RESUME_END)
+    path = tmp_path / "forced_hit_statistics.h5"
+    window_statistic(
+        tmp_path,
+        time_series=TIME_SERIES,
+        path=path,
+        names=("dissipation_rate", "flux", "diffusion_budget_spectrum"),
+        start=RELATIVE_WINDOW_START,
+        end=RESUME_END,
+        block_length=2,
+    )
+    mesh = Mesh(RESUME_POINTS, LENGTH, 3)
+
+    write_relative_flux(
+        path, mesh, "relative_flux", r"$\Pi / \varepsilon$", "flux", "dissipation_rate"
+    )
+    write_relative_dissipation(
+        path,
+        mesh,
+        "relative_dissipation",
+        r"$D / \varepsilon$",
+        "diffusion_budget_spectrum",
+        "dissipation_rate",
+    )
+
+    window = read_window_statistic(path)
+    expected = window["mean/flux"] / window["mean/dissipation_rate"]
+    assert torch.allclose(window["relative_flux"], expected)
+    assert window["relative_dissipation"][-1].item() == pytest.approx(1.0, abs=1e-6)
+    with h5py.File(path, "r") as statistics:
+        flux = statistics["mean/flux"]
+        for name in ("relative_flux", "relative_dissipation"):
+            attributes = statistics[name].attrs
+            assert attributes["label"]
+            for attribute in ("coordinate_names", "coordinate_values_wavenumber"):
+                assert np.array_equal(
+                    np.asarray(attributes[attribute]),
+                    np.asarray(flux.attrs[attribute]),
+                )
