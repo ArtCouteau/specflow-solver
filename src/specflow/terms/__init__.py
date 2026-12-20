@@ -6,7 +6,7 @@ from specflow.terms.advection import (
     AdvectionDivergenceFormVector,
     AdvectionRotationalFormVector,
 )
-from specflow.terms.base import DiffusiveTerm, LinearTerm, NonlinearTerm, Term
+from specflow.terms.base import LinearTerm, NonlinearTerm, Term
 from specflow.terms.diffusion import Diffusion
 from specflow.terms.forcing import ForcingOrnsteinUhlenbeck
 from specflow.terms.stress_closure import (
@@ -21,7 +21,6 @@ __all__ = [
     "AdvectionDivergenceFormVector",
     "AdvectionRotationalFormVector",
     "Diffusion",
-    "DiffusiveTerm",
     "ForcingOrnsteinUhlenbeck",
     "LinearTerm",
     "NonlinearTerm",

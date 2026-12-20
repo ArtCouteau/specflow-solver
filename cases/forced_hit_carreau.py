@@ -11,7 +11,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Capture
 from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
@@ -209,11 +209,13 @@ def main() -> None:
         "carreau": closure,
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
+    arguments = State(mesh, [VELOCITY])
+    diffusivity = closure.viscosity_physical(arguments[VELOCITY])
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(VELOCITY, CFL_TARGET),
-            DiffusionLimiter([closure], DIFFUSION_TARGET),
+            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
+            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
@@ -235,15 +237,13 @@ def main() -> None:
         TIME_CONSTANT,
         POWER_INDEX,
     )
-    viscosity_physical = closure.viscosity_physical(state)
+    viscosity_physical = closure.viscosity_physical(velocity)
     mean_viscosity = INFINITE_SHEAR_VISCOSITY + VolumeAverage(viscosity_physical)
     viscous_budget = budgets["carreau"] + budgets["diffusion"]
     mean_budget = MeanViscosityBudgetSpectrum(velocity, mean_viscosity)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
-        **time_stepping(
-            velocity, closure.diffusivity(state), integrator.proposed_time_step
-        ),
+        **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
         **{

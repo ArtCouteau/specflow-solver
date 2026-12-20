@@ -10,7 +10,7 @@ from output_files import assert_same_output
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.graph.requests import Request
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -81,7 +81,8 @@ def run(points: int, output: Path, end: float, resume: int | None = None) -> Non
         mesh, CORRELATION_TIME, AMPLITUDE, LARGEST_FORCED_WAVENUMBER, 0, name="forcing"
     )
     equation = Equation(VELOCITY, [diffusion, advection, forcing], projection=Project)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    arguments = State(mesh, [VELOCITY])
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]

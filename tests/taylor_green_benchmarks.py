@@ -10,7 +10,7 @@ import h5py
 import numpy as np
 
 from specflow.equation import Equation
-from specflow.graph.expressions import total
+from specflow.graph.expressions import Constant
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
@@ -38,7 +38,6 @@ from specflow.snapshots import code_commit
 from specflow.terms import (
     AdvectionRotationalFormVector,
     Diffusion,
-    DiffusiveTerm,
     StressClosure,
     StressClosureCarreau,
     StressClosureSmagorinsky,
@@ -139,7 +138,7 @@ BENCHMARKS = (NEWTONIAN, SMAGORINSKY, CARREAU)
 def closure_dissipation_rate(state: State, closure: StressClosure) -> Request:
     """Return the request of the rate the closure dissipates."""
     strain_physical = StrainRateTensorPhysical(state[VELOCITY])
-    stress_physical = closure.stress_physical(state)
+    stress_physical = closure.stress_physical(state[VELOCITY])
     return Request(
         VolumeAverage(ResolvedDissipationPhysical(stress_physical, strain_physical)),
         r"$\langle \sigma_{ij} S_{ij} \rangle$",
@@ -159,21 +158,18 @@ def run(benchmark: Benchmark, output: Path, end: float = END) -> None:
     if closure_term is not None:
         terms["closure"] = closure_term
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    arguments = State(mesh, [VELOCITY])
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]
+    diffusivity = Constant(viscosity)
+    if closure_term is not None:
+        diffusivity = diffusivity + closure_term.viscosity_physical(velocity)
     contributions = {
         name: equation.contribution(term, state, state[TIME])
         for name, term in terms.items()
     }
-    diffusivity = total(
-        [
-            term.diffusivity(state)
-            for term in terms.values()
-            if isinstance(term, DiffusiveTerm)
-        ]
-    )
     series = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **scales(velocity, viscosity, TwoThirdsRule.radius),

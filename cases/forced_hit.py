@@ -8,10 +8,10 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Capture, total
+from specflow.graph.expressions import Capture, Constant
 from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
@@ -55,7 +55,6 @@ from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
     Diffusion,
-    DiffusiveTerm,
     ForcingOrnsteinUhlenbeck,
     Term,
 )
@@ -181,9 +180,10 @@ def main() -> None:
         "diffusion": Diffusion(viscosity),
         "forcing": forcing,
     }
-    diffusive = [term for term in terms.values() if isinstance(term, DiffusiveTerm)]
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    arguments = State(mesh, [VELOCITY])
+    diffusivity = Constant(viscosity)
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]
@@ -191,7 +191,6 @@ def main() -> None:
         name: equation.contribution(term, state, state[TIME])
         for name, term in terms.items()
     }
-    diffusivity = total([term.diffusivity(state) for term in diffusive])
     budgets = {
         name: BudgetSpectrum(velocity, contribution)
         for name, contribution in contributions.items()

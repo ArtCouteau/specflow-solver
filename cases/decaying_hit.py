@@ -8,9 +8,9 @@ import numpy as np
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import total
+from specflow.graph.expressions import Constant
 from specflow.graph.plan import evaluate
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -26,7 +26,6 @@ from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
     Diffusion,
-    DiffusiveTerm,
     Term,
 )
 
@@ -124,11 +123,12 @@ def main() -> None:
         "diffusion": Diffusion(VISCOSITY),
         "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
     }
-    diffusive = [term for term in terms.values() if isinstance(term, DiffusiveTerm)]
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
+    arguments = State(mesh, [VELOCITY])
+    diffusivity = Constant(VISCOSITY)
     integrator = IFRK4(
         INITIAL_TIME_STEP,
-        [CFLLimiter(VELOCITY, CFL_TARGET)],
+        [CFLLimiter(arguments[VELOCITY], CFL_TARGET)],
     )
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
@@ -137,7 +137,6 @@ def main() -> None:
         name: equation.contribution(term, state, state[TIME])
         for name, term in terms.items()
     }
-    diffusivity = total([term.diffusivity(state) for term in diffusive])
     series: Requests = {
         **energetics(mesh, velocity, VISCOSITY, equation.tendency(state, state[TIME])),
         **scales(velocity, VISCOSITY, TwoThirdsRule.radius),

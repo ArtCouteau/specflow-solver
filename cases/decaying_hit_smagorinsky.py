@@ -8,9 +8,9 @@ import numpy as np
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import total
+from specflow.graph.expressions import Constant
 from specflow.graph.plan import evaluate
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -26,7 +26,6 @@ from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionRotationalFormVector,
     Diffusion,
-    DiffusiveTerm,
     StressClosureSmagorinsky,
     Term,
 )
@@ -123,23 +122,25 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
+    closure = StressClosureSmagorinsky(
+        velocity=VELOCITY,
+        coefficient=SMAGORINSKY_COEFFICIENT,
+        width=LENGTH / (TwoThirdsRule.radius * points),
+        filter_spectral=SphericalMask(TwoThirdsRule.radius),
+    )
     terms: dict[str, Term] = {
         "diffusion": Diffusion(VISCOSITY),
         "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
-        "closure": StressClosureSmagorinsky(
-            velocity=VELOCITY,
-            coefficient=SMAGORINSKY_COEFFICIENT,
-            width=LENGTH / (TwoThirdsRule.radius * points),
-            filter_spectral=SphericalMask(TwoThirdsRule.radius),
-        ),
+        "closure": closure,
     }
-    diffusive = [term for term in terms.values() if isinstance(term, DiffusiveTerm)]
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
+    arguments = State(mesh, [VELOCITY])
+    diffusivity = Constant(VISCOSITY) + closure.viscosity_physical(arguments[VELOCITY])
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(VELOCITY, CFL_TARGET),
-            DiffusionLimiter(diffusive, DIFFUSION_TARGET),
+            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
+            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
@@ -149,7 +150,6 @@ def main() -> None:
         name: equation.contribution(term, state, state[TIME])
         for name, term in terms.items()
     }
-    diffusivity = total([term.diffusivity(state) for term in diffusive])
     series: Requests = {
         **energetics(mesh, velocity, VISCOSITY, equation.tendency(state, state[TIME])),
         **scales(velocity, VISCOSITY, TwoThirdsRule.radius),
