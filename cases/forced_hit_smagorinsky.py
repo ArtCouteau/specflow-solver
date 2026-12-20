@@ -208,11 +208,12 @@ def main() -> None:
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     arguments = State(mesh, [VELOCITY])
+    diffusivity = closure.viscosity_physical(arguments[VELOCITY])
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
             CFLLimiter(arguments[VELOCITY], CFL_TARGET),
-            DiffusionLimiter([closure], DIFFUSION_TARGET, arguments),
+            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
@@ -233,9 +234,7 @@ def main() -> None:
     viscosity_physical = closure.viscosity_physical(velocity)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
-        **time_stepping(
-            velocity, closure.diffusivity(state), integrator.proposed_time_step
-        ),
+        **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
         "fluctuation_kinetic_energy": FluctuationKineticEnergy(velocity),
         **{

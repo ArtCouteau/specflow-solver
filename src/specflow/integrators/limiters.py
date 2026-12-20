@@ -1,15 +1,12 @@
 """Time-step limiters, each bounding the time step an integrator proposes."""
 
 import math
-from collections.abc import Sequence
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import override
 
-from specflow.graph.expressions import Expression, total
-from specflow.graph.state import State
+from specflow.graph.expressions import Expression
 from specflow.physics.kinematics import CFLRate, DiffusionRate
-from specflow.terms.base import DiffusiveTerm
 
 
 class TimeStepLimiter(ABC):
@@ -61,20 +58,17 @@ class CFLLimiter(TimeStepLimiter):
 
 
 class DiffusionLimiter(TimeStepLimiter):
-    """A limiter keeping the diffusion number of diffusive terms below a target.
+    """A limiter keeping the diffusion number of a diffusivity below a target.
 
-    Its rate takes one maximum over the sum of the diffusivities of its terms,
-    which all act on one variable.
+    The diffusivity is a field at the mesh points or a 0-D constant.
     """
 
-    def __init__(
-        self, terms: Sequence[DiffusiveTerm], target: float, state: State
-    ) -> None:
+    def __init__(self, diffusivity_physical: Expression, target: float) -> None:
         if not (math.isfinite(target) and target > 0):
             raise ValueError(
                 f"Diffusion target must be positive and finite, got {target}"
             )
-        self._rate = DiffusionRate(total([term.diffusivity(state) for term in terms]))
+        self._rate = DiffusionRate(diffusivity_physical)
         self._target = target
 
     @property

@@ -24,7 +24,7 @@ from specflow.outputs import Diagnostics, Outputs, Restart, gather
 from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
-from specflow.graph.expressions import Argument, Capture
+from specflow.graph.expressions import Argument, Capture, Constant
 from specflow.graph.plan import evaluate
 from specflow.graph.requests import Request, component_coordinate
 from specflow.graph.state import State
@@ -336,10 +336,7 @@ def test_a_non_finite_diagnostic_stops_the_run_at_its_first_output_time(
 def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> None:
     mesh = make_mesh()
     diffusion = Diffusion(VISCOSITY)
-    arguments = State(mesh, [VELOCITY])
-    integrator = RK4(
-        INITIAL, [DiffusionLimiter([diffusion], DIFFUSION_TARGET, arguments)]
-    )
+    integrator = RK4(INITIAL, [DiffusionLimiter(Constant(VISCOSITY), DIFFUSION_TARGET)])
     terms = [
         diffusion,
         AdvectionDivergenceFormVector(
@@ -382,9 +379,8 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
     arguments = State(mesh, [VELOCITY])
-    integrator = IFRK4(
-        INITIAL, [DiffusionLimiter([closure], DIFFUSION_TARGET, arguments)]
-    )
+    diffusivity = closure.viscosity_physical(arguments[VELOCITY])
+    integrator = IFRK4(INITIAL, [DiffusionLimiter(diffusivity, DIFFUSION_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
 
     simulation.run(
