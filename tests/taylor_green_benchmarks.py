@@ -139,7 +139,7 @@ BENCHMARKS = (NEWTONIAN, SMAGORINSKY, CARREAU)
 def closure_dissipation_rate(state: State, closure: StressClosure) -> Request:
     """Return the request of the rate the closure dissipates."""
     strain_physical = StrainRateTensorPhysical(state[VELOCITY])
-    stress_physical = closure.stress_physical(state)
+    stress_physical = closure.stress_physical(state[VELOCITY])
     return Request(
         VolumeAverage(ResolvedDissipationPhysical(stress_physical, strain_physical)),
         r"$\langle \sigma_{ij} S_{ij} \rangle$",

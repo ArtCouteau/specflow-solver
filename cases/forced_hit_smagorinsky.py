@@ -229,7 +229,7 @@ def main() -> None:
     stress_physical = SmagorinskyStressPhysical(
         strain_physical, SMAGORINSKY_COEFFICIENT, LENGTH / points
     )
-    viscosity_physical = closure.viscosity_physical(state)
+    viscosity_physical = closure.viscosity_physical(velocity)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **time_stepping(
