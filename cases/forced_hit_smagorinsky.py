@@ -11,7 +11,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Capture
 from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
@@ -207,11 +207,12 @@ def main() -> None:
         "smagorinsky": closure,
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
+    arguments = State(mesh, [VELOCITY])
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(VELOCITY, CFL_TARGET),
-            DiffusionLimiter([closure], DIFFUSION_TARGET),
+            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
+            DiffusionLimiter([closure], DIFFUSION_TARGET, arguments),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)

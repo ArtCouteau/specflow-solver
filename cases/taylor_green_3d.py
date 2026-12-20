@@ -10,7 +10,7 @@ import torch
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression, total
 from specflow.graph.requests import Coordinate, Request, component_coordinate
-from specflow.graph.state import TIME
+from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
@@ -127,7 +127,8 @@ def main() -> None:
         "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(VELOCITY, CFL_TARGET)])
+    arguments = State(mesh, [VELOCITY])
+    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]
