@@ -46,6 +46,14 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
             raise ValueError(
                 f"amplitude must be non-negative and finite, got {amplitude}"
             )
+        if not (
+            math.isfinite(smallest_wavenumber)
+            and 0 <= smallest_wavenumber < largest_wavenumber
+        ):
+            raise ValueError(
+                "smallest_wavenumber must be finite and in"
+                f" [0, {largest_wavenumber}), got {smallest_wavenumber}"
+            )
         self._band = (smallest_wavenumber, largest_wavenumber)
         indices = evaluate(SparseIndices(*self._band), mesh)
         paired = evaluate(SparsePaired(*self._band), mesh)
