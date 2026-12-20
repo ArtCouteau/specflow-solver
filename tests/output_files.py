@@ -37,3 +37,18 @@ def assert_same_output(
                 )
             else:
                 assert torch.equal(written[key], tensor), (name, key)
+
+
+def read_rows(path: Path) -> torch.Tensor:
+    rows = [
+        [float(value) for value in line.split()]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    return torch.tensor(rows, dtype=torch.float64)
+
+
+def read_columns(path: Path) -> dict[str, torch.Tensor]:
+    names = path.read_text(encoding="utf-8").splitlines()[3].split()[1:]
+    rows = read_rows(path)
+    return {name: rows[:, index] for index, name in enumerate(names)}

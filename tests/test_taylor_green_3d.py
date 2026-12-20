@@ -4,7 +4,7 @@ import pytest
 import torch
 
 import taylor_green_benchmarks
-from output_files import assert_same_output
+from output_files import assert_same_output, read_columns, read_rows
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import SphericalMask
@@ -36,21 +36,6 @@ def zero_coefficient(mesh: Mesh, viscosity: float) -> StressClosure:
         width=mesh.length / (TwoThirdsRule.radius * mesh.points),
         filter_spectral=SphericalMask(TwoThirdsRule.radius),
     )
-
-
-def read_rows(path: Path) -> torch.Tensor:
-    rows = [
-        [float(value) for value in line.split()]
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
-    return torch.tensor(rows, dtype=torch.float64)
-
-
-def read_columns(path: Path) -> dict[str, torch.Tensor]:
-    names = path.read_text(encoding="utf-8").splitlines()[3].split()[1:]
-    rows = read_rows(path)
-    return {name: rows[:, index] for index, name in enumerate(names)}
 
 
 def assert_reproduces(output: Path, benchmark: Path, rtol: float = 1e-10) -> None:
