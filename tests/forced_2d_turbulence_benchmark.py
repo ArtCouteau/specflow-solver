@@ -1,4 +1,4 @@
-"""The $64^2$ forced 2D turbulence benchmark; run as a script, it rewrites its file."""
+"""The $128^2$ forced 2D turbulence benchmark; run as a script, it rewrites its file."""
 
 import math
 import tempfile
@@ -37,14 +37,15 @@ from specflow.terms import (
     Term,
 )
 
-BENCHMARK = Path(__file__).resolve().parents[1] / "data" / "forced_2d_turbulence_64.dat"
+DATA = Path(__file__).resolve().parents[1] / "data"
+BENCHMARK = DATA / "forced_2d_turbulence_128.dat"
 VELOCITY = "velocity"
-POINTS = 64
+POINTS = 128
 LENGTH = 2 * math.pi
-SMALLEST_FORCED_WAVENUMBER = 10.0
-LARGEST_FORCED_WAVENUMBER = 12.0
+SMALLEST_FORCED_WAVENUMBER = 30.0
+LARGEST_FORCED_WAVENUMBER = 34.0
 TARGET_INJECTION = 0.1
-ARREST_WAVENUMBER = 3.0
+ARREST_WAVENUMBER = 2.0
 TARGET_RESOLUTION = 1.0
 DRAG = (ARREST_WAVENUMBER**2 * TARGET_INJECTION) ** (1 / 3)
 CORRELATION_TIME = 1 / (20 * DRAG)
@@ -63,6 +64,7 @@ COLUMNS = (
     "dissipation_rate",
     "drag_dissipation_rate",
     "injection_rate",
+    "enstrophy_injection_rate",
     "kinetic_energy_rate",
     "enstrophy_rate",
 )
@@ -77,7 +79,7 @@ def viscosity() -> float:
 
 
 def run(output: Path) -> None:
-    """Run the case from rest on $64^2$ points up to the end, writing to ``output``."""
+    """Run the case from rest on $128^2$ points up to the end, writing to ``output``."""
     mesh = Mesh(POINTS, LENGTH, 2)
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
@@ -126,6 +128,9 @@ def run(output: Path) -> None:
         },
         "injection_rate": Request(
             ShellIntegral(budgets["forcing"]), r"$\varepsilon_\mathrm{inj}$"
+        ),
+        "enstrophy_injection_rate": Request(
+            ShellIntegral(enstrophy_budgets["forcing"]), r"$\beta_\mathrm{inj}$"
         ),
         "drag_dissipation_rate": Request(
             -ShellIntegral(budgets["drag"]), r"$\varepsilon_\mu$"
