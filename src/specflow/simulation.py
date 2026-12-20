@@ -16,8 +16,18 @@ from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
 from specflow.mesh import Mesh
-from specflow.outputs import Output, Outputs, OutputWriter, Restart
-from specflow.physics.stochastic import check_keys, stochastic_processes_read_by
+from specflow.outputs import (
+    NoOutputWriter,
+    Output,
+    Outputs,
+    OutputWriter,
+    Restart,
+)
+from specflow.physics.stochastic import (
+    StochasticProcess,
+    check_keys,
+    stochastic_processes_read_by,
+)
 from specflow.run_info import run_info_rows
 from specflow.snapshots import Snapshot, code_commit
 
@@ -45,6 +55,18 @@ class _StartingPoint:
         """Return the values and stop holding them."""
         values, self.values = self.values, {}
         return values
+
+
+@dataclass
+class _Position:
+    time: float
+    step: int
+
+
+@dataclass
+class _Pace:
+    wall_start: float
+    step_start: int
 
 
 class Simulation:
@@ -163,88 +185,126 @@ class Simulation:
     ) -> dict[str, torch.Tensor]:
         integrator = self.integrator
         values = start.release()
-        time, step = start.time, start.step
-        restart = start.resumed
+        position = _Position(start.time, start.step)
         run_start = clock.perf_counter()
-        self._log_start(restart is not None, outputs)
+        self._log_start(start.resumed is not None, outputs)
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
-        writer: OutputWriter | None = None
-        stops = [_Stop(end, frozenset())]
-        if outputs is not None:
-            resumed = restart is not None
-            stops = Simulation._stops(time, end, outputs.outputs, resumed)
-            due = {stop.due for stop in stops}
-            writer = outputs.open(
-                self.mesh, due, values, resumed=resumed, timed=self.timed
-            )
+        stops, writer = self._open_outputs(start, end, outputs, values)
         try:
-            captures = integrator.captures
-            if writer is not None:
-                captures |= writer.captures
-            processes = stochastic_processes_read_by(captures)
-            if restart is None:
-                for process in processes:
-                    process.start()
-            else:
-                check_keys(
-                    restart.snapshot.stochastic_processes.keys(),
-                    {process.name for process in processes},
-                    f"snapshot {restart.index}",
-                    "stochastic processes",
-                )
-                restart.snapshot.resume_processes(processes)
-            with Simulation._naming_step(step):
-                integrator.start(
-                    values, None if restart is None else restart.snapshot.time_step
-                )
-            if writer is not None and restart is not None:
-                writer.resume(restart.index, time)
-            wall_start, step_start = clock.perf_counter(), step
+            processes = self._start(values, start.resumed, writer)
+            pace = _Pace(clock.perf_counter(), position.step)
             for stop in stops:
-                while time < stop.time:
-                    proposed = integrator.time_step
-                    if stop.time - time <= proposed * (1 + LANDING_TOLERANCE):
-                        taken, time = stop.time - time, stop.time
-                    else:
-                        taken, time = proposed, time + proposed
-                    with Simulation._naming_step(step + 1):
-                        values = integrator.step(values, taken, time)
-                        for process in processes:
-                            process.advance(taken)
-                        integrator.propose_time_step(values)
-                    step += 1
-                    logger.debug(f"step {step}, time {time:.6g}, time_step {taken:.6g}")
-                    if step % self.log_every == 0:
-                        wall = clock.perf_counter()
-                        self._log_progress(
-                            step, time, (wall - wall_start) / (step - step_start)
-                        )
-                        wall_start, step_start = wall, step
-                if writer is not None:
-                    writer.write(
-                        stop.due,
-                        values,
-                        {name: values[name] for name in self.state.variables},
-                        {process.name: process.saved for process in processes},
-                        time,
-                        step,
-                        integrator.time_step,
-                    )
+                values = self._advance(values, stop.time, position, processes, pace)
+                writer.write(
+                    stop.due,
+                    values,
+                    {name: values[name] for name in self.state.variables},
+                    {process.name: process.saved for process in processes},
+                    position.time,
+                    position.step,
+                    integrator.time_step,
+                )
         finally:
-            wall = clock.perf_counter() - run_start
-            lines = [
-                f"The run reached t = {time:.6g} after {step - start.step} steps in "
-                f"{duration(wall)}."
-            ]
-            if self.timed:
-                plans = integrator.plans
-                if writer is not None:
-                    plans += writer.plans
-                lines.append(Simulation._timing_table(plans, wall))
-            if self.mesh.device.type == "cuda":
-                lines.extend(Simulation._cuda_memory(self.mesh.device))
-            logger.info("\n".join(lines))
+            self._log_end(position, start.step, run_start, writer)
         return values
+
+    def _open_outputs(
+        self,
+        start: _StartingPoint,
+        end: float,
+        outputs: Outputs | None,
+        values: Mapping[str, torch.Tensor],
+    ) -> tuple[list[_Stop], OutputWriter]:
+        if outputs is None:
+            return [_Stop(end, frozenset())], NoOutputWriter()
+        resumed = start.resumed is not None
+        stops = Simulation._stops(start.time, end, outputs.outputs, resumed)
+        due = {stop.due for stop in stops}
+        writer = outputs.open(self.mesh, due, values, resumed=resumed, timed=self.timed)
+        return stops, writer
+
+    def _start(
+        self,
+        values: dict[str, torch.Tensor],
+        restart: _Resumed | None,
+        writer: OutputWriter,
+    ) -> tuple[StochasticProcess, ...]:
+        """Start or resume the stochastic processes and the integrator."""
+        processes = stochastic_processes_read_by(
+            self.integrator.captures | writer.captures
+        )
+        if restart is None:
+            for process in processes:
+                process.start()
+        else:
+            check_keys(
+                restart.snapshot.stochastic_processes.keys(),
+                {process.name for process in processes},
+                f"snapshot {restart.index}",
+                "stochastic processes",
+            )
+            restart.snapshot.resume_processes(processes)
+        with Simulation._naming_step(restart.snapshot.step if restart else 0):
+            self.integrator.start(
+                values, None if restart is None else restart.snapshot.time_step
+            )
+        if restart is not None:
+            writer.resume(restart.index, restart.snapshot.time)
+        return processes
+
+    def _advance(
+        self,
+        values: dict[str, torch.Tensor],
+        stop_time: float,
+        position: _Position,
+        processes: Sequence[StochasticProcess],
+        pace: _Pace,
+    ) -> dict[str, torch.Tensor]:
+        integrator = self.integrator
+        while position.time < stop_time:
+            proposed = integrator.time_step
+            if stop_time - position.time <= proposed * (1 + LANDING_TOLERANCE):
+                taken, position.time = stop_time - position.time, stop_time
+            else:
+                taken, position.time = proposed, position.time + proposed
+            with Simulation._naming_step(position.step + 1):
+                values = integrator.step(values, taken, position.time)
+                for process in processes:
+                    process.advance(taken)
+                integrator.propose_time_step(values)
+            position.step += 1
+            logger.debug(
+                f"step {position.step}, time {position.time:.6g}, time_step {taken:.6g}"
+            )
+            self._log_pace(position, pace)
+        return values
+
+    def _log_pace(self, position: _Position, pace: _Pace) -> None:
+        if position.step % self.log_every:
+            return
+        wall = clock.perf_counter()
+        per_step = (wall - pace.wall_start) / (position.step - pace.step_start)
+        self._log_progress(position.step, position.time, per_step)
+        pace.wall_start, pace.step_start = wall, position.step
+
+    def _log_end(
+        self,
+        position: _Position,
+        first_step: int,
+        run_start: float,
+        writer: OutputWriter,
+    ) -> None:
+        wall = clock.perf_counter() - run_start
+        lines = [
+            f"The run reached t = {position.time:.6g} after "
+            f"{position.step - first_step} steps in {duration(wall)}."
+        ]
+        if self.timed:
+            plans = self.integrator.plans + writer.plans
+            lines.append(Simulation._timing_table(plans, wall))
+        if self.mesh.device.type == "cuda":
+            lines.extend(Simulation._cuda_memory(self.mesh.device))
+        logger.info("\n".join(lines))
 
     def _log_start(self, resumed: bool, outputs: Outputs | None) -> None:
         """Log the sentence that opens a run and, with outputs, its run info."""
