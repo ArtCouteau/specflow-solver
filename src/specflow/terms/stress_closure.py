@@ -29,16 +29,16 @@ class StressClosure(NonlinearTerm, DiffusiveTerm):
         self._filter_spectral = filter_spectral
 
     @abstractmethod
-    def stress_physical(self, state: Mapping[str, Expression]) -> Expression:
+    def stress_physical(self, velocity_spectral: Expression) -> Expression:
         r"""Return $\sigma_{ij}$ at the mesh points, signed as in the equation."""
 
     @abstractmethod
-    def viscosity_physical(self, state: Mapping[str, Expression]) -> Expression:
+    def viscosity_physical(self, velocity_spectral: Expression) -> Expression:
         """Return the viscosity of the stress at the mesh points."""
 
-    def stress_spectral(self, state: Mapping[str, Expression]) -> Expression:
+    def stress_spectral(self, velocity_spectral: Expression) -> Expression:
         """Return the stress in spectral space, times the filter unless it is None."""
-        stress_spectral = ToSpectral(self.stress_physical(state))
+        stress_spectral = ToSpectral(self.stress_physical(velocity_spectral))
         if self._filter_spectral is None:
             return stress_spectral
         return stress_spectral * self._filter_spectral
@@ -47,16 +47,14 @@ class StressClosure(NonlinearTerm, DiffusiveTerm):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        return Divergence(self.stress_spectral(state))
+        return Divergence(self.stress_spectral(state[self._velocity]))
 
     @override
     def diffusivity(self, state: Mapping[str, Expression]) -> Expression:
-        return self.viscosity_physical(state)
+        return self.viscosity_physical(state[self._velocity])
 
-    def _strain_rate_tensor_physical(
-        self, state: Mapping[str, Expression]
-    ) -> Expression:
-        return StrainRateTensorPhysical(state[self._velocity])
+    def _strain_rate_tensor_physical(self, velocity_spectral: Expression) -> Expression:
+        return StrainRateTensorPhysical(velocity_spectral)
 
 
 class StressClosureSmagorinsky(StressClosure):
@@ -79,15 +77,15 @@ class StressClosureSmagorinsky(StressClosure):
         self._width = width
 
     @override
-    def stress_physical(self, state: Mapping[str, Expression]) -> Expression:
-        strain_physical = self._strain_rate_tensor_physical(state)
+    def stress_physical(self, velocity_spectral: Expression) -> Expression:
+        strain_physical = self._strain_rate_tensor_physical(velocity_spectral)
         return -SmagorinskyStressPhysical(
             strain_physical, self._coefficient, self._width
         )
 
     @override
-    def viscosity_physical(self, state: Mapping[str, Expression]) -> Expression:
-        strain_physical = self._strain_rate_tensor_physical(state)
+    def viscosity_physical(self, velocity_spectral: Expression) -> Expression:
+        strain_physical = self._strain_rate_tensor_physical(velocity_spectral)
         return SmagorinskyViscosityPhysical(
             strain_physical, self._coefficient, self._width
         )
@@ -118,9 +116,9 @@ class StressClosureCarreau(StressClosure):
         self._power_index = power_index
 
     @override
-    def stress_physical(self, state: Mapping[str, Expression]) -> Expression:
+    def stress_physical(self, velocity_spectral: Expression) -> Expression:
         return CarreauStressPhysical(
-            self._strain_rate_tensor_physical(state),
+            self._strain_rate_tensor_physical(velocity_spectral),
             self._zero_shear_viscosity,
             self._infinite_shear_viscosity,
             self._time_constant,
@@ -128,9 +126,9 @@ class StressClosureCarreau(StressClosure):
         )
 
     @override
-    def viscosity_physical(self, state: Mapping[str, Expression]) -> Expression:
+    def viscosity_physical(self, velocity_spectral: Expression) -> Expression:
         return CarreauViscosityPhysical(
-            self._strain_rate_tensor_physical(state),
+            self._strain_rate_tensor_physical(velocity_spectral),
             self._zero_shear_viscosity,
             self._infinite_shear_viscosity,
             self._time_constant,

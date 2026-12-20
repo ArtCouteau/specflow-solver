@@ -232,7 +232,9 @@ def test_carreau_at_a_unit_power_index_has_a_mean_viscosity_budget_only() -> Non
     equation = Equation("velocity", [diffusion, closure], projection=Project)
     state = State(mesh, ["velocity"])
     velocity = state["velocity"]
-    mean_viscosity = INFINITE_SHEAR + VolumeAverage(closure.viscosity_physical(state))
+    mean_viscosity = INFINITE_SHEAR + VolumeAverage(
+        closure.viscosity_physical(velocity)
+    )
     closure_budget, diffusion_budget = (
         BudgetSpectrum(velocity, equation.contribution(term, state, state["time"]))
         for term in (closure, diffusion)

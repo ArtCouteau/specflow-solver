@@ -236,7 +236,7 @@ def main() -> None:
         TIME_CONSTANT,
         POWER_INDEX,
     )
-    viscosity_physical = closure.viscosity_physical(state)
+    viscosity_physical = closure.viscosity_physical(velocity)
     mean_viscosity = INFINITE_SHEAR_VISCOSITY + VolumeAverage(viscosity_physical)
     viscous_budget = budgets["carreau"] + budgets["diffusion"]
     mean_budget = MeanViscosityBudgetSpectrum(velocity, mean_viscosity)
