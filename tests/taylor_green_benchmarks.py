@@ -10,7 +10,7 @@ import h5py
 import numpy as np
 
 from specflow.equation import Equation
-from specflow.graph.expressions import total
+from specflow.graph.expressions import Constant
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
@@ -38,7 +38,6 @@ from specflow.snapshots import code_commit
 from specflow.terms import (
     AdvectionRotationalFormVector,
     Diffusion,
-    DiffusiveTerm,
     StressClosure,
     StressClosureCarreau,
     StressClosureSmagorinsky,
@@ -164,17 +163,13 @@ def run(benchmark: Benchmark, output: Path, end: float = END) -> None:
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]
+    diffusivity = Constant(viscosity)
+    if closure_term is not None:
+        diffusivity = diffusivity + closure_term.viscosity_physical(velocity)
     contributions = {
         name: equation.contribution(term, state, state[TIME])
         for name, term in terms.items()
     }
-    diffusivity = total(
-        [
-            term.diffusivity(state)
-            for term in terms.values()
-            if isinstance(term, DiffusiveTerm)
-        ]
-    )
     series = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
         **scales(velocity, viscosity, TwoThirdsRule.radius),

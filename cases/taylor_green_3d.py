@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, total
+from specflow.graph.expressions import Constant, Expression
 from specflow.graph.requests import Coordinate, Request, component_coordinate
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
@@ -38,7 +38,7 @@ from specflow.request_sets import (
 )
 from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
-from specflow.terms import AdvectionRotationalFormVector, Diffusion, DiffusiveTerm, Term
+from specflow.terms import AdvectionRotationalFormVector, Diffusion, Term
 
 VELOCITY = "velocity"
 LENGTH = 2 * math.pi
@@ -132,17 +132,11 @@ def main() -> None:
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]
+    diffusivity = Constant(viscosity)
     contributions = {
         name: equation.contribution(term, state, state[TIME])
         for name, term in terms.items()
     }
-    diffusivity = total(
-        [
-            term.diffusivity(state)
-            for term in terms.values()
-            if isinstance(term, DiffusiveTerm)
-        ]
-    )
     component = component_coordinate(3)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
