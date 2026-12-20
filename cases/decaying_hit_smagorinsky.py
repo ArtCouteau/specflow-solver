@@ -8,7 +8,6 @@ import numpy as np
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Constant
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
@@ -135,7 +134,7 @@ def main() -> None:
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     arguments = State(mesh, [VELOCITY])
-    diffusivity = Constant(VISCOSITY) + closure.viscosity_physical(arguments[VELOCITY])
+    diffusivity = closure.viscosity_physical(arguments[VELOCITY])
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
