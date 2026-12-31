@@ -38,11 +38,11 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 
 ## Commits
 
-- A commit that changes results says so on a line of its own: `Results: identical`, `Results: round-off` or `Results: changed, <reason>`; without the line it declares `identical`. A push fails when a case changes more than the largest effect its commits declare; `scripts/compare_results.py --base <commit>` measures it beforehand.
 - A commit that loosens a tolerance (a larger `rtol`, `atol`, `rel`, `abs`, `rel_tol` or `abs_tol`, or a larger tolerance or round-off constant of a test module) says why on a line `Tolerance: <reason>` of its message.
 - A commit that changes a benchmark in `data/` says why on a line `Benchmark: <reason>`.
 - The published references, `data/TGV_Re1250.dat` and `data/comte_bellot_corrsin.dat`, never change.
 - A hook on the commit message checks these lines; `uv run pre-commit install` installs it. It does not see a tolerance written directly inside a comparison, which the review covers.
+- A commit that changes results says so on a line of its own: `Results: identical`, `Results: round-off` or `Results: changed, <reason>`; without the line it declares `identical`. A push fails when a case changes more than the largest effect its commits declare; `scripts/compare_results.py --base <commit>` measures it beforehand.
 
 ## Docstrings
 
