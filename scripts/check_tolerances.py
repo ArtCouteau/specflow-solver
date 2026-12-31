@@ -16,53 +16,37 @@ TOLERANCE_REASON = re.compile(r"^Tolerance:[ \t]*\S", re.MULTILINE)
 BENCHMARK_REASON = re.compile(r"^Benchmark:[ \t]*\S", re.MULTILINE)
 
 type _Tolerances = dict[str, ast.expr]
-type _Comparison = tuple[str, str, _Tolerances, _Tolerances]
+type _Comparison = tuple[str, str, str, _Tolerances, _Tolerances]
 
 
 def loosened(before: str, after: str) -> list[str]:
     """Describe each tolerance of a test module that `after` does not keep as tight."""
-    old, new = ast.parse(before), ast.parse(after)
-    old_constants, new_constants = _constants(old), _constants(new)
-    messages: list[str] = []
-    for name in old_constants.keys() & new_constants.keys():
-        was, now = old_constants[name], new_constants[name]
-        if CONSTANT.search(name) and _larger(was, old_constants, now, new_constants):
-            messages.append(f"{name}: {ast.unparse(was)} -> {ast.unparse(now)}")
-    for first, second in _pairs(_comparisons(old), _comparisons(new)):
-        _, _, old_explicit, old_defaults = first
-        scope, _, new_explicit, new_defaults = second
-        for keyword in sorted(old_explicit.keys() | new_explicit.keys()):
-            was = old_explicit.get(keyword, old_defaults.get(keyword))
-            now = new_explicit.get(keyword, new_defaults.get(keyword))
-            if was is None or now is None or ast.dump(was) == ast.dump(now):
-                continue
-            if _larger(was, old_constants, now, new_constants):
-                change = f"{ast.unparse(was)} -> {ast.unparse(now)}"
-                messages.append(f"{keyword} in {scope}: {change}")
-    return sorted(set(messages))
+    return _loosened([before], after)
 
 
 def check_message(message: str, staged: Sequence[Path]) -> list[str]:
     """Return why the commit message does not allow the staged changes."""
+    parents = _parents()
     refusals: list[str] = []
     for path in staged:
         if path in REFERENCES:
-            if _exists(f"HEAD:{path.as_posix()}"):
+            if _introduced(path, parents):
                 refusals.append(f"{path}: published reference data never changes")
         elif path.is_relative_to(DATA):
-            if not BENCHMARK_REASON.search(message) and _changed(path):
+            if (
+                not BENCHMARK_REASON.search(message)
+                and _blob(f":{path.as_posix()}") is not None
+                and _introduced(path, parents)
+            ):
                 refusals.append(f"{path}: needs a line `Benchmark: <reason>`")
         elif (
             path.is_relative_to(TESTS)
             and path.suffix == ".py"
             and not TOLERANCE_REASON.search(message)
-            and _changed(path)
         ):
-            before = _read(f"HEAD:{path.as_posix()}")
-            after = _read(f":{path.as_posix()}")
             refusals.extend(
                 f"{path}: {change}, needs a line `Tolerance: <reason>`"
-                for change in loosened(before, after)
+                for change in _staged_loosenings(path, parents)
             )
     return refusals
 
@@ -73,17 +57,80 @@ def _git(*arguments: str) -> str:
     ).stdout
 
 
-def _exists(revision: str) -> bool:
-    command = ["git", "cat-file", "-e", revision]
-    return subprocess.run(command, check=False, capture_output=True).returncode == 0
+def _parents() -> list[str]:
+    merge_head = Path(_git("rev-parse", "--git-path", "MERGE_HEAD").strip())
+    merged = merge_head.read_text().split() if merge_head.exists() else []
+    return ["HEAD", *merged]
 
 
-def _changed(path: Path) -> bool:
-    return _exists(f"HEAD:{path.as_posix()}") and _exists(f":{path.as_posix()}")
+def _blob(revision: str) -> str | None:
+    command = ["git", "rev-parse", "--quiet", "--verify", revision]
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _read(revision: str) -> str:
-    return _git("show", revision)
+def _introduced(path: Path, parents: Sequence[str]) -> bool:
+    staged = _blob(f":{path.as_posix()}")
+    held = [_blob(f"{parent}:{path.as_posix()}") for parent in parents]
+    return any(blob is not None for blob in held) and staged not in held
+
+
+def _staged_loosenings(path: Path, parents: Sequence[str]) -> list[str]:
+    if _blob(f":{path.as_posix()}") is None:
+        return []
+    befores = [
+        _git("show", f"{parent}:{path.as_posix()}")
+        for parent in parents
+        if _blob(f"{parent}:{path.as_posix()}") is not None
+    ]
+    return _loosened(befores, _git("show", f":{path.as_posix()}"))
+
+
+def _loosened(befores: Sequence[str], after: str) -> list[str]:
+    found: dict[tuple[str, str], list[str]] = {}
+    for before in befores:
+        for key, change in _changes(ast.parse(before), ast.parse(after)):
+            found.setdefault(key, []).append(change)
+    return sorted({changes[0] for changes in found.values() if all(changes)})
+
+
+def _changes(old: ast.Module, new: ast.Module) -> Iterator[tuple[tuple[str, str], str]]:
+    old_constants, new_constants = _constants(old), _constants(new)
+    for name in old_constants.keys() & new_constants.keys():
+        if CONSTANT.search(name):
+            was, now = old_constants[name], new_constants[name]
+            yield ("", name), _change(name, was, old_constants, now, new_constants)
+    after = _comparisons(new)
+    positions = {id(second): str(position) for position, second in enumerate(after)}
+    for first, second in _pairs(_comparisons(old), list(after)):
+        scope, callee, _, explicit, defaults = second
+        for keyword in KEYWORDS:
+            was = first[3].get(keyword, first[4].get(keyword))
+            now = explicit.get(keyword, defaults.get(keyword))
+            key = positions[id(second)], keyword
+            label = f"{keyword} in {scope}"
+            if was is None:
+                if now is None:
+                    yield key, ""
+            elif now is None:
+                removed = f"{label}: {ast.unparse(was)} -> default"
+                yield key, "" if callee == "def" else removed
+            elif ast.dump(was) == ast.dump(now):
+                yield key, ""
+            else:
+                yield key, _change(label, was, old_constants, now, new_constants)
+
+
+def _change(
+    label: str,
+    was: ast.expr,
+    old_constants: dict[str, ast.expr],
+    now: ast.expr,
+    new_constants: dict[str, ast.expr],
+) -> str:
+    if _larger(was, old_constants, now, new_constants):
+        return f"{label}: {ast.unparse(was)} -> {ast.unparse(now)}"
+    return ""
 
 
 def _constants(tree: ast.Module) -> dict[str, ast.expr]:
@@ -157,6 +204,14 @@ def _defaults(function: ast.FunctionDef) -> dict[str, ast.expr]:
     }
 
 
+def _callee(function: ast.expr) -> str:
+    match function:
+        case ast.Name(id=name) | ast.Attribute(attr=name):
+            return name
+        case _:
+            return ast.dump(function)
+
+
 def _comparisons(tree: ast.Module) -> list[_Comparison]:
     functions = {
         node.name: _defaults(node)
@@ -166,7 +221,7 @@ def _comparisons(tree: ast.Module) -> list[_Comparison]:
     comparisons: list[_Comparison] = []
     for scope, node in _scoped(tree, ""):
         if isinstance(node, ast.FunctionDef):
-            comparisons.append((scope, "def", _defaults(node), {}))
+            comparisons.append((scope, "def", "", _defaults(node), {}))
         elif isinstance(node, ast.Call):
             explicit = {
                 keyword.arg: keyword.value
@@ -174,18 +229,18 @@ def _comparisons(tree: ast.Module) -> list[_Comparison]:
                 if keyword.arg in KEYWORDS
             }
             name = node.func.id if isinstance(node.func, ast.Name) else ""
+            others = [kw for kw in node.keywords if kw.arg not in KEYWORDS]
+            shape = ast.dump(ast.Call(node.func, node.args, others))
+            callee = _callee(node.func)
             defaults = functions.get(name, {})
-            if explicit or defaults:
-                others = [kw for kw in node.keywords if kw.arg not in KEYWORDS]
-                shape = ast.dump(ast.Call(node.func, node.args, others))
-                comparisons.append((scope, shape, explicit, defaults))
+            comparisons.append((scope, callee, shape, explicit, defaults))
     return comparisons
 
 
 def _identical(first: _Comparison, second: _Comparison) -> bool:
-    return first[1] == second[1] and {
-        key: ast.dump(value) for key, value in first[2].items()
-    } == {key: ast.dump(value) for key, value in second[2].items()}
+    return first[2] == second[2] and {
+        key: ast.dump(value) for key, value in first[3].items()
+    } == {key: ast.dump(value) for key, value in second[3].items()}
 
 
 def _pairs(
@@ -193,8 +248,11 @@ def _pairs(
 ) -> Iterator[tuple[_Comparison, _Comparison]]:
     passes: tuple[Callable[[_Comparison, _Comparison], bool], ...] = (
         _identical,
+        lambda first, second: first[1:3] == second[1:3],
+        lambda first, second: (
+            first[1] == second[1] and first[3].keys() == second[3].keys()
+        ),
         lambda first, second: first[1] == second[1],
-        lambda first, second: "def" not in (first[1], second[1]),
     )
     for alike in passes:
         for second in list(new):
