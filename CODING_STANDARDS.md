@@ -1,6 +1,6 @@
 # Coding standards
 
-The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits below are checked by a hook on the commit message only.
+The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits have their own hooks, which CI does not run.
 
 ## Design
 
@@ -38,14 +38,28 @@ The judgement rules and preferences a review checks. The mechanical rules are ch
 
 ## Commits
 
-- A commit that loosens a tolerance of a test module or of `cases/validation.py` (a larger `rtol`, `atol`, `rel`, `abs`, `rel_tol` or `abs_tol`, one removed from a comparison that stays or added above the library's default, or a larger constant named `TOLERANCE`, `ROUND_OFF`, `SLACK`, `STANDARD_ERRORS` or `MAX_ERROR`) says why on a line `Tolerance: <reason>` of its message.
-- A commit that changes, renames or deletes a benchmark in `data/` says why on a line `Benchmark: <reason>`.
-- A merge needs neither line for what one of its parents already holds.
+A commit message says, on a line of its own, what the commit does to the checks and to the results:
+
+| The commit | The line |
+|---|---|
+| loosens a tolerance in a test module or in `cases/validation.py` | `Tolerance: <reason>` |
+| changes, renames or deletes a benchmark in `data/` | `Benchmark: <reason>` |
+| changes results | `Results: round-off` or `Results: changed, <reason>` |
+
+- A tolerance is loosened when an `rtol`, `atol`, `rel`, `abs`, `rel_tol` or `abs_tol` grows, is removed from a comparison that stays, or is added above the library's default. It is also loosened when a constant whose name contains `TOLERANCE`, `ROUND_OFF`, `SLACK`, `STANDARD_ERRORS` or `MAX_ERROR` grows.
 - The published references, `data/TGV_Re1250.dat` and `data/comte_bellot_corrsin.dat`, never change.
-- A hook on the commit message checks these lines; `uv run pre-commit install` installs it.
-- A commit that changes results says so on a line of its own: `Results: identical`, `Results: round-off` or `Results: changed, <reason>`; without the line it declares `identical`. A push fails when a case no longer runs, or changes more than the largest effect its commits declare; `scripts/compare_results.py --base <commit>` measures it beforehand. A case that cannot be run at the base commit counts as `changed`.
-- The review covers what the hook on the message does not see: a tolerance written directly inside a comparison, a changed scale that multiplies a tolerance, a swapped comparison function, a removed assertion or a changed expected value, a renamed test, an amended commit.
-- The review also covers what the measured effect leaves out: how the time step is chosen, since no limiter sets it in a short run (a wrong target is measured), post-processing, library versions, and every branch but the first in a push of several.
+- A merge needs no `Tolerance` or `Benchmark` line for what one of its parents already holds.
+- Without a `Results` line, a commit declares `Results: identical`.
+
+Two hooks check this; `uv run pre-commit install` installs them.
+
+- At commit, a missing `Tolerance` or `Benchmark` line, or a changed reference, is refused.
+- At push, every case runs briefly before and after. The push fails when a case no longer runs, or changes more than the largest effect its commits declare. A case that cannot run at the base commit counts as `changed`. To measure beforehand: `scripts/compare_results.py --base <commit>`.
+
+The review covers what the hooks do not see:
+
+- **Tolerances**: one written directly inside a comparison or passed by position, a changed scale that multiplies one, a swapped comparison function, a removed assertion, a changed expected value, a renamed test, an amended commit.
+- **Results**: how the time step is chosen (no limiter sets it in a short run, though a wrong target is measured), post-processing, library versions, and every branch but the first in a push of several.
 
 ## Docstrings
 

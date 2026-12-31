@@ -2,6 +2,7 @@
 
 import ast
 import math
+import operator
 import re
 import subprocess
 import sys
@@ -23,11 +24,11 @@ LIBRARY_DEFAULTS = {
 }
 CONSTANT = re.compile(r"TOLERANCE|ROUND_OFF|SLACK|STANDARD_ERRORS|MAX_ERROR")
 OPERATORS: dict[type[ast.operator], Callable[[float, float], float]] = {
-    ast.Add: lambda first, second: first + second,
-    ast.Sub: lambda first, second: first - second,
-    ast.Mult: lambda first, second: first * second,
-    ast.Div: lambda first, second: first / second,
-    ast.Pow: lambda first, second: first**second,
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
 }
 UNKNOWN_VALUES = (0.0, 1.0, 1e9)
 ROUNDING = 1e-9
@@ -49,7 +50,7 @@ class _Comparison:
 
 
 def loosened(before: str, after: str) -> list[str]:
-    """Describe each tolerance of a test module that `after` does not keep as tight."""
+    """Describe each tolerance of a test module ``after`` does not keep as tight."""
     return _loosened([before], after)
 
 
@@ -58,11 +59,10 @@ def check_message(message: str, staged: Sequence[Path]) -> list[str]:
     parents = _parents()
     refusals: list[str] = []
     for path in staged:
-        if path in REFERENCES:
-            if _introduced(path, parents):
+        if path.is_relative_to(DATA) and _introduced(path, parents):
+            if path in REFERENCES:
                 refusals.append(f"{path}: published reference data never changes")
-        elif path.is_relative_to(DATA):
-            if not BENCHMARK_REASON.search(message) and _introduced(path, parents):
+            elif not BENCHMARK_REASON.search(message):
                 refusals.append(f"{path}: needs a line `Benchmark: <reason>`")
         elif (
             (path == VALIDATION or path.is_relative_to(TESTS))
@@ -88,27 +88,26 @@ def _parents() -> list[str]:
     return ["HEAD", *merged]
 
 
-def _blob(revision: str) -> str | None:
+def _blob(commit: str, path: Path) -> str | None:
+    revision = f"{commit}:{path.as_posix()}"
     command = ["git", "rev-parse", "--quiet", "--verify", revision]
     result = subprocess.run(command, check=False, capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
 def _introduced(path: Path, parents: Sequence[str]) -> bool:
-    staged = _blob(f":{path.as_posix()}")
-    held = [_blob(f"{parent}:{path.as_posix()}") for parent in parents]
+    staged = _blob("", path)
+    held = [_blob(parent, path) for parent in parents]
     return any(blob is not None for blob in held) and staged not in held
 
 
 def _staged_loosenings(path: Path, parents: Sequence[str]) -> list[str]:
-    if _blob(f":{path.as_posix()}") is None:
+    staged = _blob("", path)
+    if staged is None:
         return []
-    befores = [
-        _git("show", f"{parent}:{path.as_posix()}")
-        for parent in parents
-        if _blob(f"{parent}:{path.as_posix()}") is not None
-    ]
-    return _loosened(befores, _git("show", f":{path.as_posix()}"))
+    held = [_blob(parent, path) for parent in parents]
+    befores = [_git("show", blob) for blob in held if blob is not None]
+    return _loosened(befores, _git("show", staged))
 
 
 def _loosened(befores: Sequence[str], after: str) -> list[str]:

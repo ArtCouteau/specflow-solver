@@ -27,14 +27,14 @@ from specflow.outputs import Diagnostics, Outputs
 from specflow.simulation import Simulation
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-NOT_CASES = ("validation",)
+NOT_CASES = {"validation"}
 LOCK_FILE = "uv.lock"
 RESULT_PATHS = ("src", "cases", LOCK_FILE)
 NEVER_MEASURED = (
     "never measured: what a case computes after its run, and the a priori measures "
     "of taylor_green_3d, which exist only on larger meshes"
 )
-DECLARATION = re.compile(r"Results: (?:(identical|round-off)|(changed), *\S.*?)\s*")
+DECLARATION = re.compile(r"Results: (identical|round-off|changed, *\S.*?)\s*")
 SHORTENED_NAME = "shortened.h5"
 PERTURBATION = 2.2e-16
 NOISE_SEEDS = (1, 2)
@@ -111,11 +111,8 @@ def compare(before: Path, after: Path, noisy: Sequence[Path]) -> list[Difference
     differences: list[Difference] = []
     for name, value in reference.items():
         distances = [_distance(value, results.get(name)) for results in perturbed]
-        noise = max(
-            PERTURBATION * _magnitude(value),
-            *(distance for distance in distances if math.isfinite(distance)),
-            0.0,
-        )
+        finite = filter(math.isfinite, distances)
+        noise = max([PERTURBATION * _magnitude(value), *finite])
         distance = _distance(value, other.get(name))
         if _identical(value, other.get(name)):
             effect = Effect.IDENTICAL
@@ -142,35 +139,9 @@ def declared_effect(base: str, head: str) -> Effect:
                     f"commit {commit}: '{line}' is not 'Results: identical', "
                     "'Results: round-off' or 'Results: changed, <reason>'"
                 )
-            word = match[1] or match[2]
+            word = match[1].partition(",")[0]
             declared.append(Effect[word.upper().replace("-", "_")])
     return max(declared)
-
-
-def main() -> None:
-    """Print the effect on each case, or run the single shortened case asked for."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--base", help="the commit to compare the working tree with")
-    mode.add_argument(
-        "--pre-push",
-        action="store_true",
-        help="fail if the pushed commits change results more than they declare",
-    )
-    mode.add_argument("--short-run", nargs=5, help=argparse.SUPPRESS)
-    arguments = parser.parse_args()
-    if arguments.short_run is not None:
-        case, points, duration, output, seed = arguments.short_run
-        _run_case(
-            ShortRun(case, int(points), float(duration)),
-            Path(output),
-            int(seed) if seed else None,
-        )
-        return
-    if arguments.pre_push:
-        _check_push()
-    elif not _only_libraries_changed(_changed_paths(arguments.base, None)):
-        _measure(arguments.base, None)
 
 
 def _check_push() -> None:
@@ -211,7 +182,7 @@ def _check_push() -> None:
         f"{case}: {_word(effect)}" for case, effect in measured.items() if effect
     ]
     if affected:
-        print("\n".join(["passed as declared, with results that change:", *affected]))
+        print("\n".join(["cases whose results change:", *affected]))
 
 
 def _changed_paths(base: str, head: str | None) -> list[str]:
@@ -220,9 +191,9 @@ def _changed_paths(base: str, head: str | None) -> list[str]:
     return _git("diff", "--name-only", *commits, "--", *RESULT_PATHS).splitlines()
 
 
-def _only_libraries_changed(changed: Sequence[str]) -> bool:
+def _only_libraries_changed(changed: list[str]) -> bool:
     """Say whether only library versions changed, and print that they are ignored."""
-    alone = [*changed] == [LOCK_FILE]
+    alone = changed == [LOCK_FILE]
     if LOCK_FILE in changed:
         measured = ": results not measured" if alone else ""
         print(f"{LOCK_FILE} differs, library versions are not compared{measured}")
@@ -391,7 +362,7 @@ def _git(*arguments: str) -> str:
 
 
 def _cases(tree: Path) -> set[str]:
-    return {path.stem for path in (tree / "cases").glob("*.py")} - {*NOT_CASES}
+    return {path.stem for path in (tree / "cases").glob("*.py")} - NOT_CASES
 
 
 def _compare_case(
@@ -448,31 +419,24 @@ def _read_results(directory: Path) -> dict[str, npt.NDArray[Any]]:
     """Return the datasets and attributes of a run, the commit left out."""
     results: dict[str, npt.NDArray[Any]] = {}
     for path in sorted(directory.rglob("*.h5")):
-        with h5py.File(path, "r") as file:
-            entries = _read_group(file)
         prefix = path.relative_to(directory)
-        results |= {f"{prefix}{name}": value for name, value in entries.items()}
+        results |= {f"{prefix}/{name}": value for name, value in _read_file(path)}
     return results
 
 
-def _read_group(group: h5py.Group) -> dict[str, npt.NDArray[Any]]:
-    entries = _read_attributes(group)
-    for name, child in group.items():
-        if isinstance(child, h5py.Group):
-            entries |= _read_group(child)
-        elif isinstance(child, h5py.Dataset) and name != "commit":
-            entries[str(child.name)] = _as_array(child[()])
-            entries |= _read_attributes(child)
-    return entries
+def _read_file(path: Path) -> list[tuple[str, npt.NDArray[Any]]]:
+    entries: list[tuple[str, npt.NDArray[Any]]] = []
 
+    def collect(name: str, item: h5py.Group | h5py.Dataset) -> None:
+        if isinstance(item, h5py.Dataset):
+            entries.append((name, _as_array(item[()])))
+        for attribute, value in item.attrs.items():
+            entries.append((f"{name}/{attribute}".lstrip("/"), _as_array(value)))
 
-def _read_attributes(item: h5py.Group | h5py.Dataset) -> dict[str, npt.NDArray[Any]]:
-    path = (item.name or "").rstrip("/")
-    return {
-        f"{path}/{name}": _as_array(value)
-        for name, value in item.attrs.items()
-        if name != "commit"
-    }
+    with h5py.File(path, "r") as file:
+        collect("", file)
+        file.visititems(collect)
+    return [entry for entry in entries if "commit" not in entry[0].split("/")]
 
 
 def _as_array(value: object) -> npt.NDArray[Any]:
@@ -502,11 +466,40 @@ def _distance(value: npt.NDArray[Any], other: npt.NDArray[Any] | None) -> float:
     """Return the largest absolute difference, infinite between unlike datasets."""
     if _identical(value, other):
         return 0.0
-    if other is None or value.shape != other.shape or value.dtype != other.dtype:
-        return math.inf
-    if not _is_number(value):
+    if (
+        other is None
+        or value.shape != other.shape
+        or value.dtype != other.dtype
+        or not _is_number(value)
+    ):
         return math.inf
     return _magnitude(value.astype(np.complex128) - other.astype(np.complex128))
+
+
+def main() -> None:
+    """Print the effect on each case, or run the single shortened case asked for."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--base", help="the commit to compare the working tree with")
+    mode.add_argument(
+        "--pre-push",
+        action="store_true",
+        help="fail if the pushed commits change results more than they declare",
+    )
+    mode.add_argument("--short-run", nargs=5, help=argparse.SUPPRESS)
+    arguments = parser.parse_args()
+    if arguments.short_run is not None:
+        case, points, duration, output, seed = arguments.short_run
+        _run_case(
+            ShortRun(case, int(points), float(duration)),
+            Path(output),
+            int(seed) if seed else None,
+        )
+        return
+    if arguments.pre_push:
+        _check_push()
+    elif not _only_libraries_changed(_changed_paths(arguments.base, None)):
+        _measure(arguments.base, None)
 
 
 if __name__ == "__main__":

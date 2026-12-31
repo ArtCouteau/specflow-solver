@@ -301,32 +301,6 @@ class OutputWriter:
 Row = dict[str, tuple[npt.NDArray[Any], dict[str, Any]]]
 
 
-def _read_row(folder: Path, paths: list[str]) -> tuple[float, int, Row] | None:
-    """Read one snapshot's row, or None when it is skipped."""
-    file_path = folder / DIAGNOSTICS_NAME
-    if not file_path.is_file():
-        return None
-    try:
-        with h5py.File(file_path, "r") as file:
-            missing = [path for path in paths if path not in file]
-            time = read_number(file.attrs, "time")
-            step = int(read_number(file.attrs, "step"))
-            row: Row = {}
-            for path in paths:
-                if path in file:
-                    dataset = read_dataset(file, path)
-                    row[path] = (np.asarray(dataset[()]), dict(dataset.attrs))
-    except OSError:
-        logger.warning(f"Snapshot {folder.name} diagnostics cannot be read; skipped")
-        return None
-    if len(missing) == len(paths):
-        return None
-    if missing:
-        logger.warning(f"Snapshot {folder.name} holds no {', '.join(missing)}; skipped")
-        return None
-    return time, step, row
-
-
 class _Series:
     """The rows gathered so far, each checked against the first."""
 
@@ -387,6 +361,32 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
         raise ValueError(f"no snapshot of {directory} holds {', '.join(paths)}")
     series.write(directory / name)
     logger.info(f"Gathered {name} from {len(series)} of {len(folders)} snapshots.")
+
+
+def _read_row(folder: Path, paths: list[str]) -> tuple[float, int, Row] | None:
+    """Read one snapshot's row, or None when it is skipped."""
+    file_path = folder / DIAGNOSTICS_NAME
+    if not file_path.is_file():
+        return None
+    try:
+        with h5py.File(file_path, "r") as file:
+            missing = [path for path in paths if path not in file]
+            time = read_number(file.attrs, "time")
+            step = int(read_number(file.attrs, "step"))
+            row: Row = {}
+            for path in paths:
+                if path in file:
+                    dataset = read_dataset(file, path)
+                    row[path] = (np.asarray(dataset[()]), dict(dataset.attrs))
+    except OSError:
+        logger.warning(f"Snapshot {folder.name} diagnostics cannot be read; skipped")
+        return None
+    if len(missing) == len(paths):
+        return None
+    if missing:
+        logger.warning(f"Snapshot {folder.name} holds no {', '.join(missing)}; skipped")
+        return None
+    return time, step, row
 
 
 def _request(value: Request | Diagnostic, mesh: Mesh) -> Request:
