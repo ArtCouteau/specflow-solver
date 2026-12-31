@@ -28,6 +28,7 @@ module-name = "specflow"
 
 [tool.ruff]
 target-version = "py312"
+src = ["src", "tests", "cases"]
 
 [tool.ruff.lint]
 select = [
