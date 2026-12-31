@@ -62,7 +62,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = ["--strict-markers"]
 markers = [
-    "quick: one physics check per term, per integrator and per closure, plus the source check; about 10 s in total",
+    "fast: one physics check per term, per integrator and per closure; about 10 s in total",
 ]
 
 [tool.uv]

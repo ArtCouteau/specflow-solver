@@ -36,14 +36,14 @@ def run(scheme: type[Integrator], time_step: float, directory: Path) -> float:
     return difference / expected.abs().square().sum().sqrt().item()
 
 
-@pytest.mark.quick
+@pytest.mark.fast
 def test_ifrk4_decays_as_the_exponential_to_round_off(tmp_path: Path) -> None:
     error = run(IFRK4, 0.03, tmp_path)
 
     assert error <= 1e-12
 
 
-@pytest.mark.quick
+@pytest.mark.fast
 def test_rk4_decays_as_the_exponential_at_fourth_order(tmp_path: Path) -> None:
     coarse = run(RK4, 0.1, tmp_path)
     fine = run(RK4, 0.05, tmp_path)
