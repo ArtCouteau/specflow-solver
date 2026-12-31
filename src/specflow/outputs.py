@@ -146,7 +146,7 @@ class Outputs:
     def _plan(self, positions: frozenset[int], mesh: Mesh, timed: bool) -> Plan:
         diagnostics = [self.outputs[position] for position in sorted(positions)]
         requests = {
-            request: self._expression(value)
+            request: _expression(value)
             for output in diagnostics
             if isinstance(output, Diagnostics)
             for request, value in output.requests.items()
@@ -156,7 +156,7 @@ class Outputs:
 
     def _attributes(self, mesh: Mesh) -> dict[str, dict[str, Any]]:
         requests = {
-            name: self._request(value, mesh)
+            name: _request(value, mesh)
             for output in self.outputs
             if isinstance(output, Diagnostics)
             for name, value in output.requests.items()
@@ -198,18 +198,6 @@ class Outputs:
             }
             for name, request in requests.items()
         }
-
-    @staticmethod
-    def _request(value: Request | Diagnostic, mesh: Mesh) -> Request:
-        if isinstance(value, Diagnostic):
-            return Request(value, value.label(), value.coordinates(mesh))
-        return value
-
-    @staticmethod
-    def _expression(value: Request | Diagnostic) -> Expression:
-        if isinstance(value, Request):
-            return value.expression
-        return value
 
 
 class OutputWriter:
@@ -399,3 +387,15 @@ def gather(directory: Path | str, name: str, paths: Iterable[str]) -> None:
         raise ValueError(f"no snapshot of {directory} holds {', '.join(paths)}")
     series.write(directory / name)
     logger.info(f"Gathered {name} from {len(series)} of {len(folders)} snapshots.")
+
+
+def _request(value: Request | Diagnostic, mesh: Mesh) -> Request:
+    if isinstance(value, Diagnostic):
+        return Request(value, value.label(), value.coordinates(mesh))
+    return value
+
+
+def _expression(value: Request | Diagnostic) -> Expression:
+    if isinstance(value, Request):
+        return value.expression
+    return value

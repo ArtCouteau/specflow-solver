@@ -126,13 +126,7 @@ class ShellCounts(Operation):
 
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
-        return ShellCounts._counts(mesh)
-
-    @staticmethod
-    def _counts(mesh: Mesh) -> torch.Tensor:
-        """Return the number of modes in each shell, over all the wavenumbers."""
-        modes = mesh.parseval_weights.to(torch.int64)
-        return mesh.decomposition.binned_sum(modes, _indices(mesh), len(_centres(mesh)))
+        return _counts(mesh)
 
 
 @dataclass(frozen=True)
@@ -171,3 +165,9 @@ def logarithmic_bands(ratio: float, mesh: Mesh) -> tuple[int, ...]:
             edges.append(edge)
         power += 1
     return (*edges, count)
+
+
+def _counts(mesh: Mesh) -> torch.Tensor:
+    """Return the number of modes in each shell, over all the wavenumbers."""
+    modes = mesh.parseval_weights.to(torch.int64)
+    return mesh.decomposition.binned_sum(modes, _indices(mesh), len(_centres(mesh)))

@@ -241,7 +241,7 @@ class Plan:
         if term in self._fused and isinstance(node, Multiply):
             a, b = (computed[i] for i in self._operands[term])
             if self._fits(accumulator, slot, alpha, (a, b), fused=True):
-                Plan._make_writable(accumulator, computed, accumulators)
+                _make_writable(accumulator, computed, accumulators)
                 sum_node.add_product(
                     accumulator.tensor, (a, b), count, slot, axes_after
                 )
@@ -253,7 +253,7 @@ class Plan:
         else:
             value = computed[term]
         if self._fits(accumulator, slot, alpha, (value,), fused=False):
-            Plan._make_writable(accumulator, computed, accumulators)
+            _make_writable(accumulator, computed, accumulators)
             sum_node.add(accumulator.tensor, value, alpha, slot, axes_after)
             return
         accumulator.tensor = sum_node.widened(
@@ -291,33 +291,6 @@ class Plan:
                 )
             )
             for value in values
-        )
-
-    @staticmethod
-    def _make_writable(
-        accumulator: _Accumulator,
-        computed: Mapping[int, torch.Tensor],
-        accumulators: Mapping[int, _Accumulator],
-    ) -> None:
-        if not Plan._writable(accumulator, computed, accumulators):
-            accumulator.tensor = accumulator.tensor.clone()
-        accumulator.owned = True
-
-    @staticmethod
-    def _writable(
-        accumulator: _Accumulator,
-        computed: Mapping[int, torch.Tensor],
-        accumulators: Mapping[int, _Accumulator],
-    ) -> bool:
-        if accumulator.owned:
-            return True
-        if not accumulator.may_take_over:
-            return False
-        storage = accumulator.tensor.untyped_storage().data_ptr()
-        others = (a.tensor for a in accumulators.values() if a is not accumulator)
-        return not any(
-            tensor.untyped_storage().data_ptr() == storage
-            for tensor in chain(computed.values(), others)
         )
 
     def _summary(self) -> str:
@@ -440,23 +413,11 @@ class Plan:
         self._arguments = [
             (("terms", tuple(dict.fromkeys(term for term, _ in self._counts[new]))),)
             if new in self._counts
-            else Plan._renumbered(self._arguments[old], renumbered)
+            else _renumbered(self._arguments[old], renumbered)
             for new, old in enumerate(kept)
         ]
         self._leaves = {renumbered[i]: t for i, t in self._leaves.items()}
         self._outputs = {r: renumbered[i] for r, i in self._outputs.items()}
-
-    @staticmethod
-    def _renumbered(arguments: Arguments, renumbered: Mapping[int, int]) -> Arguments:
-        return tuple(
-            (
-                name,
-                renumbered[operand]
-                if isinstance(operand, int)
-                else tuple(renumbered[i] for i in operand),
-            )
-            for name, operand in arguments
-        )
 
     def _find_readers(self) -> list[list[int]]:
         readers: list[list[int]] = [[] for _ in self._nodes]
@@ -597,16 +558,8 @@ class Plan:
                 + (f" x{count}" if count != 1 else "")
                 for (term, slot), count in counts.items()
             ]
-        parts += [f"{name}={Plan._format(value)}" for name, value in parameters(node)]
+        parts += [f"{name}={_format(value)}" for name, value in parameters(node)]
         return f"{type(node).__name__}({', '.join(parts)})"
-
-    @staticmethod
-    def _format(value: object) -> str:
-        if type(value) in PLAIN_TYPES:
-            return repr(value)
-        if isinstance(value, type):
-            return value.__name__
-        return type(value).__name__
 
 
 def evaluate(
@@ -617,3 +570,50 @@ def evaluate(
     """Return the tensor of one expression from the arguments' values, by name."""
     plan = Plan({"expression": expression}, mesh, name="evaluate", one_off=True)
     return plan.evaluate({} if values is None else values)["expression"]
+
+
+def _make_writable(
+    accumulator: _Accumulator,
+    computed: Mapping[int, torch.Tensor],
+    accumulators: Mapping[int, _Accumulator],
+) -> None:
+    if not _writable(accumulator, computed, accumulators):
+        accumulator.tensor = accumulator.tensor.clone()
+    accumulator.owned = True
+
+
+def _writable(
+    accumulator: _Accumulator,
+    computed: Mapping[int, torch.Tensor],
+    accumulators: Mapping[int, _Accumulator],
+) -> bool:
+    if accumulator.owned:
+        return True
+    if not accumulator.may_take_over:
+        return False
+    storage = accumulator.tensor.untyped_storage().data_ptr()
+    others = (a.tensor for a in accumulators.values() if a is not accumulator)
+    return not any(
+        tensor.untyped_storage().data_ptr() == storage
+        for tensor in chain(computed.values(), others)
+    )
+
+
+def _renumbered(arguments: Arguments, renumbered: Mapping[int, int]) -> Arguments:
+    return tuple(
+        (
+            name,
+            renumbered[operand]
+            if isinstance(operand, int)
+            else tuple(renumbered[i] for i in operand),
+        )
+        for name, operand in arguments
+    )
+
+
+def _format(value: object) -> str:
+    if type(value) in PLAIN_TYPES:
+        return repr(value)
+    if isinstance(value, type):
+        return value.__name__
+    return type(value).__name__
