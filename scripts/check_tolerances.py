@@ -1,22 +1,51 @@
 """Fail a commit that loosens a check without a reason or changes a reference."""
 
 import ast
+import math
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 TESTS = Path("tests")
+VALIDATION = Path("cases", "validation.py")
 DATA = Path("data")
 REFERENCES = (DATA / "TGV_Re1250.dat", DATA / "comte_bellot_corrsin.dat")
 KEYWORDS = ("rtol", "atol", "rel", "abs", "rel_tol", "abs_tol")
-CONSTANT = re.compile(r"TOLERANCE|ROUND_OFF")
+LIBRARY_DEFAULTS = {
+    "approx": {"rel": 1e-6, "abs": 1e-12},
+    "allclose": {"rtol": 1e-5, "atol": 1e-8},
+    "assert_allclose": {"rtol": 1e-7, "atol": 0.0},
+    "assert_close": {"rtol": 1e-7, "atol": 1e-7},
+    "isclose": {"rel_tol": 1e-9, "abs_tol": 0.0, "rtol": 1e-5, "atol": 1e-8},
+}
+CONSTANT = re.compile(r"TOLERANCE|ROUND_OFF|SLACK|STANDARD_ERRORS|MAX_ERROR")
+OPERATORS: dict[type[ast.operator], Callable[[float, float], float]] = {
+    ast.Add: lambda first, second: first + second,
+    ast.Sub: lambda first, second: first - second,
+    ast.Mult: lambda first, second: first * second,
+    ast.Div: lambda first, second: first / second,
+    ast.Pow: lambda first, second: first**second,
+}
+UNKNOWN_VALUES = (0.0, 1.0, 1e9)
+ROUNDING = 1e-9
 TOLERANCE_REASON = re.compile(r"^Tolerance:[ \t]*\S", re.MULTILINE)
 BENCHMARK_REASON = re.compile(r"^Benchmark:[ \t]*\S", re.MULTILINE)
 
-type _Tolerances = dict[str, ast.expr]
-type _Comparison = tuple[str, str, str, _Tolerances, _Tolerances]
+type _Expressions = Mapping[str, ast.expr]
+
+
+@dataclass(frozen=True)
+class _Comparison:
+    """A call, or the definition of a helper, with its tolerances by keyword."""
+
+    scope: str
+    callee: str
+    shape: str
+    tolerances: _Expressions
+    defaults: _Expressions
 
 
 def loosened(before: str, after: str) -> list[str]:
@@ -33,14 +62,10 @@ def check_message(message: str, staged: Sequence[Path]) -> list[str]:
             if _introduced(path, parents):
                 refusals.append(f"{path}: published reference data never changes")
         elif path.is_relative_to(DATA):
-            if (
-                not BENCHMARK_REASON.search(message)
-                and _blob(f":{path.as_posix()}") is not None
-                and _introduced(path, parents)
-            ):
+            if not BENCHMARK_REASON.search(message) and _introduced(path, parents):
                 refusals.append(f"{path}: needs a line `Benchmark: <reason>`")
         elif (
-            path.is_relative_to(TESTS)
+            (path == VALIDATION or path.is_relative_to(TESTS))
             and path.suffix == ".py"
             and not TOLERANCE_REASON.search(message)
         ):
@@ -95,98 +120,121 @@ def _loosened(befores: Sequence[str], after: str) -> list[str]:
 
 
 def _changes(old: ast.Module, new: ast.Module) -> Iterator[tuple[tuple[str, str], str]]:
-    old_constants, new_constants = _constants(old), _constants(new)
+    old_constants, new_constants = _assignments(old.body), _assignments(new.body)
     for name in old_constants.keys() & new_constants.keys():
         if CONSTANT.search(name):
-            was, now = old_constants[name], new_constants[name]
-            yield ("", name), _change(name, was, old_constants, now, new_constants)
+            was = _resolved(old_constants[name], old_constants)
+            now = _resolved(new_constants[name], new_constants)
+            yield ("", name), _change(name, was, now)
     after = _comparisons(new)
     positions = {id(second): str(position) for position, second in enumerate(after)}
     for first, second in _pairs(_comparisons(old), list(after)):
-        scope, callee, _, explicit, defaults = second
         for keyword in KEYWORDS:
-            was = first[3].get(keyword, first[4].get(keyword))
-            now = explicit.get(keyword, defaults.get(keyword))
+            was = first.tolerances.get(keyword, first.defaults.get(keyword))
+            now = second.tolerances.get(keyword, second.defaults.get(keyword))
             key = positions[id(second)], keyword
-            label = f"{keyword} in {scope}"
-            if was is None:
-                if now is None:
-                    yield key, ""
-            elif now is None:
-                removed = f"{label}: {ast.unparse(was)} -> default"
-                yield key, "" if callee == "def" else removed
+            label = f"{keyword} in {second.scope}"
+            if was is None or now is None:
+                yield key, _added_or_removed(label, keyword, was, second)
             elif ast.dump(was) == ast.dump(now):
                 yield key, ""
             else:
-                yield key, _change(label, was, old_constants, now, new_constants)
+                was = _resolved(was, old_constants)
+                now = _resolved(now, new_constants)
+                yield key, _change(label, was, now)
 
 
-def _change(
-    label: str,
-    was: ast.expr,
-    old_constants: dict[str, ast.expr],
-    now: ast.expr,
-    new_constants: dict[str, ast.expr],
-) -> str:
-    if _larger(was, old_constants, now, new_constants):
+def _change(label: str, was: ast.expr, now: ast.expr) -> str:
+    if _larger(was, now):
         return f"{label}: {ast.unparse(was)} -> {ast.unparse(now)}"
     return ""
 
 
-def _constants(tree: ast.Module) -> dict[str, ast.expr]:
-    constants: dict[str, ast.expr] = {}
-    for node in tree.body:
-        match node:
+def _added_or_removed(
+    label: str, keyword: str, was: ast.expr | None, comparison: _Comparison
+) -> str:
+    if comparison.callee == "def":
+        return ""
+    if was is not None:
+        return f"{label}: {ast.unparse(was)} -> default"
+    now = comparison.tolerances.get(keyword)
+    default = LIBRARY_DEFAULTS.get(comparison.callee, {}).get(keyword, 0.0)
+    if now is None or not _larger(ast.Constant(default), now):
+        return ""
+    return f"{label}: default -> {ast.unparse(now)}"
+
+
+def _assignments(statements: Iterable[ast.AST]) -> dict[str, ast.expr]:
+    values: dict[str, ast.expr] = {}
+    for statement in statements:
+        match statement:
             case ast.Assign(targets=[ast.Name(id=name)], value=value):
-                constants[name] = value
+                values[name] = value
             case ast.AnnAssign(target=ast.Name(id=name), value=ast.expr() as value):
-                constants[name] = value
+                values[name] = value
             case _:
                 pass
-    return constants
+    return values
 
 
-def _factors(
-    expression: ast.expr, constants: dict[str, ast.expr]
-) -> tuple[float, list[str]]:
+def _resolved(expression: ast.expr, values: _Expressions) -> ast.expr:
+    """Replace the names in the arithmetic of an expression by their values."""
+    match expression:
+        case ast.Name(id=name) if name in values:
+            others = {key: value for key, value in values.items() if key != name}
+            return _resolved(values[name], others)
+        case ast.UnaryOp(op=sign, operand=operand):
+            return ast.UnaryOp(sign, _resolved(operand, values))
+        case ast.BinOp(left=left, op=sign, right=right):
+            return ast.BinOp(_resolved(left, values), sign, _resolved(right, values))
+        case ast.Call(func=ast.Name(id="max" | "min") as function, args=arguments):
+            resolved = [_resolved(argument, values) for argument in arguments]
+            return ast.Call(function, resolved, expression.keywords)
+        case _:
+            return expression
+
+
+def _value(expression: ast.expr, unknown: float) -> float:
+    """Evaluate an expression, every part known only at run time being ``unknown``."""
     match expression:
         case ast.Constant(value=int() | float() as number):
-            return float(number), []
-        case ast.Name(id=name) if name in constants:
-            others = {key: value for key, value in constants.items() if key != name}
-            return _factors(constants[name], others)
-        case ast.BinOp(left=left, op=ast.Mult() | ast.Div() as operator, right=right):
-            number, symbols = _factors(left, constants)
-            other, more = _factors(right, constants)
-            if isinstance(operator, ast.Mult):
-                return number * other, sorted(symbols + more)
-            if other != 0:
-                return number / other, sorted(symbols + [f"/{term}" for term in more])
+            return float(number)
+        case ast.UnaryOp(op=ast.USub(), operand=operand):
+            return -_value(operand, unknown)
+        case ast.BinOp(left=left, op=sign, right=right) if type(sign) in OPERATORS:
+            first, second = _value(left, unknown), _value(right, unknown)
+            try:
+                return OPERATORS[type(sign)](first, second)
+            except ArithmeticError:
+                return math.inf
+        case ast.Call(
+            func=ast.Name(id="max" | "min" as name), args=[_, _, *_] as terms
+        ):
+            values = [_value(term, unknown) for term in terms]
+            return max(values) if name == "max" else min(values)
         case _:
-            pass
-    return 1.0, [ast.dump(expression)]
+            return unknown
 
 
-def _larger(
-    was: ast.expr,
-    old_constants: dict[str, ast.expr],
-    now: ast.expr,
-    new_constants: dict[str, ast.expr],
-) -> bool:
-    old_number, old_symbols = _factors(was, old_constants)
-    new_number, new_symbols = _factors(now, new_constants)
-    if new_number == 0:
-        return False
-    return new_symbols != old_symbols or new_number > old_number
+def _larger(was: ast.expr, now: ast.expr) -> bool:
+    """Say whether a tolerance grows for some value of its unknown parts."""
+    return any(
+        _value(now, unknown) > (1 + ROUNDING) * _value(was, unknown)
+        for unknown in UNKNOWN_VALUES
+    )
 
 
-def _scoped(node: ast.AST, scope: str) -> Iterator[tuple[str, ast.AST]]:
+def _scoped(
+    node: ast.AST, scope: str, function: ast.FunctionDef | None
+) -> Iterator[tuple[str, ast.FunctionDef | None, ast.AST]]:
     for child in ast.iter_child_nodes(node):
-        inner = scope
+        inner, enclosing = scope, function
         if isinstance(child, ast.FunctionDef | ast.ClassDef):
             inner = f"{scope}.{child.name}" if scope else child.name
-        yield inner, child
-        yield from _scoped(child, inner)
+        if isinstance(child, ast.FunctionDef):
+            enclosing = child
+        yield inner, enclosing, child
+        yield from _scoped(child, inner, enclosing)
 
 
 def _defaults(function: ast.FunctionDef) -> dict[str, ast.expr]:
@@ -212,35 +260,52 @@ def _callee(function: ast.expr) -> str:
             return ast.dump(function)
 
 
+def _local_values(function: ast.FunctionDef | None, line: int) -> dict[str, ast.expr]:
+    """Return the last value given to each name of a function before a line."""
+    if function is None:
+        return {}
+    statements = [node for node in ast.walk(function) if isinstance(node, ast.stmt)]
+    earlier = [node for node in statements if node.lineno < line]
+    earlier.sort(key=lambda node: node.lineno)
+    return _defaults(function) | _assignments(earlier)
+
+
 def _comparisons(tree: ast.Module) -> list[_Comparison]:
+    """Return each call and helper, only the tolerance constants left as names."""
     functions = {
         node.name: _defaults(node)
         for node in tree.body
         if isinstance(node, ast.FunctionDef)
     }
+    others = {
+        name: value
+        for name, value in _assignments(tree.body).items()
+        if not CONSTANT.search(name)
+    }
     comparisons: list[_Comparison] = []
-    for scope, node in _scoped(tree, ""):
+    for scope, function, node in _scoped(tree, "", None):
         if isinstance(node, ast.FunctionDef):
-            comparisons.append((scope, "def", "", _defaults(node), {}))
+            comparisons.append(_Comparison(scope, "def", "", _defaults(node), {}))
         elif isinstance(node, ast.Call):
-            explicit = {
-                keyword.arg: keyword.value
-                for keyword in node.keywords
-                if keyword.arg in KEYWORDS
+            explicit = [kw for kw in node.keywords if kw.arg in KEYWORDS]
+            values = others | _local_values(function, node.lineno) if explicit else {}
+            tolerances = {
+                keyword.arg: _resolved(keyword.value, values)
+                for keyword in explicit
+                if keyword.arg is not None
             }
             name = node.func.id if isinstance(node.func, ast.Name) else ""
-            others = [kw for kw in node.keywords if kw.arg not in KEYWORDS]
-            shape = ast.dump(ast.Call(node.func, node.args, others))
-            callee = _callee(node.func)
-            defaults = functions.get(name, {})
-            comparisons.append((scope, callee, shape, explicit, defaults))
+            rest = [kw for kw in node.keywords if kw.arg not in KEYWORDS]
+            shape = ast.dump(ast.Call(node.func, node.args, rest))
+            callee, defaults = _callee(node.func), functions.get(name, {})
+            comparisons.append(_Comparison(scope, callee, shape, tolerances, defaults))
     return comparisons
 
 
 def _identical(first: _Comparison, second: _Comparison) -> bool:
-    return first[2] == second[2] and {
-        key: ast.dump(value) for key, value in first[3].items()
-    } == {key: ast.dump(value) for key, value in second[3].items()}
+    return first.shape == second.shape and {
+        key: ast.dump(value) for key, value in first.tolerances.items()
+    } == {key: ast.dump(value) for key, value in second.tolerances.items()}
 
 
 def _pairs(
@@ -248,16 +313,18 @@ def _pairs(
 ) -> Iterator[tuple[_Comparison, _Comparison]]:
     passes: tuple[Callable[[_Comparison, _Comparison], bool], ...] = (
         _identical,
-        lambda first, second: first[1:3] == second[1:3],
-        lambda first, second: (
-            first[1] == second[1] and first[3].keys() == second[3].keys()
-        ),
-        lambda first, second: first[1] == second[1],
+        lambda first, second: first.shape == second.shape,
+        lambda first, second: first.tolerances.keys() == second.tolerances.keys(),
+        lambda _first, _second: True,
     )
     for alike in passes:
         for second in list(new):
             for first in old:
-                if first[0] == second[0] and alike(first, second):
+                if (
+                    first.scope == second.scope
+                    and first.callee == second.callee
+                    and alike(first, second)
+                ):
                     old.remove(first)
                     new.remove(second)
                     yield first, second
