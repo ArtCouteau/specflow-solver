@@ -1,6 +1,6 @@
 # Coding standards
 
-The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short).
+The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits below are checked by a hook on the commit message only.
 
 ## Design
 
@@ -35,6 +35,13 @@ The judgement rules and preferences a review checks. The mechanical rules are ch
 - A test compares with a benchmark, or checks the physics against a conservation law, a budget, an identity or a closed-form flow, or checks reproducibility: a resumed run, a seeded draw, an offline pass (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). An operation has no test of its own; a new term joins the physical checks it should satisfy. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
 - Tiers follow cost: `fast` on every commit, `full`, the whole suite, on every push, and `validation`, by hand on large meshes.
 - Extend an assertion before adding a test, and fold tests that check the same identity: a review counts the tests a branch adds and flags the redundant ones.
+
+## Commits
+
+- A commit that loosens a tolerance (a larger `rtol`, `atol`, `rel`, `abs`, `rel_tol` or `abs_tol`, or a larger tolerance or round-off constant of a test module) says why on a line `Tolerance: <reason>` of its message.
+- A commit that changes a benchmark in `data/` says why on a line `Benchmark: <reason>`.
+- The published references, `data/TGV_Re1250.dat` and `data/comte_bellot_corrsin.dat`, never change.
+- A hook on the commit message checks these lines; `uv run pre-commit install` installs it. It does not see a tolerance written directly inside a comparison, which the review covers.
 
 ## Docstrings
 
