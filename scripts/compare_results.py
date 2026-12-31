@@ -22,12 +22,18 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
+from specflow.integrators import Limit
 from specflow.outputs import Diagnostics, Outputs
 from specflow.simulation import Simulation
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 NOT_CASES = ("validation",)
-RESULT_PATHS = ("src", "cases", "uv.lock")
+LOCK_FILE = "uv.lock"
+RESULT_PATHS = ("src", "cases", LOCK_FILE)
+NEVER_MEASURED = (
+    "never measured: what a case computes after its run, and the a priori measures "
+    "of taylor_green_3d, which exist only on larger meshes"
+)
 DECLARATION = re.compile(r"Results: (?:(identical|round-off)|(changed), *\S.*?)\s*")
 SHORTENED_NAME = "shortened.h5"
 PERTURBATION = 2.2e-16
@@ -54,7 +60,7 @@ class ShortRun:
 
 @dataclass(frozen=True)
 class Difference:
-    """The largest absolute difference of a dataset, infinite if it is missing."""
+    """The largest absolute difference of a dataset, infinite between unlike ones."""
 
     dataset: str
     distance: float
@@ -104,9 +110,10 @@ def compare(before: Path, after: Path, noisy: Sequence[Path]) -> list[Difference
     perturbed = [_read_results(path) for path in noisy]
     differences: list[Difference] = []
     for name, value in reference.items():
+        distances = [_distance(value, results.get(name)) for results in perturbed]
         noise = max(
             PERTURBATION * _magnitude(value),
-            *(_distance(value, results.get(name)) for results in perturbed),
+            *(distance for distance in distances if math.isfinite(distance)),
             0.0,
         )
         distance = _distance(value, other.get(name))
@@ -162,7 +169,7 @@ def main() -> None:
         return
     if arguments.pre_push:
         _check_push()
-    else:
+    elif not _only_libraries_changed(_changed_paths(arguments.base, None)):
         _measure(arguments.base, None)
 
 
@@ -178,9 +185,12 @@ def _check_push() -> None:
     except ValueError as error:
         sys.exit(str(error))
     since = _git("rev-parse", "--short", base).strip()
-    if not _git("diff", "--name-only", base, head, "--", *RESULT_PATHS):
+    changed = _changed_paths(base, head)
+    if not changed:
         paths = ", ".join(RESULT_PATHS)
         print(f"no change to {paths} since {since}: results not measured")
+        return
+    if _only_libraries_changed(changed):
         return
     print(f"since {since}, declared {_word(declared)}", flush=True)
     measured = _measure(base, head)
@@ -197,6 +207,26 @@ def _check_push() -> None:
             f"passed: the measured effect, {_word(largest)}, is smaller than "
             f"the declared one, {_word(declared)}"
         )
+    affected = [
+        f"{case}: {_word(effect)}" for case, effect in measured.items() if effect
+    ]
+    if affected:
+        print("\n".join(["passed as declared, with results that change:", *affected]))
+
+
+def _changed_paths(base: str, head: str | None) -> list[str]:
+    """Return the changed paths that results depend on, up to the working tree."""
+    commits = [base] if head is None else [base, head]
+    return _git("diff", "--name-only", *commits, "--", *RESULT_PATHS).splitlines()
+
+
+def _only_libraries_changed(changed: Sequence[str]) -> bool:
+    """Say whether only library versions changed, and print that they are ignored."""
+    alone = [*changed] == [LOCK_FILE]
+    if LOCK_FILE in changed:
+        measured = ": results not measured" if alone else ""
+        print(f"{LOCK_FILE} differs, library versions are not compared{measured}")
+    return alone
 
 
 def _pushed_base(head: str) -> str | None:
@@ -216,6 +246,7 @@ def _pushed_base(head: str) -> str | None:
 
 def _measure(base: str, head: str | None) -> dict[str, Effect]:
     """Print the effect on each case from ``base`` to ``head`` or the working tree."""
+    print(NEVER_MEASURED, flush=True)
     with (
         tempfile.TemporaryDirectory() as temporary,
         _checked_out(base, Path(temporary) / "base") as before,
@@ -267,61 +298,77 @@ def _shorten_runs(duration: float, output: Path, noise_seed: int | None) -> None
         outputs: Outputs,
         start: float = 0.0,
     ) -> NoReturn:
-        end = min(end, start + duration)
+        short_end = min(end, start + duration)
         diagnostics = [
-            replace(requested, interval=end)
+            replace(requested, interval=short_end)
             for requested in outputs.outputs
             if isinstance(requested, Diagnostics)
         ]
         if noise_seed is not None:
-            _perturb_steps(self, noise_seed)
-        limiter_values = _record_limiters(self)
+            generator = torch.Generator().manual_seed(noise_seed)
+            initial = _perturbed(initial, generator)
+            _perturb_steps(self, generator)
+        limits = _record_limits(self)
         final = run(
             self,
             initial,
-            end,
+            short_end,
             Outputs(outputs.path, outputs.run_info, diagnostics),
             start,
         )
         with h5py.File(output / SHORTENED_NAME, "w-") as file:
+            file["start"], file["end"] = float(start), float(end)
+            for position, requested in enumerate(outputs.outputs):
+                file[f"outputs/{position}/type"] = type(requested).__name__
+                file[f"outputs/{position}/interval"] = float(requested.interval)
             for variable in self.state.variables:
                 file[f"state/{variable}"] = final[variable].numpy()
-            for name, values in limiter_values.items():
-                file[f"limiters/{name}"] = np.array(values)
+            for name, recorded in limits.items():
+                file[f"limiters/{name}/value"] = [each.value for each in recorded]
+                file[f"limiters/{name}/max_time_step"] = [
+                    each.max_time_step for each in recorded
+                ]
         sys.exit()
 
     Simulation.run = shortened
 
 
-def _perturb_steps(simulation: Simulation, seed: int) -> None:
+def _perturb_steps(simulation: Simulation, generator: torch.Generator) -> None:
     step = simulation.integrator.step
-    generator = torch.Generator().manual_seed(seed)
 
     def perturbed(
         values: Mapping[str, torch.Tensor], time_step: float, time: float
     ) -> dict[str, torch.Tensor]:
         stepped = step(values, time_step, time)
-        for variable in simulation.state.variables:
-            value = stepped[variable]
-            noise = torch.randn(value.shape, generator=generator, dtype=torch.float64)
-            stepped[variable] = value * (1 + PERTURBATION * noise)
-        return stepped
+        variables = {name: stepped[name] for name in simulation.state.variables}
+        return stepped | _perturbed(variables, generator)
 
     simulation.integrator.step = perturbed
 
 
-def _record_limiters(simulation: Simulation) -> dict[str, list[float]]:
-    """Return the value of each limiter by name, filled at every step of the run."""
+def _perturbed(
+    variables: Mapping[str, torch.Tensor], generator: torch.Generator
+) -> dict[str, torch.Tensor]:
+    """Return the variables, each value multiplied by its own round-off."""
+    perturbed: dict[str, torch.Tensor] = {}
+    for name, value in variables.items():
+        noise = torch.randn(value.shape, generator=generator, dtype=torch.float64)
+        perturbed[name] = value * (1 + PERTURBATION * noise)
+    return perturbed
+
+
+def _record_limits(simulation: Simulation) -> dict[str, list[Limit]]:
+    """Return the limits of each limiter by name, filled at every step of the run."""
     integrator = simulation.integrator
     propose = integrator.propose_time_step
-    recorded: dict[str, list[float]] = {
+    recorded: dict[str, list[Limit]] = {
         limiter.name: [] for limiter in integrator.limiters
     }
 
     def recording(values: Mapping[str, torch.Tensor]) -> float:
         proposed = propose(values)
         for name, limit in integrator.limits.items():
-            recorded[name].append(limit.value)
+            recorded[name].append(limit)
         return proposed
 
     integrator.propose_time_step = recording
@@ -357,8 +404,12 @@ def _compare_case(
     if case not in _cases(after):
         return Effect.CHANGED, "changed, missing case"
     old, new = outputs / f"{case}_before", outputs / f"{case}_after"
-    run_shortened(short_run, before, old, None)
     run_shortened(short_run, after, new, None)
+    try:
+        run_shortened(short_run, before, old, None)
+    except RuntimeError as error:
+        reason = str(error).strip().splitlines()[-1]
+        return Effect.CHANGED, f"changed, could not be compared: {reason}"
     differences = compare(old, new, [])
     if any(difference.effect for difference in differences):
         noisy = [outputs / f"{case}_noise_{seed}" for seed in NOISE_SEEDS]
@@ -377,7 +428,7 @@ def _describe(differences: Sequence[Difference]) -> str:
     if worst.effect is Effect.IDENTICAL:
         return effect
     if math.isinf(worst.distance):
-        return f"{effect}, {worst.dataset} is missing or of another shape or type"
+        return f"{effect}, {worst.dataset} is missing or of another shape, type or text"
     return f"{effect}, {worst.dataset} by {_noise_ratio(worst):.3g} times its noise"
 
 
@@ -394,7 +445,7 @@ def _noise_ratio(difference: Difference) -> float:
 
 
 def _read_results(directory: Path) -> dict[str, npt.NDArray[Any]]:
-    """Return the datasets and group attributes of a run, the commit left out."""
+    """Return the datasets and attributes of a run, the commit left out."""
     results: dict[str, npt.NDArray[Any]] = {}
     for path in sorted(directory.rglob("*.h5")):
         with h5py.File(path, "r") as file:
@@ -405,18 +456,29 @@ def _read_results(directory: Path) -> dict[str, npt.NDArray[Any]]:
 
 
 def _read_group(group: h5py.Group) -> dict[str, npt.NDArray[Any]]:
-    path = (group.name or "").rstrip("/")
-    entries: dict[str, npt.NDArray[Any]] = {
-        f"{path}/{name}": np.asarray(value)
-        for name, value in group.attrs.items()
-        if name != "commit"
-    }
+    entries = _read_attributes(group)
     for name, child in group.items():
         if isinstance(child, h5py.Group):
             entries |= _read_group(child)
         elif isinstance(child, h5py.Dataset) and name != "commit":
-            entries[f"{path}/{name}"] = np.asarray(child[()])
+            entries[str(child.name)] = _as_array(child[()])
+            entries |= _read_attributes(child)
     return entries
+
+
+def _read_attributes(item: h5py.Group | h5py.Dataset) -> dict[str, npt.NDArray[Any]]:
+    path = (item.name or "").rstrip("/")
+    return {
+        f"{path}/{name}": _as_array(value)
+        for name, value in item.attrs.items()
+        if name != "commit"
+    }
+
+
+def _as_array(value: object) -> npt.NDArray[Any]:
+    """Return a stored value as an array, its texts held by value."""
+    array = np.asarray(value)
+    return array.astype(str) if array.dtype == object else array
 
 
 def _is_number(value: npt.NDArray[Any]) -> bool:
@@ -440,9 +502,9 @@ def _distance(value: npt.NDArray[Any], other: npt.NDArray[Any] | None) -> float:
     """Return the largest absolute difference, infinite between unlike datasets."""
     if _identical(value, other):
         return 0.0
-    if other is None or value.shape != other.shape:
+    if other is None or value.shape != other.shape or value.dtype != other.dtype:
         return math.inf
-    if not (_is_number(value) and _is_number(other)):
+    if not _is_number(value):
         return math.inf
     return _magnitude(value.astype(np.complex128) - other.astype(np.complex128))
 
