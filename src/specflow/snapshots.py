@@ -1,6 +1,5 @@
 """The snapshots of a run: their folders, their loading and the offline pass."""
 
-from specflow.logs import logger
 import re
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping
@@ -11,6 +10,7 @@ import torch
 
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
+from specflow.logs import logger
 from specflow.mesh import Mesh
 from specflow.physics.stochastic import (
     StochasticProcess,

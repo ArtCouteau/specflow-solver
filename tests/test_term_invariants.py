@@ -7,7 +7,7 @@ from typing import override
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Capture, Operation
+from specflow.graph.expressions import Capture, Expression, Operation
 from specflow.graph.plan import evaluate
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh

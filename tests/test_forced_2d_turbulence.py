@@ -1,8 +1,7 @@
 from pathlib import Path
 
-import torch
-
 import forced_2d_turbulence_benchmark
+import torch
 from forced_2d_turbulence_benchmark import BENCHMARK, DRAG, END, LENGTH, POINTS
 from output_files import read_columns
 

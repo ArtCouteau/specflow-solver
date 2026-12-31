@@ -8,8 +8,8 @@ import torch
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.spectral import Project
 from specflow.numerics.shells import ShellBroadcast, ShellWavenumbers
+from specflow.numerics.spectral import Project
 from specflow.physics.spectra import EnergySpectrum
 
 

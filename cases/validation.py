@@ -21,12 +21,12 @@ from specflow.processing.export import (
     add_to_export,
     dataset_attributes,
 )
+from specflow.processing.statistics import read_window_statistic
 from specflow.processing.time_series import (
     LANDING_TOLERANCE,
     TIME_SERIES,
     read_column,
 )
-from specflow.processing.statistics import read_window_statistic
 from specflow.run_info import INFO_NAME, MESH_GROUP
 
 HERE = Path(__file__).resolve().parent
@@ -256,7 +256,7 @@ def a_priori_measures(output: Path) -> dict[str, npt.NDArray[np.float64]]:
     with h5py.File(output / INFO_NAME, "r") as info:
         length = float(np.asarray(info[MESH_GROUP].attrs["length"], dtype=np.float64))
     with h5py.File(output / f"{TIME_SERIES}.h5", "r") as series:
-        matches = (A_PRIORI_NAME.fullmatch(str(name)) for name in series.keys())
+        matches = (A_PRIORI_NAME.fullmatch(str(name)) for name in series)
         meshes = sorted(int(match[1]) for match in matches if match)
         moments = {
             les_points: {

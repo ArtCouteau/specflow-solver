@@ -8,10 +8,10 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.elementwise import Absolute
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
+from specflow.numerics.elementwise import Absolute
 from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
+from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
 from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,

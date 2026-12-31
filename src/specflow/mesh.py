@@ -9,6 +9,7 @@ import torch
 from specflow.numerics.decomposition import Decomposition, SerialDecomposition
 
 COMPLEX_DTYPES = {torch.float32: torch.complex64, torch.float64: torch.complex128}
+CPU = torch.device("cpu")
 
 
 def integer_wavenumbers(
@@ -51,7 +52,7 @@ class Mesh:
         *,
         decomposition: Callable[[int, int], Decomposition] = SerialDecomposition,
         dtype: torch.dtype = torch.float64,
-        device: torch.device = torch.device("cpu"),
+        device: torch.device = CPU,
     ) -> None:
         Mesh._validate(points, length, dimension, dtype)
         split = decomposition(points, dimension)
