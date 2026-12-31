@@ -21,11 +21,11 @@ class RK4(Integrator):
     ) -> dict[str, Expression]:
         half_step = 0.5 * time_step
         k1 = {e.variable: e.tendency(state, time) for e in equations}
-        shifted = self._shifted(state, k1, half_step)
+        shifted = _shifted(state, k1, half_step)
         k2 = {e.variable: e.tendency(shifted, time + half_step) for e in equations}
-        shifted = self._shifted(state, k2, half_step)
+        shifted = _shifted(state, k2, half_step)
         k3 = {e.variable: e.tendency(shifted, time + half_step) for e in equations}
-        shifted = self._shifted(state, k3, time_step)
+        shifted = _shifted(state, k3, time_step)
         k4 = {e.variable: e.tendency(shifted, time + time_step) for e in equations}
         return {
             v: total(
@@ -39,14 +39,6 @@ class RK4(Integrator):
             )
             for v, u in state.items()
         }
-
-    @staticmethod
-    def _shifted(
-        state: Mapping[str, Expression],
-        slope: Mapping[str, Expression],
-        step: Expression,
-    ) -> dict[str, Expression]:
-        return {v: u + step * slope[v] for v, u in state.items()}
 
 
 class IFRK4(Integrator):
@@ -82,3 +74,11 @@ class IFRK4(Integrator):
             )
             for v, u in state.items()
         }
+
+
+def _shifted(
+    state: Mapping[str, Expression],
+    slope: Mapping[str, Expression],
+    step: Expression,
+) -> dict[str, Expression]:
+    return {v: u + step * slope[v] for v, u in state.items()}

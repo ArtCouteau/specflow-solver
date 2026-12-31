@@ -1,12 +1,12 @@
 # Coding standards
 
-The judgement rules a review enforces. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short).
+The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short).
 
 ## Design
 
-- Explicit dependencies through constructors; no global context. The `specflow` logger (`specflow.logs.logger`) is the only accepted global and the only logger: no module or case keeps one of its own. The library configures it only when asked (`specflow.logs.configure_logging`) and adds no handler on import.
-- What the primitive operations can express is a Composite of them, never a public helper function on tensors.
-- A private helper serving one class is a private (static) method of that class; a helper shared by several classes stays a module-level private function.
+- Prefer explicit dependencies through constructors, because a global context hides them (`docs/adr/0015-cases-are-self-contained-scripts.md`). The `specflow` logger (`specflow.logs.logger`) is the only accepted global and the only logger: no module or case keeps one of its own. In the library, prefer configuring it only when asked (`specflow.logs.configure_logging`) and adding no handler on import, because an application that embeds specflow then keeps control of its logging.
+- For what the primitive operations can express, prefer a Composite of them over a public helper function on tensors, because a plan then computes an intermediate built twice once, and online and offline diagnostics share one definition (`docs/adr/0006-every-computation-is-an-expression-graph.md`).
+- A helper that does not need `self` is a private module function placed below the classes, never a private static method.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s), never a `typing.Protocol`, so a missing method fails at instantiation and `isinstance` needs no `runtime_checkable`; an implementation inherits its base explicitly and marks its methods `@override`.
 - An optional capability is its own abstract class, checked with `isinstance`, rather than a method that returns `None` where the capability is absent.
 - A composite takes the spectral variable when it differentiates or reduces it, and otherwise the physical field it is a pointwise function of, such as `DissipationPhysical(strain_rate_tensor_physical)` or `KineticEnergy(velocity_spectral)`.
