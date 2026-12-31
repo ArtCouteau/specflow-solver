@@ -49,9 +49,13 @@ class _Comparison:
     defaults: _Expressions
 
 
-def loosened(before: str, after: str) -> list[str]:
-    """Describe each tolerance of a test module ``after`` does not keep as tight."""
-    return _loosened([before], after)
+def loosened(befores: Sequence[str], after: str) -> list[str]:
+    """Describe each tolerance ``after`` loosens against every one of ``befores``."""
+    found: dict[tuple[str, str], list[str]] = {}
+    for before in befores:
+        for key, change in _changes(ast.parse(before), ast.parse(after)):
+            found.setdefault(key, []).append(change)
+    return sorted({changes[0] for changes in found.values() if all(changes)})
 
 
 def check_message(message: str, staged: Sequence[Path]) -> list[str]:
@@ -78,7 +82,7 @@ def check_message(message: str, staged: Sequence[Path]) -> list[str]:
 
 def _git(*arguments: str) -> str:
     return subprocess.run(
-        ["git", *arguments], check=True, capture_output=True, encoding="utf-8"
+        ["git", *arguments], check=True, capture_output=True, text=True
     ).stdout
 
 
@@ -107,15 +111,7 @@ def _staged_loosenings(path: Path, parents: Sequence[str]) -> list[str]:
         return []
     held = [_blob(parent, path) for parent in parents]
     befores = [_git("show", blob) for blob in held if blob is not None]
-    return _loosened(befores, _git("show", staged))
-
-
-def _loosened(befores: Sequence[str], after: str) -> list[str]:
-    found: dict[tuple[str, str], list[str]] = {}
-    for before in befores:
-        for key, change in _changes(ast.parse(before), ast.parse(after)):
-            found.setdefault(key, []).append(change)
-    return sorted({changes[0] for changes in found.values() if all(changes)})
+    return loosened(befores, _git("show", staged))
 
 
 def _changes(old: ast.Module, new: ast.Module) -> Iterator[tuple[tuple[str, str], str]]:
@@ -216,7 +212,7 @@ def _value(expression: ast.expr, unknown: float) -> float:
 
 
 def _larger(was: ast.expr, now: ast.expr) -> bool:
-    """Say whether a tolerance grows for some value of its unknown parts."""
+    """Return whether a tolerance grows for some value of its unknown parts."""
     return any(
         _value(now, unknown) > (1 + ROUNDING) * _value(was, unknown)
         for unknown in UNKNOWN_VALUES

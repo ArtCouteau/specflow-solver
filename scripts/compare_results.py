@@ -192,7 +192,7 @@ def _changed_paths(base: str, head: str | None) -> list[str]:
 
 
 def _only_libraries_changed(changed: list[str]) -> bool:
-    """Say whether only library versions changed, and print that they are ignored."""
+    """Return whether only library versions changed, and print that they are ignored."""
     alone = changed == [LOCK_FILE]
     if LOCK_FILE in changed:
         measured = ": results not measured" if alone else ""
