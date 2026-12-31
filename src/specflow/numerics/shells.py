@@ -98,15 +98,6 @@ WAVENUMBER = Coordinate("wavenumber", r"$\kappa$", ShellWavenumbers())
 
 
 @dataclass(frozen=True)
-class ShellCounts(Operation):
-    """The number of modes in each shell, over the full set of wavenumbers."""
-
-    @override
-    def compute(self, mesh: Mesh) -> torch.Tensor:
-        return _counts(mesh)
-
-
-@dataclass(frozen=True)
 class ShellBroadcast(Operation):
     r"""The spectrum broadcast to its modes: $B(\kappa_m)$ at each mode of shell $m$."""
 
@@ -165,9 +156,3 @@ def _centres(mesh: Mesh) -> torch.Tensor:
     count = round(math.sqrt(mesh.dimension) * mesh.points / 2) + 1
     centres = torch.arange(count, dtype=mesh.dtype, device=mesh.device)
     return centres.mul_(_width(mesh))
-
-
-def _counts(mesh: Mesh) -> torch.Tensor:
-    """Return the number of modes in each shell, over all the wavenumbers."""
-    modes = mesh.parseval_weights.to(torch.int64)
-    return mesh.decomposition.binned_sum(modes, _indices(mesh), len(_centres(mesh)))
