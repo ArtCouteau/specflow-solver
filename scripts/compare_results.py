@@ -1,15 +1,16 @@
-"""State the effect of the working tree on the results of every case since a commit."""
+"""State the effect of the working tree or of pushed commits on every case's results."""
 
 import argparse
 import math
 import os
+import re
 import runpy
 import subprocess
 import sys
 import tempfile
 from collections.abc import Generator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from enum import IntEnum
 from functools import partial
@@ -26,6 +27,8 @@ from specflow.simulation import Simulation
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 NOT_CASES = ("validation",)
+RESULT_PATHS = ("src", "cases", "uv.lock")
+DECLARATION = re.compile(r"Results: (?:(identical|round-off)|(changed), *\S.*?)\s*")
 SHORTENED_NAME = "shortened.h5"
 PERTURBATION = 2.2e-16
 NOISE_SEEDS = (1, 2)
@@ -117,11 +120,36 @@ def compare(before: Path, after: Path, noisy: Sequence[Path]) -> list[Difference
     return differences
 
 
+def declared_effect(base: str, head: str) -> Effect:
+    """Return the largest effect declared by the commits of ``head`` not in ``base``."""
+    log = _git("log", "-z", "--format=%h%n%B", f"{base}..{head}")
+    declared = [Effect.IDENTICAL]
+    for entry in filter(None, log.split("\0")):
+        commit, _, message = entry.partition("\n")
+        for line in message.splitlines():
+            if not line.startswith("Results:"):
+                continue
+            match = DECLARATION.fullmatch(line)
+            if match is None:
+                raise ValueError(
+                    f"commit {commit}: '{line}' is not 'Results: identical', "
+                    "'Results: round-off' or 'Results: changed, <reason>'"
+                )
+            word = match[1] or match[2]
+            declared.append(Effect[word.upper().replace("-", "_")])
+    return max(declared)
+
+
 def main() -> None:
     """Print the effect on each case, or run the single shortened case asked for."""
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--base", help="the commit to compare the working tree with")
+    mode.add_argument(
+        "--pre-push",
+        action="store_true",
+        help="fail if the pushed commits change results more than they declare",
+    )
     mode.add_argument("--short-run", nargs=5, help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     if arguments.short_run is not None:
@@ -132,22 +160,88 @@ def main() -> None:
             int(seed) if seed else None,
         )
         return
-    unknown = _cases(REPOSITORY) - {short_run.case for short_run in SHORT_RUNS}
-    if unknown:
-        sys.exit(f"no shortened run in SHORT_RUNS for {', '.join(sorted(unknown))}")
+    if arguments.pre_push:
+        _check_push()
+    else:
+        _measure(arguments.base, None)
+
+
+def _check_push() -> None:
+    """Compare the effect of the range given by pre-commit with its declarations."""
+    head = os.environ.get("PRE_COMMIT_TO_REF")
+    base = None if head is None else _pushed_base(head)
+    if head is None or base is None:
+        print("no commit of the remote to compare with: results not measured")
+        return
+    try:
+        declared = declared_effect(base, head)
+    except ValueError as error:
+        sys.exit(str(error))
+    since = _git("rev-parse", "--short", base).strip()
+    if not _git("diff", "--name-only", base, head, "--", *RESULT_PATHS):
+        paths = ", ".join(RESULT_PATHS)
+        print(f"no change to {paths} since {since}: results not measured")
+        return
+    print(f"since {since}, declared {_word(declared)}", flush=True)
+    measured = _measure(base, head)
+    larger = [
+        f"{case}: measured {_word(effect)}, declared {_word(declared)}"
+        for case, effect in measured.items()
+        if effect > declared
+    ]
+    if larger:
+        sys.exit("\n".join(["results change more than declared:", *larger]))
+    largest = max(measured.values())
+    if largest < declared:
+        print(
+            f"passed: the measured effect, {_word(largest)}, is smaller than "
+            f"the declared one, {_word(declared)}"
+        )
+
+
+def _pushed_base(head: str) -> str | None:
+    """Return the remote's commit of the branch, else the closest one on the remote."""
+    remote = os.environ["PRE_COMMIT_REMOTE_NAME"]
+    branch = os.environ["PRE_COMMIT_REMOTE_BRANCH"].removeprefix("refs/heads/")
+    if _git("for-each-ref", f"refs/remotes/{remote}/{branch}"):
+        return os.environ["PRE_COMMIT_FROM_REF"]
+    new = _git(
+        "rev-list", "--first-parent", head, "--not", f"--remotes={remote}"
+    ).split()
+    if not new:
+        return head
+    parents = _git("rev-list", "--parents", "--max-count=1", new[-1]).split()[1:]
+    return parents[0] if parents else None
+
+
+def _measure(base: str, head: str | None) -> dict[str, Effect]:
+    """Print the effect on each case from ``base`` to ``head`` or the working tree."""
     with (
         tempfile.TemporaryDirectory() as temporary,
-        _checked_out(arguments.base, Path(temporary) / "base") as base,
+        _checked_out(base, Path(temporary) / "base") as before,
+        (
+            nullcontext(REPOSITORY)
+            if head is None
+            else _checked_out(head, Path(temporary) / "head")
+        ) as after,
         ThreadPoolExecutor(os.cpu_count()) as pool,
     ):
-        lines = pool.map(
-            partial(_case_line, base=base, outputs=Path(temporary)), SHORT_RUNS
-        )
-        for line in lines:
-            print(line, flush=True)
         known = {short_run.case for short_run in SHORT_RUNS}
-        for case in sorted(_cases(base) - known):
+        unknown = _cases(after) - known
+        if unknown:
+            sys.exit(f"no shortened run in SHORT_RUNS for {', '.join(sorted(unknown))}")
+        compared = pool.map(
+            partial(_compare_case, before=before, after=after, outputs=Path(temporary)),
+            SHORT_RUNS,
+        )
+        effects: dict[str, Effect] = {}
+        for short_run, (effect, description) in zip(SHORT_RUNS, compared, strict=True):
+            effects[short_run.case] = effect
+            print(f"{short_run.case}: {description}", flush=True)
+        for case in sorted(_cases(before) - known):
+            effects[case] = Effect.CHANGED
             print(f"{case}: changed, missing case")
+    return effects
 
 
 def _run_case(short_run: ShortRun, output: Path, noise_seed: int | None) -> NoReturn:
@@ -244,39 +338,51 @@ def _checked_out(commit: str, tree: Path) -> Generator[Path]:
         subprocess.run([*git, "remove", "--force", str(tree)], check=True)
 
 
+def _git(*arguments: str) -> str:
+    command = ["git", "-C", str(REPOSITORY), *arguments]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
+
 def _cases(tree: Path) -> set[str]:
     return {path.stem for path in (tree / "cases").glob("*.py")} - {*NOT_CASES}
 
 
-def _case_line(short_run: ShortRun, base: Path, outputs: Path) -> str:
+def _compare_case(
+    short_run: ShortRun, before: Path, after: Path, outputs: Path
+) -> tuple[Effect, str]:
     """Run a case in both trees, with its noise if it differs, and state its effect."""
     case = short_run.case
-    if case not in _cases(base):
-        return f"{case}: new case, not compared"
-    if case not in _cases(REPOSITORY):
-        return f"{case}: changed, missing case"
-    before, after = outputs / f"{case}_before", outputs / f"{case}_after"
-    run_shortened(short_run, base, before, None)
-    run_shortened(short_run, REPOSITORY, after, None)
-    differences = compare(before, after, [])
+    if case not in _cases(before):
+        return Effect.IDENTICAL, "new case, not compared"
+    if case not in _cases(after):
+        return Effect.CHANGED, "changed, missing case"
+    old, new = outputs / f"{case}_before", outputs / f"{case}_after"
+    run_shortened(short_run, before, old, None)
+    run_shortened(short_run, after, new, None)
+    differences = compare(old, new, [])
     if any(difference.effect for difference in differences):
         noisy = [outputs / f"{case}_noise_{seed}" for seed in NOISE_SEEDS]
         for seed, path in zip(NOISE_SEEDS, noisy, strict=True):
-            run_shortened(short_run, base, path, seed)
-        differences = compare(before, after, noisy)
-    new = sorted(_read_results(after).keys() - _read_results(before).keys())
-    listed = f"; new: {', '.join(new)}" if new else ""
-    return f"{case}: {_describe(differences)}{listed}"
+            run_shortened(short_run, before, path, seed)
+        differences = compare(old, new, noisy)
+    added = sorted(_read_results(new).keys() - _read_results(old).keys())
+    listed = f"; new: {', '.join(added)}" if added else ""
+    effect = max(difference.effect for difference in differences)
+    return effect, f"{_describe(differences)}{listed}"
 
 
 def _describe(differences: Sequence[Difference]) -> str:
     worst = max(differences, key=lambda each: (each.effect, _noise_ratio(each)))
-    effect = worst.effect.name.lower().replace("_", "-")
+    effect = _word(worst.effect)
     if worst.effect is Effect.IDENTICAL:
         return effect
     if math.isinf(worst.distance):
         return f"{effect}, {worst.dataset} is missing or of another shape or type"
     return f"{effect}, {worst.dataset} by {_noise_ratio(worst):.3g} times its noise"
+
+
+def _word(effect: Effect) -> str:
+    return effect.name.lower().replace("_", "-")
 
 
 def _noise_ratio(difference: Difference) -> float:

@@ -60,3 +60,12 @@ repos:
         types: [python]
         pass_filenames: false
         stages: [pre-push]
+
+      - id: check-results
+        name: declared effect on results
+        entry: uv run python scripts/compare_results.py --pre-push
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true
+        stages: [pre-push]

@@ -36,6 +36,10 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 - Tiers follow cost: `fast` on every commit, `full`, the whole suite, on every push, and `validation`, by hand on large meshes.
 - Extend an assertion before adding a test, and fold tests that check the same identity: a review counts the tests a branch adds and flags the redundant ones.
 
+## Commit messages
+
+- A commit that changes results says so on a line of its own: `Results: identical`, `Results: round-off` or `Results: changed, <reason>`; without the line it declares `identical`. A push fails when a case changes more than the largest effect its commits declare; `scripts/compare_results.py --base <commit>` measures it beforehand.
+
 ## Docstrings
 
 - One sentence on one line, stating what the name and the signature cannot: no body and no Args, Returns or Raises sections, module docstrings included. Longer bodies drifted into commentary nobody kept true.
