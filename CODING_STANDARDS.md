@@ -32,7 +32,8 @@ The judgement rules a review enforces. The mechanical rules are checked by the h
 
 ## Tests
 
-- A test compares with a benchmark, or checks the physics against a conservation law, a budget, an identity or a closed-form flow (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). An operation has no test of its own; a new term joins the physical checks it should satisfy. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
+- A test compares with a benchmark, or checks the physics against a conservation law, a budget, an identity or a closed-form flow, or checks reproducibility: a resumed run, a seeded draw, an offline pass (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). An operation has no test of its own; a new term joins the physical checks it should satisfy. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
+- Tiers follow cost: `fast` on every commit, `full`, the whole suite, on every push, and `validation`, by hand on large meshes.
 - Extend an assertion before adding a test, and fold tests that check the same identity: a review counts the tests a branch adds and flags the redundant ones.
 
 ## Docstrings

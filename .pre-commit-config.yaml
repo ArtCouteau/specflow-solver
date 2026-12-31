@@ -46,9 +46,9 @@ repos:
         types_or: [python, markdown]
         pass_filenames: false
 
-      - id: pytest-quick
-        name: pytest quick tier
-        entry: uv run pytest -m quick -q
+      - id: pytest-fast
+        name: pytest fast tier
+        entry: uv run pytest -m fast -q
         language: system
         types: [python]
         pass_filenames: false
