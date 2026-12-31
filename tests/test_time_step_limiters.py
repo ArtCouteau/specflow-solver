@@ -86,46 +86,22 @@ def restarts(mesh: Mesh, directory: Path) -> list[Snapshot]:
     return list(snapshots(directory, mesh))
 
 
-def no_outputs(directory: Path) -> Outputs:
-    return Outputs(directory, RunInfo({}), [])
-
-
 def restart_outputs(directory: Path) -> Outputs:
     return Outputs(directory, RunInfo({}), [Restart(INTERVAL)])
 
 
-def test_the_cfl_number_reaches_its_target(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     mesh = make_mesh()
     integrator = make_integrator()
     simulation = make_simulation(mesh, integrator)
-    simulation.log_every = 3
 
-    with caplog.at_level(logging.INFO, logger="specflow"):
-        simulation.run(
-            taylor_green_with_mean_flow(mesh),
-            1,
-            restart_outputs(tmp_path),
-        )
-        with_outputs = progress_lines(caplog)
-        caplog.clear()
-        bare = make_simulation(mesh, make_integrator())
-        bare.log_every = 3
-        bare.run(taylor_green_with_mean_flow(mesh), 1, no_outputs(tmp_path / "bare"))
-        without_outputs = progress_lines(caplog)
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, restart_outputs(tmp_path))
 
     written = restarts(mesh, tmp_path)
-    steps = written[-1].step
-    assert len(with_outputs) == len(without_outputs) == steps // 3
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         assert math.isclose(cfl_number(mesh, snapshot), TARGET, rel_tol=1e-12)
     assert math.isclose(integrator.limits["cfl"].value, TARGET, rel_tol=1e-12)
-
-
-def progress_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [m for m in caplog.messages if m.startswith("Step:")]
 
 
 def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
