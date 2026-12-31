@@ -66,8 +66,10 @@ convention = "google"
 "tests/**" = ["D", "ARG"]
 
 [tool.pyright]
+venvPath = "."
+venv = ".venv"
 include = ["src", "tests", "cases", "scripts"]
-extraPaths = ["cases"]
+extraPaths = ["src", "cases"]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
 reportImplicitOverride = "error"
