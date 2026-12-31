@@ -30,7 +30,25 @@ module-name = "specflow"
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "N", "D", "B024", "B027", "TID251", "ARG", "C90"]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "N",
+    "D",
+    "UP",
+    "B",
+    "SIM",
+    "RUF",
+    "NPY",
+    "PERF",
+    "PT",
+    "PLC",
+    "TID251",
+    "ARG",
+    "C90",
+]
 ignore = ["D105", "D107"]
 
 [tool.ruff.lint.mccabe]

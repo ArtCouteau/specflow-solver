@@ -1,6 +1,5 @@
 """The time integration of a set of equations from an initial state."""
 
-from specflow.logs import duration, logger, table
 import math
 import sys
 import time as clock
@@ -15,6 +14,7 @@ from specflow.equation import Equation
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
+from specflow.logs import duration, logger, table
 from specflow.mesh import Mesh
 from specflow.outputs import Output, Outputs, OutputWriter, Restart
 from specflow.physics.stochastic import (

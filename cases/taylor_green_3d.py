@@ -21,13 +21,13 @@ from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 from specflow.numerics.spectral import Gradient, Project, SphericalMask
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
-from specflow.processing.export import export
 from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
 from specflow.physics.rheology import (
     ResidualDissipationPhysical,
     ResidualStressPhysical,
     SmagorinskyStressPhysical,
 )
+from specflow.processing.export import export
 from specflow.request_sets import (
     Requests,
     energetics,

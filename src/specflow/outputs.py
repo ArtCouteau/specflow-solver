@@ -1,6 +1,5 @@
 """The outputs of a simulation in one directory: its snapshots and gathered files."""
 
-from specflow.logs import logger
 import math
 import shutil
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -16,6 +15,7 @@ import torch
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan
 from specflow.graph.requests import Diagnostic, Request
+from specflow.logs import logger
 from specflow.mesh import Mesh
 from specflow.processing.export import dataset_attributes
 from specflow.run_info import (
@@ -39,7 +39,6 @@ from specflow.snapshots import (
     snapshot_paths,
     write_state,
 )
-
 
 type SavedProcesses = Mapping[str, Mapping[str, torch.Tensor]]
 

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from specflow.logs import logger
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, override
 
 import torch
 
 from specflow.graph.expressions import Argument
+from specflow.logs import logger
 
 if TYPE_CHECKING:
     from specflow.mesh import Mesh

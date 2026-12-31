@@ -1,6 +1,5 @@
 """The plans that evaluate expressions: nodes ordered, merged and run in one pass."""
 
-from specflow.logs import logger, table
 import logging
 import time
 from collections import Counter
@@ -30,6 +29,7 @@ from specflow.graph.lowering import (
     flat,
     parameters,
 )
+from specflow.logs import logger, table
 from specflow.mesh import Mesh
 
 PLAIN_TYPES = (bool, int, float, complex, str, tuple, type(None))
@@ -286,7 +286,9 @@ class Plan:
             value.dim() <= tensor.dim()
             and all(
                 size in (1, own)
-                for size, own in zip(reversed(value.shape), reversed(tensor.shape))
+                for size, own in zip(
+                    reversed(value.shape), reversed(tensor.shape), strict=False
+                )
             )
             for value in values
         )

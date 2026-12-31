@@ -7,6 +7,10 @@ import pytest
 import torch
 
 from specflow.equation import Equation
+from specflow.graph.expressions import Argument, Capture, Constant
+from specflow.graph.plan import evaluate
+from specflow.graph.requests import Request, component_coordinate
+from specflow.graph.state import State
 from specflow.integrators import (
     IFRK4,
     LANDING_TOLERANCE,
@@ -20,15 +24,11 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import histogram
 from specflow.numerics.spectral import Project, SphericalMask, ToPhysical
 from specflow.outputs import Diagnostics, Outputs, Restart, gather
-from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
-from specflow.graph.expressions import Argument, Capture, Constant
-from specflow.graph.plan import evaluate
-from specflow.graph.requests import Request, component_coordinate
-from specflow.graph.state import State
 from specflow.physics.kinematics import CFLNumber, StrainRateTensorPhysical
 from specflow.physics.rheology import CarreauViscosityPhysical
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import Snapshot, snapshot_paths, snapshots
 from specflow.terms import (
@@ -170,7 +170,9 @@ def test_each_output_lands_on_the_multiples_of_its_interval(
         "energies": ["kinetic_energy", "velocity_counts"],
         "enstrophies": ["enstrophy"],
     }
-    for (name, paths), interval, rows in zip(files.items(), INTERVALS, (11, 7)):
+    for (name, paths), interval, rows in zip(
+        files.items(), INTERVALS, (11, 7), strict=True
+    ):
         gather(tmp_path, f"{name}.h5", paths)
         times = read_dataset(tmp_path / f"{name}.h5", "time")
         expected = torch.arange(len(times), dtype=torch.float64) * interval

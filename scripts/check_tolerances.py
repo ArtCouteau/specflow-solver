@@ -52,14 +52,18 @@ def check_message(message: str, staged: Sequence[Path]) -> list[str]:
         elif path.is_relative_to(DATA):
             if not BENCHMARK_REASON.search(message) and _changed(path):
                 refusals.append(f"{path}: needs a line `Benchmark: <reason>`")
-        elif path.is_relative_to(TESTS) and path.suffix == ".py":
-            if not TOLERANCE_REASON.search(message) and _changed(path):
-                before = _read(f"HEAD:{path.as_posix()}")
-                after = _read(f":{path.as_posix()}")
-                refusals.extend(
-                    f"{path}: {change}, needs a line `Tolerance: <reason>`"
-                    for change in loosened(before, after)
-                )
+        elif (
+            path.is_relative_to(TESTS)
+            and path.suffix == ".py"
+            and not TOLERANCE_REASON.search(message)
+            and _changed(path)
+        ):
+            before = _read(f"HEAD:{path.as_posix()}")
+            after = _read(f":{path.as_posix()}")
+            refusals.extend(
+                f"{path}: {change}, needs a line `Tolerance: <reason>`"
+                for change in loosened(before, after)
+            )
     return refusals
 
 
