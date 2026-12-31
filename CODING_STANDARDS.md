@@ -8,8 +8,8 @@ The judgement rules and preferences a review checks. The mechanical rules are ch
 - For what the primitive operations can express, prefer a Composite of them over a public helper function on tensors, because a plan then computes an intermediate built twice once, and online and offline diagnostics share one definition (`docs/adr/0006-every-computation-is-an-expression-graph.md`).
 - A helper that does not need `self` is a private module function placed below the classes, never a private static method.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s), never a `typing.Protocol`, so a missing method fails at instantiation and `isinstance` needs no `runtime_checkable`; an implementation inherits its base explicitly and marks its methods `@override`.
-- An optional capability is its own abstract class, checked with `isinstance`, rather than a method that returns `None` where the capability is absent.
-- A composite takes the spectral variable when it differentiates or reduces it, and otherwise the physical field it is a pointwise function of, such as `DissipationPhysical(strain_rate_tensor_physical)` or `KineticEnergy(velocity_spectral)`.
+- For an optional capability, prefer its own abstract class, checked with `isinstance`, over a method that returns `None` where the capability is absent, because a class then shows what it can do and no caller has to handle `None`.
+- In a composite, prefer taking the spectral variable when it differentiates or reduces it, as `KineticEnergy(velocity_spectral)`, and otherwise the physical field it is a pointwise function of, as `DissipationPhysical(strain_rate_tensor_physical)`, because derivatives and Parseval sums are exact in spectral space while pointwise products belong in physical space, so no transform is repeated.
 
 ## Names
 
@@ -38,12 +38,14 @@ The judgement rules and preferences a review checks. The mechanical rules are ch
 
 ## Commits
 
-- A commit that loosens a tolerance (a larger `rtol`, `atol`, `rel`, `abs`, `rel_tol` or `abs_tol`, one removed from a comparison that stays, or a larger tolerance or round-off constant of a test module) says why on a line `Tolerance: <reason>` of its message.
-- A commit that changes a benchmark in `data/` says why on a line `Benchmark: <reason>`.
+- A commit that loosens a tolerance of a test module or of `cases/validation.py` (a larger `rtol`, `atol`, `rel`, `abs`, `rel_tol` or `abs_tol`, one removed from a comparison that stays or added above the library's default, or a larger constant named `TOLERANCE`, `ROUND_OFF`, `SLACK`, `STANDARD_ERRORS` or `MAX_ERROR`) says why on a line `Tolerance: <reason>` of its message.
+- A commit that changes, renames or deletes a benchmark in `data/` says why on a line `Benchmark: <reason>`.
 - A merge needs neither line for what one of its parents already holds.
 - The published references, `data/TGV_Re1250.dat` and `data/comte_bellot_corrsin.dat`, never change.
-- A hook on the commit message checks these lines; `uv run pre-commit install` installs it. It does not see a tolerance written directly inside a comparison, which the review covers.
-- A commit that changes results says so on a line of its own: `Results: identical`, `Results: round-off` or `Results: changed, <reason>`; without the line it declares `identical`. A push fails when a case changes more than the largest effect its commits declare; `scripts/compare_results.py --base <commit>` measures it beforehand.
+- A hook on the commit message checks these lines; `uv run pre-commit install` installs it.
+- A commit that changes results says so on a line of its own: `Results: identical`, `Results: round-off` or `Results: changed, <reason>`; without the line it declares `identical`. A push fails when a case no longer runs, or changes more than the largest effect its commits declare; `scripts/compare_results.py --base <commit>` measures it beforehand. A case that cannot be run at the base commit counts as `changed`.
+- The review covers what the hook on the message does not see: a tolerance written directly inside a comparison, a changed scale that multiplies a tolerance, a swapped comparison function, a removed assertion or a changed expected value, a renamed test, an amended commit.
+- The review also covers what the measured effect leaves out: how the time step is chosen, since no limiter sets it in a short run (a wrong target is measured), post-processing, library versions, and every branch but the first in a push of several.
 
 ## Docstrings
 
