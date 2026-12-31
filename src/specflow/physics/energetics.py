@@ -6,7 +6,6 @@ from typing import override
 from specflow.graph.expressions import Composite, Expression
 from specflow.graph.requests import Coordinate, Diagnostic
 from specflow.mesh import Mesh
-from specflow.numerics.reductions import ParsevalSum
 from specflow.numerics.components import (
     Contraction,
     Outer,
@@ -17,6 +16,7 @@ from specflow.numerics.components import (
 )
 from specflow.numerics.elementwise import Conjugate, RealPart, SquaredNormScalar
 from specflow.numerics.geometry import WavenumbersSquared
+from specflow.numerics.reductions import ParsevalSum
 from specflow.numerics.spectral import RemoveMean
 from specflow.physics.kinematics import (
     VorticitySpectral,

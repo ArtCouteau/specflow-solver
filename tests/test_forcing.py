@@ -9,8 +9,8 @@ from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.spectral import Divergence, Project
 from specflow.numerics.shells import ShellIntegral
+from specflow.numerics.spectral import Divergence, Project
 from specflow.physics.energetics import (
     EnstrophyRate,
     KineticEnergy,
@@ -42,10 +42,9 @@ def make_mesh(
     dimension: int = 3,
     length: float = 2 * math.pi,
     points: int = POINTS,
-    device: torch.device = torch.device("cpu"),
     dtype: torch.dtype = torch.float64,
 ) -> Mesh:
-    return Mesh(points, length, dimension, dtype=dtype, device=device)
+    return Mesh(points, length, dimension, dtype=dtype)
 
 
 def largest_wavenumber(mesh: Mesh) -> float:

@@ -1,14 +1,9 @@
 from pathlib import Path
 
 import pytest
-import torch
-
 import taylor_green_benchmarks
+import torch
 from output_files import assert_same_output, read_columns, read_rows
-from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.spectral import SphericalMask
-from specflow.terms import StressClosure, StressClosureSmagorinsky
 from taylor_green_benchmarks import (
     CARREAU,
     NEWTONIAN,
@@ -17,6 +12,11 @@ from taylor_green_benchmarks import (
     Benchmark,
     Closure,
 )
+
+from specflow.mesh import Mesh
+from specflow.numerics.dealiasing import TwoThirdsRule
+from specflow.numerics.spectral import SphericalMask
+from specflow.terms import StressClosure, StressClosureSmagorinsky
 
 OWN_BENCHMARK = NEWTONIAN.path
 SMAGORINSKY_BENCHMARK = SMAGORINSKY.path

@@ -4,11 +4,11 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Expression, Capture
+from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.components import AntisymmetricPart, SymmetricPart
+from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.spectral import Laplacian
 from specflow.physics.energetics import (
     DissipationRate,

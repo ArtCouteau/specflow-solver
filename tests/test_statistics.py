@@ -11,11 +11,11 @@ from specflow.graph.requests import Diagnostic
 from specflow.integrators import IFRK4
 from specflow.mesh import Mesh
 from specflow.outputs import Diagnostics, Outputs, gather
-from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import DissipationRate, KineticEnergy
 from specflow.physics.spectra import EnergySpectrum
 from specflow.processing.statistics import read_window_statistic, window_statistic
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.terms import Diffusion
 

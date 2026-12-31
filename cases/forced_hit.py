@@ -9,16 +9,16 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Constant
-from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
+from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter
 from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import (
-    ShellIntegral,
     WAVENUMBER,
+    ShellIntegral,
     ShellWavenumbers,
     SpectralFlux,
 )
