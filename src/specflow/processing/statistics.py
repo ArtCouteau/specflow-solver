@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from specflow.graph.requests import Diagnostic
-from specflow.run_info import MESH_GROUP, INFO_NAME
+from specflow.run_info import INFO_NAME, MESH_GROUP
 from specflow.snapshots import RESERVED_NAMES, code_commit, read_dataset, read_group
 
 MESH_ATTRIBUTES = ("points", "length", "dimension", "dtype")

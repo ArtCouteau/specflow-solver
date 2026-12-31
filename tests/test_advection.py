@@ -81,7 +81,7 @@ def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
 
 
 @pytest.mark.parametrize("dimension", DIMENSIONS)
-@pytest.mark.quick
+@pytest.mark.fast
 def test_advection_conserves_energy(dimension: int) -> None:
     mesh = make_mesh(dimension)
     equation = Equation("velocity", [advection(mesh)], projection=Project)
@@ -156,7 +156,7 @@ def test_advection_of_a_scalar_conserves_its_variance() -> None:
     assert abs(rate) <= TOLERANCE * norm(mesh, scalar_spectral) * norm(mesh, a_spectral)
 
 
-@pytest.mark.quick
+@pytest.mark.fast
 def test_rotational_form_matches_divergence_form_once_projected() -> None:
     dimension = 3
     mesh = make_mesh(dimension)

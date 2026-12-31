@@ -4,18 +4,18 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from specflow.graph.expressions import Expression, Capture
+from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.physics.energetics import DissipationRate, FluctuationKineticEnergy
 from specflow.physics.scales import (
+    ComponentRmsVelocity,
     IntegralLength,
     KolmogorovLength,
     KolmogorovTime,
     LargeEddyTime,
     Resolution,
-    ComponentRmsVelocity,
     TaylorMicroscale,
     TaylorReynoldsNumber,
 )

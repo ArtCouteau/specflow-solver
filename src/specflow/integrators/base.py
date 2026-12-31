@@ -41,7 +41,7 @@ class Integrator(ABC):
         limiters: Sequence[TimeStepLimiter] = (),
         max_growth: float = 1.2,
     ) -> None:
-        Integrator._check_time_step(time_step)
+        _check_time_step(time_step)
         if not (math.isfinite(max_growth) and max_growth >= 1):
             raise ValueError(
                 f"max growth must be finite and at least 1, got {max_growth}"
@@ -176,11 +176,6 @@ class Integrator(ABC):
         """
         return self._proposed_by
 
-    @staticmethod
-    def _check_time_step(time_step: float) -> None:
-        if not (math.isfinite(time_step) and time_step > 0):
-            raise ValueError(f"time step must be positive and finite, got {time_step}")
-
     def _evaluate_rates(self, values: Mapping[str, torch.Tensor]) -> None:
         if self._limiter_rate_plan is None:
             return
@@ -195,6 +190,11 @@ class Integrator(ABC):
         self._rates = rates
 
     def _hold(self, proposed: float, proposed_by: str) -> None:
-        Integrator._check_time_step(proposed)
+        _check_time_step(proposed)
         self.proposed_time_step.tensor.fill_(proposed)
         self._proposed_by = proposed_by
+
+
+def _check_time_step(time_step: float) -> None:
+    if not (math.isfinite(time_step) and time_step > 0):
+        raise ValueError(f"time step must be positive and finite, got {time_step}")

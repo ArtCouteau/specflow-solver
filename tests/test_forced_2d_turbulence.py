@@ -5,7 +5,6 @@ import torch
 import forced_2d_turbulence_benchmark
 from forced_2d_turbulence_benchmark import BENCHMARK, DRAG, END, LENGTH, POINTS
 from output_files import read_columns
-
 from specflow.mesh import Mesh
 from specflow.processing.relative import write_relative_flux
 from specflow.processing.statistics import read_window_statistic, window_statistic

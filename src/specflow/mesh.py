@@ -9,6 +9,7 @@ import torch
 from specflow.numerics.decomposition import Decomposition, SerialDecomposition
 
 COMPLEX_DTYPES = {torch.float32: torch.complex64, torch.float64: torch.complex128}
+CPU = torch.device("cpu")
 
 
 def integer_wavenumbers(
@@ -51,9 +52,9 @@ class Mesh:
         *,
         decomposition: Callable[[int, int], Decomposition] = SerialDecomposition,
         dtype: torch.dtype = torch.float64,
-        device: torch.device = torch.device("cpu"),
+        device: torch.device = CPU,
     ) -> None:
-        Mesh._validate(points, length, dimension, dtype)
+        _validate(points, length, dimension, dtype)
         split = decomposition(points, dimension)
         if (split.points, split.dimension) != (points, dimension):
             raise ValueError(
@@ -71,11 +72,11 @@ class Mesh:
             "dtype": dtype,
             "device": integers.device,
             "integer_wavenumbers": integers,
-            "integer_wavenumbers_squared": Mesh._squared_norm(integers),
+            "integer_wavenumbers_squared": _squared_norm(integers),
             "wavenumbers": wavenumbers,
             "wavenumbers_squared": wavenumbers.square().sum(dim=0),
             "nyquist_mask": nyquist.any(dim=0).logical_not_().to(dtype),
-            "parseval_weights": Mesh._parseval_weights(integers, nyquist, dtype),
+            "parseval_weights": _parseval_weights(integers, nyquist, dtype),
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
@@ -100,38 +101,36 @@ class Mesh:
         """The local shape of the spatial axes of a physical field."""
         return tuple(s.stop - s.start for s in self.decomposition.physical_slices)
 
-    @staticmethod
-    def _validate(
-        points: int, length: float, dimension: int, dtype: torch.dtype
-    ) -> None:
-        if points < 2 or points % 2:
-            raise ValueError(f"points must be even and at least 2, got {points}")
-        if not (math.isfinite(length) and length > 0):
-            raise ValueError(f"length must be positive and finite, got {length}")
-        if dimension not in (1, 2, 3):
-            raise ValueError(f"dimension must be 1, 2 or 3, got {dimension}")
-        if dtype not in COMPLEX_DTYPES:
-            raise ValueError(f"dtype must be float32 or float64, got {dtype}")
-
-    @staticmethod
-    def _parseval_weights(
-        integers: torch.Tensor, nyquist: torch.Tensor, dtype: torch.dtype
-    ) -> torch.Tensor:
-        on_plane = (integers[-1] == 0) | nyquist[-1]
-        return 2 - on_plane.to(dtype)
-
-    @staticmethod
-    def _squared_norm(integers: torch.Tensor) -> torch.Tensor:
-        """Return the exact integers $|n|^2$, summed in place without a copy of $n$."""
-        components = integers.unbind(dim=0)
-        squared = components[0].square()
-        for component in components[1:]:
-            squared.addcmul_(component, component)
-        return squared
-
     def coordinates(self) -> torch.Tensor:
         """Return the coordinates $x$ of the local mesh points, built at each call."""
         indices = torch.arange(self.points, device=self.device).to(self.dtype)
         axes = [indices[s] for s in self.decomposition.physical_slices]
         grids = torch.meshgrid(*axes, indexing="ij")
         return torch.stack(grids).mul_(self.spacing)
+
+
+def _validate(points: int, length: float, dimension: int, dtype: torch.dtype) -> None:
+    if points < 2 or points % 2:
+        raise ValueError(f"points must be even and at least 2, got {points}")
+    if not (math.isfinite(length) and length > 0):
+        raise ValueError(f"length must be positive and finite, got {length}")
+    if dimension not in (1, 2, 3):
+        raise ValueError(f"dimension must be 1, 2 or 3, got {dimension}")
+    if dtype not in COMPLEX_DTYPES:
+        raise ValueError(f"dtype must be float32 or float64, got {dtype}")
+
+
+def _parseval_weights(
+    integers: torch.Tensor, nyquist: torch.Tensor, dtype: torch.dtype
+) -> torch.Tensor:
+    on_plane = (integers[-1] == 0) | nyquist[-1]
+    return 2 - on_plane.to(dtype)
+
+
+def _squared_norm(integers: torch.Tensor) -> torch.Tensor:
+    """Return the exact integers $|n|^2$, summed in place without a copy of $n$."""
+    components = integers.unbind(dim=0)
+    squared = components[0].square()
+    for component in components[1:]:
+        squared.addcmul_(component, component)
+    return squared

@@ -5,17 +5,17 @@ import h5py
 import torch
 
 from specflow.equation import Equation
+from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, RK4, CFLLimiter, Integrator
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.graph.plan import evaluate
 from specflow.numerics.spectral import Divergence, Project
 from specflow.outputs import Diagnostics, Outputs, gather
+from specflow.physics import flows
 from specflow.processing.time_series import TIME_SERIES, read_column
 from specflow.request_sets import energetics
 from specflow.run_info import RunInfo
-from specflow.physics import flows
 from specflow.simulation import Simulation
 from specflow.terms import (
     AdvectionDivergenceFormVector,

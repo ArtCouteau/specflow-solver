@@ -14,10 +14,10 @@ from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Project
 from specflow.outputs import Diagnostics, Outputs, Restart, gather
-from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import KineticEnergy
 from specflow.physics.spectra import BudgetSpectrum
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import offline_processes, snapshots
 from specflow.terms import (

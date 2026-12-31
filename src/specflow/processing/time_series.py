@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
-from specflow.run_info import MESH_GROUP, INFO_NAME
+from specflow.run_info import INFO_NAME, MESH_GROUP
 
 TIME_SERIES = "time_series"
 LANDING_TOLERANCE = 1e-9

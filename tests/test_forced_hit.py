@@ -8,7 +8,6 @@ import pytest
 import torch
 
 from output_files import assert_same_output
-
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.graph.requests import Request

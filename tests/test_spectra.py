@@ -8,10 +8,10 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
-from specflow.numerics.elementwise import Absolute
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
+from specflow.numerics.elementwise import Absolute
 from specflow.numerics.shells import ShellIntegral, ShellWavenumbers, SpectralFlux
+from specflow.numerics.spectral import Project, ToPhysical, ToSpectral
 from specflow.physics.energetics import (
     DissipationRate,
     Enstrophy,
@@ -237,7 +237,7 @@ def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> No
     assert results["helicity_spectrum"][integer] > 0
 
 
-@pytest.mark.quick
+@pytest.mark.fast
 def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
     mesh = make_mesh(3)
     velocity = velocity_spectral(mesh)

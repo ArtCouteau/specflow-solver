@@ -9,8 +9,8 @@ from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
-from specflow.numerics.spectral import Divergence, Project
 from specflow.numerics.shells import ShellIntegral
+from specflow.numerics.spectral import Divergence, Project
 from specflow.physics.energetics import (
     EnstrophyRate,
     KineticEnergy,
@@ -42,10 +42,9 @@ def make_mesh(
     dimension: int = 3,
     length: float = 2 * math.pi,
     points: int = POINTS,
-    device: torch.device = torch.device("cpu"),
     dtype: torch.dtype = torch.float64,
 ) -> Mesh:
-    return Mesh(points, length, dimension, dtype=dtype, device=device)
+    return Mesh(points, length, dimension, dtype=dtype)
 
 
 def largest_wavenumber(mesh: Mesh) -> float:
@@ -179,7 +178,7 @@ def test_the_budget_spectra_sum_to_the_rate_of_change_of_the_energy_spectrum() -
     assert float(spectra[2].abs().max().item()) > 0
 
 
-@pytest.mark.quick
+@pytest.mark.fast
 def test_the_budget_spectra_sum_to_the_kinetic_energy_rate_of_the_tendency() -> None:
     mesh = make_mesh(3)
     velocity_spectral = random_velocity_spectral(mesh)

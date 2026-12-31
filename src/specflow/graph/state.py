@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from specflow.logs import logger
 from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, override
 
 import torch
 
 from specflow.graph.expressions import Argument
+from specflow.logs import logger
 
 if TYPE_CHECKING:
     from specflow.mesh import Mesh
@@ -63,16 +63,16 @@ class State(Mapping[str, Argument]):
                 f"got {sorted(variables)}"
             )
         mesh = self.mesh
-        values = {name: State._masked(name, v, mesh) for name, v in variables.items()}
+        values = {name: _masked(name, v, mesh) for name, v in variables.items()}
         return {**values, TIME: self.time_value(time)}
 
     def time_value(self, time: float) -> torch.Tensor:
         """Return the value of the time: a 0-D tensor in the mesh's dtype."""
         return torch.tensor(time, dtype=self.mesh.dtype, device=self.mesh.device)
 
-    @staticmethod
-    def _masked(name: str, variable: torch.Tensor, mesh: Mesh) -> torch.Tensor:
-        masked = variable * mesh.nyquist_mask
-        if not torch.equal(masked, variable):
-            logger.warning("Zeroed the Nyquist modes of %r", name)
-        return masked
+
+def _masked(name: str, variable: torch.Tensor, mesh: Mesh) -> torch.Tensor:
+    masked = variable * mesh.nyquist_mask
+    if not torch.equal(masked, variable):
+        logger.warning("Zeroed the Nyquist modes of %r", name)
+    return masked

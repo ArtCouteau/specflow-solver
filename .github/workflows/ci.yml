@@ -34,7 +34,7 @@ jobs:
       - name: Type check
         run: uv run pyright
 
-      - name: Comment and ASCII check
+      - name: Comment, ASCII and static method check
         run: uv run python scripts/check_source.py
 
       - name: ADR citation and length check
@@ -44,6 +44,6 @@ jobs:
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/stage-')
         run: uv run pytest
 
-      - name: Test the quick tier
+      - name: Test the fast tier
         if: github.event_name != 'pull_request' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/stage-')
-        run: uv run pytest -m quick
+        run: uv run pytest -m fast

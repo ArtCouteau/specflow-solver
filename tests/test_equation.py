@@ -5,7 +5,7 @@ from typing import override
 import torch
 
 from specflow.equation import Equation
-from specflow.graph.expressions import Expression, Capture
+from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh

@@ -1,3 +1,4 @@
+import itertools
 import math
 
 import pytest
@@ -8,9 +9,9 @@ from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan, evaluate
 from specflow.graph.state import State
 from specflow.mesh import Mesh
+from specflow.numerics.components import RealInner
 from specflow.numerics.dealiasing import PhaseShift, QuadraticDealiasing, TwoThirdsRule
 from specflow.numerics.shells import ShellWavenumbers, logarithmic_bands
-from specflow.numerics.components import RealInner
 from specflow.numerics.spectral import Project
 from specflow.physics.spectra import BudgetSpectrum
 from specflow.physics.triads import (
@@ -47,8 +48,7 @@ def shell_width(mesh: Mesh) -> float:
 
 def band_matrix(transfer: torch.Tensor, bands: tuple[int, ...]) -> torch.Tensor:
     rows = [
-        transfer[:, lower:upper].sum(-1)
-        for lower, upper in zip(bands[:-1], bands[1:], strict=True)
+        transfer[:, lower:upper].sum(-1) for lower, upper in itertools.pairwise(bands)
     ]
     return torch.stack(rows)
 

@@ -28,9 +28,28 @@ module-name = "specflow"
 
 [tool.ruff]
 target-version = "py312"
+src = ["src", "tests", "cases"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "N", "D", "B024", "B027", "TID251", "ARG", "C90"]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "N",
+    "D",
+    "UP",
+    "B",
+    "SIM",
+    "RUF",
+    "NPY",
+    "PERF",
+    "PT",
+    "PLC",
+    "TID251",
+    "ARG",
+    "C90",
+]
 ignore = ["D105", "D107"]
 
 [tool.ruff.lint.mccabe]
@@ -62,7 +81,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = ["--strict-markers"]
 markers = [
-    "quick: one physics check per term, per integrator and per closure, plus the source check; about 10 s in total",
+    "fast: one physics check per term, per integrator and per closure; about 10 s in total",
 ]
 
 [tool.uv]

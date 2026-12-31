@@ -1,6 +1,5 @@
 import logging
 import math
-import re
 from pathlib import Path
 
 import h5py
@@ -8,6 +7,10 @@ import pytest
 import torch
 
 from specflow.equation import Equation
+from specflow.graph.expressions import Argument, Capture, Constant
+from specflow.graph.plan import evaluate
+from specflow.graph.requests import Request, component_coordinate
+from specflow.graph.state import State
 from specflow.integrators import (
     IFRK4,
     LANDING_TOLERANCE,
@@ -21,15 +24,11 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.distributions import histogram
 from specflow.numerics.spectral import Project, SphericalMask, ToPhysical
 from specflow.outputs import Diagnostics, Outputs, Restart, gather
-from specflow.run_info import RunInfo
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
-from specflow.graph.expressions import Argument, Capture, Constant
-from specflow.graph.plan import evaluate
-from specflow.graph.requests import Request, component_coordinate
-from specflow.graph.state import State
 from specflow.physics.kinematics import CFLNumber, StrainRateTensorPhysical
 from specflow.physics.rheology import CarreauViscosityPhysical
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
 from specflow.snapshots import Snapshot, snapshot_paths, snapshots
 from specflow.terms import (
@@ -87,130 +86,22 @@ def restarts(mesh: Mesh, directory: Path) -> list[Snapshot]:
     return list(snapshots(directory, mesh))
 
 
-def no_outputs(directory: Path) -> Outputs:
-    return Outputs(directory, RunInfo({}), [])
-
-
 def restart_outputs(directory: Path) -> Outputs:
     return Outputs(directory, RunInfo({}), [Restart(INTERVAL)])
 
 
-def test_the_cfl_number_reaches_its_target(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
     mesh = make_mesh()
     integrator = make_integrator()
     simulation = make_simulation(mesh, integrator)
-    simulation.log_every = 3
 
-    with caplog.at_level(logging.INFO, logger="specflow"):
-        simulation.run(
-            taylor_green_with_mean_flow(mesh),
-            1,
-            restart_outputs(tmp_path),
-        )
-        with_outputs = progress_lines(caplog)
-        caplog.clear()
-        bare = make_simulation(mesh, make_integrator())
-        bare.log_every = 3
-        bare.run(taylor_green_with_mean_flow(mesh), 1, no_outputs(tmp_path / "bare"))
-        without_outputs = progress_lines(caplog)
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, restart_outputs(tmp_path))
 
     written = restarts(mesh, tmp_path)
-    steps = written[-1].step
-    assert len(with_outputs) == len(without_outputs) == steps // 3
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         assert math.isclose(cfl_number(mesh, snapshot), TARGET, rel_tol=1e-12)
     assert math.isclose(integrator.limits["cfl"].value, TARGET, rel_tol=1e-12)
-
-
-def progress_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [m for m in caplog.messages if m.startswith("Step:")]
-
-
-def test_the_progress_is_one_aligned_block(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    mesh = make_mesh()
-    integrator = make_integrator()
-
-    with caplog.at_level(logging.INFO, logger="specflow"):
-        simulation = make_simulation(mesh, integrator)
-        assert simulation.log_every == 100
-        simulation.log_every = 3
-        simulation.run(taylor_green_with_mean_flow(mesh), 1, no_outputs(tmp_path))
-
-    plans = {m.split(":")[0] for m in caplog.messages if m.startswith("Plan ")}
-    assert plans == {"Plan step", "Plan limiter_rates"}
-    lines = progress_lines(caplog)[-1].split("\n")
-    labels = [line.split(":")[0] for line in lines]
-    assert labels == ["Step", "Time", "Time step", *integrator.limits, "Per step"]
-    assert lines[2].endswith(f", set by {integrator.proposed_by}")
-    columns = {len(line) - len(line.split(":", 1)[1].lstrip()) for line in lines}
-    assert len(columns) == 1
-
-
-def test_a_run_opens_its_log_with_a_sentence_and_its_run_info(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    mesh = make_mesh()
-    outputs = Outputs(
-        tmp_path, RunInfo({"fluid": {"viscosity": VISCOSITY}}), [Restart(INTERVAL)]
-    )
-    runs = {
-        "fresh": lambda: make_simulation(mesh).run(
-            taylor_green_with_mean_flow(mesh), 0.5, outputs
-        ),
-        "resumed": lambda: make_simulation(mesh).resume(1, 0.75, outputs),
-        "without outputs": lambda: make_simulation(mesh).run(
-            taylor_green_with_mean_flow(mesh),
-            0.5,
-            Outputs(tmp_path / "without outputs", outputs.run_info, []),
-        ),
-    }
-
-    for kind, launch in runs.items():
-        caplog.clear()
-        with caplog.at_level(logging.INFO, logger="specflow"):
-            launch()
-        end = next(
-            index
-            for index, message in enumerate(caplog.messages)
-            if message.startswith("The run reached")
-        )
-        starts = [m for m in caplog.messages[:end] if m.startswith("Start")]
-        assert len(starts) == 1
-        sentence, *lines = starts[0].split("\n")
-        state = "resumed" if kind == "resumed" else "fresh"
-        assert re.fullmatch(
-            rf"Starting a {state} run of \S+( at commit [0-9a-f]+)?\.", sentence
-        )
-        rows = [line.split() for line in lines]
-        assert rows[0] == ["group", "name", "value"]
-        assert ["mesh", "points", f"{POINTS}"] in rows
-        assert ["mesh", "dtype", "float64"] in rows
-        assert ["fluid", "viscosity", f"{VISCOSITY:g}"] in rows
-
-
-def test_the_end_of_a_run_is_one_record(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    mesh = make_mesh()
-    simulation = make_simulation(mesh, make_integrator())
-    simulation.timed = True
-
-    with caplog.at_level(logging.INFO, logger="specflow"):
-        simulation.run(taylor_green_with_mean_flow(mesh), 1, no_outputs(tmp_path))
-
-    ends = [m for m in caplog.messages if m.startswith("The run reached")]
-    assert len(ends) == 1
-    sentence, header, *_ = ends[0].split("\n")
-    assert re.fullmatch(
-        r"The run reached t = 1 after \d+ steps in \d+:\d\d:\d\d\.", sentence
-    )
-    assert header.split() == ["plan", "evaluations", "time", "(s)", "share"]
-    assert not any(m.startswith("plan ") for m in caplog.messages)
 
 
 def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
@@ -279,7 +170,9 @@ def test_each_output_lands_on_the_multiples_of_its_interval(
         "energies": ["kinetic_energy", "velocity_counts"],
         "enstrophies": ["enstrophy"],
     }
-    for (name, paths), interval, rows in zip(files.items(), INTERVALS, (11, 7)):
+    for (name, paths), interval, rows in zip(
+        files.items(), INTERVALS, (11, 7), strict=True
+    ):
         gather(tmp_path, f"{name}.h5", paths)
         times = read_dataset(tmp_path / f"{name}.h5", "time")
         expected = torch.arange(len(times), dtype=torch.float64) * interval

@@ -1,6 +1,5 @@
 """The time integration of a set of equations from an initial state."""
 
-from specflow.logs import duration, logger, table
 import math
 import sys
 import time as clock
@@ -15,6 +14,7 @@ from specflow.equation import Equation
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
 from specflow.integrators import LANDING_TOLERANCE, Integrator
+from specflow.logs import duration, logger, table
 from specflow.mesh import Mesh
 from specflow.outputs import Output, Outputs, OutputWriter, Restart
 from specflow.physics.stochastic import (
@@ -111,7 +111,7 @@ class Simulation:
         start: float = 0.0,
     ) -> dict[str, torch.Tensor]:
         """Integrate from ``start`` to ``end``, holding no given tensor after a step."""
-        Simulation._check_end(start, end)
+        _check_end(start, end)
         point = _StartingPoint(self.state.populate(initial, start), start, 0, None)
         del initial
         self._check_values(point.values)
@@ -122,7 +122,7 @@ class Simulation:
     ) -> dict[str, torch.Tensor]:
         """Integrate from the restart of a snapshot to ``end``, deleting later ones."""
         snapshot = outputs.snapshot(index, self.mesh)
-        Simulation._check_end(snapshot.time, end)
+        _check_end(snapshot.time, end)
         values = snapshot.values(self.state)
         self._check_values(values)
         point = _StartingPoint(
@@ -184,7 +184,7 @@ class Simulation:
         resumed = start.resumed is not None
         self._log_start(resumed, outputs)
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
-        stops = Simulation._stops(start.time, end, outputs.outputs, resumed)
+        stops = _stops(start.time, end, outputs.outputs, resumed)
         due = {stop.due for stop in stops}
         writer = outputs.open(self.mesh, due, values, resumed=resumed, timed=self.timed)
         try:
@@ -226,7 +226,7 @@ class Simulation:
                 "stochastic processes",
             )
             restart.snapshot.resume_processes(processes)
-        with Simulation._naming_step(restart.snapshot.step if restart else 0):
+        with _naming_step(restart.snapshot.step if restart else 0):
             self.integrator.start(
                 values, None if restart is None else restart.snapshot.time_step
             )
@@ -249,7 +249,7 @@ class Simulation:
                 taken, position.time = stop_time - position.time, stop_time
             else:
                 taken, position.time = proposed, position.time + proposed
-            with Simulation._naming_step(position.step + 1):
+            with _naming_step(position.step + 1):
                 values = integrator.step(values, taken, position.time)
                 for process in processes:
                     process.advance(taken)
@@ -283,9 +283,9 @@ class Simulation:
         ]
         if self.timed:
             plans = self.integrator.plans + writer.plans
-            lines.append(Simulation._timing_table(plans, wall))
+            lines.append(_timing_table(plans, wall))
         if self.mesh.device.type == "cuda":
-            lines.extend(Simulation._cuda_memory(self.mesh.device))
+            lines.extend(_cuda_memory(self.mesh.device))
         logger.info("\n".join(lines))
 
     def _log_start(self, resumed: bool, outputs: Outputs) -> None:
@@ -320,96 +320,94 @@ class Simulation:
             "\n".join(f"{label + ':':<{width}}{value}" for label, value in rows)
         )
 
-    @staticmethod
-    def _cuda_memory(device: torch.device) -> list[str]:
-        """Return the peak memory line of a CUDA device, and log its summary at DEBUG.
 
-        A CUDA error while reading them, such as after a device-side assert, is
-        logged as a warning instead of raised, so it never masks the error of a
-        failed run.
-        """
-        try:
-            summary = torch.cuda.memory_summary(device)
-            peak = torch.cuda.max_memory_allocated(device) / 1e9
-        except RuntimeError:
-            logger.warning("No CUDA memory report", exc_info=True)
-            return []
-        logger.debug(summary)
-        return [f"Peak memory allocated: {peak:.3f} GB."]
+def _cuda_memory(device: torch.device) -> list[str]:
+    """Return the peak memory line of a CUDA device, and log its summary at DEBUG.
 
-    @staticmethod
-    def _timing_table(plans: Sequence[Plan], wall: float) -> str:
-        rows = [(plan.name, plan.evaluations, plan.total_time) for plan in plans]
-        rows.append(("outside plans", 0, wall - sum(row[2] for row in rows)))
-        return table(
-            ("plan", "evaluations", "time (s)", "share"),
-            [
-                (
-                    name,
-                    str(evaluations) if evaluations else "",
-                    f"{seconds:.3f}",
-                    f"{100 * seconds / wall if wall > 0 else 0.0:.1f} %",
-                )
-                for name, evaluations, seconds in rows
-            ],
-            right=(1, 2, 3),
-        )
+    A CUDA error while reading them, such as after a device-side assert, is
+    logged as a warning instead of raised, so it never masks the error of a
+    failed run.
+    """
+    try:
+        summary = torch.cuda.memory_summary(device)
+        peak = torch.cuda.max_memory_allocated(device) / 1e9
+    except RuntimeError:
+        logger.warning("No CUDA memory report", exc_info=True)
+        return []
+    logger.debug(summary)
+    return [f"Peak memory allocated: {peak:.3f} GB."]
 
-    @staticmethod
-    @contextmanager
-    def _naming_step(step: int) -> Generator[None]:
-        try:
-            yield
-        except FloatingPointError as error:
-            raise FloatingPointError(f"{error}, step {step}") from error
 
-    @staticmethod
-    def _check_end(time: float, end: float) -> None:
-        if not end >= time:
-            raise ValueError(f"end {end} is before {time:g}")
+def _timing_table(plans: Sequence[Plan], wall: float) -> str:
+    rows = [(plan.name, plan.evaluations, plan.total_time) for plan in plans]
+    rows.append(("outside plans", 0, wall - sum(row[2] for row in rows)))
+    return table(
+        ("plan", "evaluations", "time (s)", "share"),
+        [
+            (
+                name,
+                str(evaluations) if evaluations else "",
+                f"{seconds:.3f}",
+                f"{100 * seconds / wall if wall > 0 else 0.0:.1f} %",
+            )
+            for name, evaluations, seconds in rows
+        ],
+        right=(1, 2, 3),
+    )
 
-    @staticmethod
-    def _stops(
-        time: float, end: float, outputs: Sequence[Output], resumed: bool
-    ) -> list[_Stop]:
-        intervals = [output.interval for output in outputs]
-        positions = range(len(outputs))
-        tolerance = LANDING_TOLERANCE * min(intervals, default=math.inf)
-        stops = [
-            _Stop(output_time, frozenset({position}))
+
+@contextmanager
+def _naming_step(step: int) -> Generator[None]:
+    try:
+        yield
+    except FloatingPointError as error:
+        raise FloatingPointError(f"{error}, step {step}") from error
+
+
+def _check_end(time: float, end: float) -> None:
+    if not end >= time:
+        raise ValueError(f"end {end} is before {time:g}")
+
+
+def _stops(
+    time: float, end: float, outputs: Sequence[Output], resumed: bool
+) -> list[_Stop]:
+    intervals = [output.interval for output in outputs]
+    positions = range(len(outputs))
+    tolerance = LANDING_TOLERANCE * min(intervals, default=math.inf)
+    stops = [
+        _Stop(output_time, frozenset({position}))
+        for position in positions
+        for output_time in _output_times(time, end, intervals[position], tolerance)
+    ]
+    stops.sort(key=lambda stop: stop.time)
+    merged = [_Stop(time, frozenset() if resumed else frozenset(positions))]
+    for stop in stops:
+        if stop.time - merged[-1].time <= tolerance:
+            last = merged.pop()
+            stop = _Stop(last.time, last.due | stop.due)
+        merged.append(stop)
+    if end > time:
+        due = frozenset(
+            position
             for position in positions
-            for output_time in Simulation._output_times(
-                time, end, intervals[position], tolerance
-            )
-        ]
-        stops.sort(key=lambda stop: stop.time)
-        merged = [_Stop(time, frozenset() if resumed else frozenset(positions))]
-        for stop in stops:
-            if stop.time - merged[-1].time <= tolerance:
-                last = merged.pop()
-                stop = _Stop(last.time, last.due | stop.due)
-            merged.append(stop)
-        if end > time:
-            due = frozenset(
-                position
-                for position in positions
-                if isinstance(outputs[position], Restart)
-                or Simulation._is_output_time(end, intervals[position], tolerance)
-            )
-            merged.append(_Stop(end, due))
-        return merged
+            if isinstance(outputs[position], Restart)
+            or _is_output_time(end, intervals[position], tolerance)
+        )
+        merged.append(_Stop(end, due))
+    return merged
 
-    @staticmethod
-    def _output_times(
-        time: float, end: float, interval: float, tolerance: float
-    ) -> Iterator[float]:
-        index = math.floor(time / interval) + 1
-        while index * interval - time <= tolerance:
-            index += 1
-        while end - index * interval > tolerance:
-            yield index * interval
-            index += 1
 
-    @staticmethod
-    def _is_output_time(time: float, interval: float, tolerance: float) -> bool:
-        return abs(round(time / interval) * interval - time) <= tolerance
+def _output_times(
+    time: float, end: float, interval: float, tolerance: float
+) -> Iterator[float]:
+    index = math.floor(time / interval) + 1
+    while index * interval - time <= tolerance:
+        index += 1
+    while end - index * interval > tolerance:
+        yield index * interval
+        index += 1
+
+
+def _is_output_time(time: float, interval: float, tolerance: float) -> bool:
+    return abs(round(time / interval) * interval - time) <= tolerance

@@ -9,8 +9,8 @@ import torch
 
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture
-from specflow.graph.requests import Request
 from specflow.graph.plan import evaluate
+from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
 from specflow.logs import configure_logging, log_window_statistics
@@ -27,7 +27,6 @@ from specflow.numerics.shells import (
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
-from specflow.processing.export import export
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
 from specflow.physics.kinematics import StrainRateTensorPhysical
 from specflow.physics.rheology import (
@@ -44,6 +43,7 @@ from specflow.physics.spectra import (
     ReynoldsStressSpectrum,
     VarianceSpectrum,
 )
+from specflow.processing.export import export
 from specflow.processing.statistics import (
     read_window_statistic,
     window_statistic,

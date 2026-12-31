@@ -63,7 +63,7 @@ class PhaseShift(QuadraticDealiasing):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        phase = self._phase(mesh)
+        phase = _phase(mesh)
         first_physical = ToPhysical(self.first_spectral)
         second_physical = ToPhysical(self.second_spectral)
         product_physical = self.bilinear(first_physical, second_physical)
@@ -76,7 +76,7 @@ class PhaseShift(QuadraticDealiasing):
         average_spectral = Scale(ToSpectral(product_physical) + shifted_spectral, 0.5)
         return average_spectral * SphericalMask(self.radius)
 
-    @staticmethod
-    def _phase(mesh: Mesh) -> Expression:
-        r"""The shift $e^{i h \sum_j \kappa_j / 2}$ by $h/2$ in every direction."""
-        return Exp(Scale(ComponentSum(Wavenumbers()), factor=0.5j * mesh.spacing))
+
+def _phase(mesh: Mesh) -> Expression:
+    r"""The shift $e^{i h \sum_j \kappa_j / 2}$ by $h/2$ in every direction."""
+    return Exp(Scale(ComponentSum(Wavenumbers()), factor=0.5j * mesh.spacing))
