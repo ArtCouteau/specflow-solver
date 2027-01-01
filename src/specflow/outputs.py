@@ -391,7 +391,9 @@ def _read_row(folder: Path, paths: list[str]) -> tuple[float, int, Row] | None:
 
 def _request(value: Request | Diagnostic, mesh: Mesh) -> Request:
     if isinstance(value, Diagnostic):
-        return Request(value, value.label(), value.coordinates(mesh))
+        return Request(
+            value, value.label(), value.coordinates(mesh), value.attributes()
+        )
     return value
 
 

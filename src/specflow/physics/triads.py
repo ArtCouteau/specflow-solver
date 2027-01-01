@@ -1,6 +1,7 @@
 """Triadic transfers of energy between modes and between bands of shells."""
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import override
 
@@ -13,7 +14,7 @@ from specflow.graph.expressions import (
     Operation,
     Stack,
 )
-from specflow.graph.requests import Coordinate, Request
+from specflow.graph.requests import Coordinate, Diagnostic
 from specflow.mesh import Mesh
 from specflow.numerics.components import Inner, Outer, RealInner, SquaredNormVector
 from specflow.numerics.dealiasing import QuadraticDealiasing
@@ -90,7 +91,7 @@ def _sampled(wavenumbers: tuple[tuple[int, ...], ...]) -> Coordinate:
 
 
 @dataclass(frozen=True)
-class ShellToShellTransfer(Composite):
+class ShellToShellTransfer(Diagnostic):
     r"""The transfer $T(\kappa_m|Q)$ into each shell from each band $Q$."""
 
     velocity_spectral: Expression
@@ -110,19 +111,20 @@ class ShellToShellTransfer(Composite):
             )
         return Stack(tuple(rows), axes_after=1)
 
+    @override
+    def label(self) -> str:
+        return r"$T(\kappa|Q)$"
 
-def shell_to_shell_transfer(
-    velocity_spectral: Expression,
-    bands: tuple[int, ...],
-    dealiasing: type[QuadraticDealiasing],
-) -> Request:
-    """Return the ``ShellToShellTransfer`` with attributes ``band_edges``."""
-    return Request(
-        ShellToShellTransfer(velocity_spectral, bands, dealiasing),
-        r"$T(\kappa|Q)$",
-        (Coordinate("giving_band", r"$\kappa^Q$", BandCentres(bands)), WAVENUMBER),
-        {"band_edges": Capture("band_edges", torch.tensor(bands))},
-    )
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (
+            Coordinate("giving_band", r"$\kappa^Q$", BandCentres(self.bands)),
+            WAVENUMBER,
+        )
+
+    @override
+    def attributes(self) -> Mapping[str, Expression]:
+        return {"band_edges": Capture("band_edges", torch.tensor(self.bands))}
 
 
 def _transfer_halves(
@@ -141,7 +143,7 @@ def _transfer_halves(
 
 
 @dataclass(frozen=True)
-class ModeToModeTransfer(Composite):
+class ModeToModeTransfer(Diagnostic):
     r"""The transfer $T(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, or 2D."""
 
     velocity_spectral: Expression
@@ -158,25 +160,21 @@ class ModeToModeTransfer(Composite):
                 rows.append(BothHalves(direct, mirrored))
         return Stack(tuple(rows), axes_after=2)
 
+    @override
+    def label(self) -> str:
+        return r"$T(\kappa|\kappa')$"
 
-def mode_to_mode_transfer(
-    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Request:
-    """Return the ``ModeToModeTransfer`` with attributes ``sampled_wavenumbers``."""
-    return Request(
-        ModeToModeTransfer(velocity_spectral, wavenumbers),
-        r"$T(\kappa|\kappa')$",
-        (_sampled(wavenumbers), *GIVING_PLANE),
-        {
-            "sampled_wavenumbers": Capture(
-                "sampled_wavenumbers", torch.tensor(wavenumbers)
-            )
-        },
-    )
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (_sampled(self.wavenumbers), *GIVING_PLANE)
+
+    @override
+    def attributes(self) -> Mapping[str, Expression]:
+        return _sampled_attributes(self.wavenumbers)
 
 
 @dataclass(frozen=True)
-class ModeToShellTransfer(Composite):
+class ModeToShellTransfer(Diagnostic):
     r"""The transfer $T(\kappa|m)$, the sum of $T(\kappa|\kappa')$ over shell $m$."""
 
     velocity_spectral: Expression
@@ -191,21 +189,17 @@ class ModeToShellTransfer(Composite):
             rows.append(ShellTotal(direct + mirrored * beyond_plane))
         return Stack(tuple(rows), axes_after=1)
 
+    @override
+    def label(self) -> str:
+        return r"$T(\kappa|m)$"
 
-def mode_to_shell_transfer(
-    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Request:
-    """Return the ``ModeToShellTransfer`` with attributes ``sampled_wavenumbers``."""
-    return Request(
-        ModeToShellTransfer(velocity_spectral, wavenumbers),
-        r"$T(\kappa|m)$",
-        (_sampled(wavenumbers), GIVING_WAVENUMBER),
-        {
-            "sampled_wavenumbers": Capture(
-                "sampled_wavenumbers", torch.tensor(wavenumbers)
-            )
-        },
-    )
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (_sampled(self.wavenumbers), GIVING_WAVENUMBER)
+
+    @override
+    def attributes(self) -> Mapping[str, Expression]:
+        return _sampled_attributes(self.wavenumbers)
 
 
 def _potential_halves(
@@ -222,7 +216,7 @@ def _potential_halves(
 
 
 @dataclass(frozen=True)
-class ModeToModePotential(Composite):
+class ModeToModePotential(Diagnostic):
     r"""The potential $\Phi(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, or 2D."""
 
     velocity_spectral: Expression
@@ -242,25 +236,21 @@ class ModeToModePotential(Composite):
                 rows.append(BothHalves(direct, mirrored))
         return Stack(tuple(rows), axes_after=2)
 
+    @override
+    def label(self) -> str:
+        return r"$\Phi(\kappa|\kappa')$"
 
-def mode_to_mode_potential(
-    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Request:
-    """Return the ``ModeToModePotential`` with attributes ``sampled_wavenumbers``."""
-    return Request(
-        ModeToModePotential(velocity_spectral, wavenumbers),
-        r"$\Phi(\kappa|\kappa')$",
-        (_sampled(wavenumbers), *GIVING_PLANE),
-        {
-            "sampled_wavenumbers": Capture(
-                "sampled_wavenumbers", torch.tensor(wavenumbers)
-            )
-        },
-    )
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (_sampled(self.wavenumbers), *GIVING_PLANE)
+
+    @override
+    def attributes(self) -> Mapping[str, Expression]:
+        return _sampled_attributes(self.wavenumbers)
 
 
 @dataclass(frozen=True)
-class ModeToShellPotential(Composite):
+class ModeToShellPotential(Diagnostic):
     r"""The potential $\Phi(\kappa|m)$, summed over shell $m$."""
 
     velocity_spectral: Expression
@@ -278,21 +268,17 @@ class ModeToShellPotential(Composite):
             rows.append(ShellTotal(direct + mirrored * beyond_plane))
         return Stack(tuple(rows), axes_after=1)
 
+    @override
+    def label(self) -> str:
+        return r"$\Phi(\kappa|m)$"
 
-def mode_to_shell_potential(
-    velocity_spectral: Expression, wavenumbers: tuple[tuple[int, ...], ...]
-) -> Request:
-    """Return the ``ModeToShellPotential`` with attributes ``sampled_wavenumbers``."""
-    return Request(
-        ModeToShellPotential(velocity_spectral, wavenumbers),
-        r"$\Phi(\kappa|m)$",
-        (_sampled(wavenumbers), GIVING_WAVENUMBER),
-        {
-            "sampled_wavenumbers": Capture(
-                "sampled_wavenumbers", torch.tensor(wavenumbers)
-            )
-        },
-    )
+    @override
+    def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
+        return (_sampled(self.wavenumbers), GIVING_WAVENUMBER)
+
+    @override
+    def attributes(self) -> Mapping[str, Expression]:
+        return _sampled_attributes(self.wavenumbers)
 
 
 @dataclass(frozen=True)
@@ -423,3 +409,11 @@ class EdqnmModeToModeTransfer(Operation):
         )
         rate = kernel * width**6 / (8 * math.pi**2 * k * p * q)
         return rate.where(inside, 0.0)
+
+
+def _sampled_attributes(
+    wavenumbers: tuple[tuple[int, ...], ...],
+) -> dict[str, Expression]:
+    return {
+        "sampled_wavenumbers": Capture("sampled_wavenumbers", torch.tensor(wavenumbers))
+    }
