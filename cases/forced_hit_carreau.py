@@ -29,10 +29,7 @@ from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
 from specflow.physics.kinematics import StrainRateTensorPhysical
-from specflow.physics.rheology import (
-    CarreauStressPhysical,
-    ResolvedDissipationPhysical,
-)
+from specflow.physics.rheology import ResolvedDissipationPhysical
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import (
     BudgetSpectrum,
@@ -230,13 +227,7 @@ def main() -> None:
         for name, contribution in contributions.items()
     }
     strain_physical = StrainRateTensorPhysical(velocity)
-    stress_physical = CarreauStressPhysical(
-        strain_physical,
-        ZERO_SHEAR_VISCOSITY,
-        INFINITE_SHEAR_VISCOSITY,
-        TIME_CONSTANT,
-        POWER_INDEX,
-    )
+    stress_physical = closure.stress_physical(velocity)
     viscosity_physical = closure.viscosity_physical(velocity)
     mean_viscosity = INFINITE_SHEAR_VISCOSITY + VolumeAverage(viscosity_physical)
     viscous_budget = budgets["carreau"] + budgets["diffusion"]
