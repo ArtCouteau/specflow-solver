@@ -43,7 +43,7 @@ One additive piece of an equation's tendency: advection, diffusion, drag, stress
 _Avoid_: kind
 
 **Form**:
-One way of computing a term, such as the divergence form of advection; the forms of a term share its parameters.
+One way of computing a term, such as the divergence form of advection; the forms of a term share its parameters, and each may add its own.
 _Avoid_: kind, variant
 
 **Linear term**:
