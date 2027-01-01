@@ -118,6 +118,6 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
     integral = evaluate(IntegralLength(Capture("spectrum", spectrum)), mesh)
     time = evaluate(LargeEddyTime(Capture("spectrum", spectrum)), mesh)
 
-    unit = length / (2 * math.pi)
+    unit = 1 / mesh.wavenumber_spacing
     assert_matches(integral, 3 * math.pi / 8 * unit)
     assert_matches(time, 3 * math.sqrt(3) * math.pi / 4 * unit)

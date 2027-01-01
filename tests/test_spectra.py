@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from fields import assert_round_off, make_mesh
+from fields import assert_round_off, make_mesh, random_velocity_spectral
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
@@ -37,16 +37,6 @@ TOLERANCE = 1e-14
 ROUND_OFF = 1e-15
 SIGNIFICANT = 1e3 * TOLERANCE
 VISCOSITY = 0.1
-
-
-def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
-    generator = torch.Generator().manual_seed(seed)
-    shape = (*leading, mesh.dimension, *mesh.physical_shape)
-    field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
-    field_spectral = mesh.decomposition.to_spectral(field_physical)
-    integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
-    field_spectral.mul_(integers_squared < (POINTS / 3) ** 2)
-    return evaluate(Project(Capture("field", field_spectral)), mesh)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -120,7 +110,7 @@ def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> 
 def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(dimension: int) -> None:
     length = 3.0
     mesh = make_mesh(POINTS, dimension, length)
-    velocity = velocity_spectral(mesh)
+    velocity = random_velocity_spectral(mesh)
 
     results = energies(mesh, velocity)
     assert results["fluctuation"] < results["energy"]
@@ -132,7 +122,7 @@ def test_the_enstrophy_spectrum_of_a_random_velocity_sums_to_its_enstrophy(
     dimension: int,
 ) -> None:
     mesh = make_mesh(POINTS, dimension)
-    velocity = Capture("velocity", velocity_spectral(mesh))
+    velocity = Capture("velocity", random_velocity_spectral(mesh))
 
     results = Plan(
         {
@@ -160,7 +150,7 @@ def test_the_enstrophy_budget_of_2d_advection_integrates_to_zero() -> None:
     budget = EnstrophyBudgetSpectrum(
         velocity, equation.contribution(advection, state, state["time"])
     )
-    values = state.populate({"velocity": velocity_spectral(mesh)}, 0.0)
+    values = state.populate({"velocity": random_velocity_spectral(mesh)}, 0.0)
 
     results = Plan(
         {
@@ -230,7 +220,7 @@ def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> No
 @pytest.mark.fast
 def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
     mesh = make_mesh(POINTS, 3)
-    velocity = velocity_spectral(mesh)
+    velocity = random_velocity_spectral(mesh)
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
@@ -243,7 +233,7 @@ def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
 def test_advection_moves_the_energy_of_a_random_velocity_between_shells() -> None:
     dimension = 3
     mesh = make_mesh(POINTS, dimension)
-    velocity = velocity_spectral(mesh)
+    velocity = random_velocity_spectral(mesh)
     advection = budget_spectra(mesh, velocity)["advection"]
 
     pi = spectral_flux(mesh, advection)
@@ -257,8 +247,8 @@ def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate
 ):
     dimension = 3
     mesh = make_mesh(POINTS, dimension, 3.0)
-    velocity = velocity_spectral(mesh, 2, seed=0)
-    forcing = velocity_spectral(mesh, 2, seed=1)
+    velocity = random_velocity_spectral(mesh, 2, seed=0)
+    forcing = random_velocity_spectral(mesh, 2, seed=1)
     budget = BudgetSpectrum(Capture("velocity", velocity), Capture("forcing", forcing))
 
     rate = evaluate(ShellIntegral(budget), mesh)
@@ -294,7 +284,7 @@ def test_the_reynolds_stresses_have_the_energies_as_their_trace(
     dimension: int,
 ) -> None:
     mesh = make_mesh(POINTS, dimension, 3.0)
-    velocity = Capture("velocity", velocity_spectral(mesh))
+    velocity = Capture("velocity", random_velocity_spectral(mesh))
     requests = {
         "stress": ReynoldsStress(velocity),
         "stress_spectrum": ReynoldsStressSpectrum(velocity),
