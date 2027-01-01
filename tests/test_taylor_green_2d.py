@@ -93,7 +93,7 @@ def test_rk4_converges_at_fourth_order(tmp_path: Path) -> None:
 def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_time(
     tmp_path: Path,
 ) -> None:
-    mesh = Mesh(CASE_POINTS, 2 * math.pi, 2)
+    mesh = make_mesh(CASE_POINTS, 2)
     equation = Equation(
         VELOCITY,
         [

@@ -11,7 +11,7 @@ from specflow.numerics.spectral import Project
 
 
 def make_mesh(points: int, dimension: int, length: float = 2 * math.pi) -> Mesh:
-    r"""Return a mesh, of length $2 \pi$ unless given."""
+    """Return a float64 mesh on the CPU."""
     return Mesh(points, length, dimension)
 
 

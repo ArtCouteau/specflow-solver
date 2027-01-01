@@ -4,7 +4,7 @@ import math
 import pytest
 import torch
 
-from fields import assert_round_off, random_velocity_spectral
+from fields import assert_round_off, make_mesh, random_velocity_spectral
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan, evaluate
@@ -58,7 +58,7 @@ def advection(form: str, dealiasing: type[QuadraticDealiasing]) -> Advection:
 def test_the_transfer_summed_over_the_giving_bands_is_the_advection_budget(
     dimension: int, dealiasing: type[QuadraticDealiasing], form: str
 ) -> None:
-    mesh = Mesh(POINTS, LENGTH, dimension)
+    mesh = make_mesh(POINTS, dimension, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
     state = State(mesh, ["velocity"])
     velocity = state["velocity"]
@@ -90,7 +90,7 @@ def test_the_transfer_summed_over_the_giving_bands_is_the_advection_budget(
 def test_the_band_to_band_transfer_is_antisymmetric(
     dimension: int, points: int, edges: tuple[int, ...]
 ) -> None:
-    mesh = Mesh(points, LENGTH, dimension)
+    mesh = make_mesh(points, dimension, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
     velocity = Capture("velocity", random_velocity_spectral(mesh))
 
@@ -123,7 +123,7 @@ SAMPLED = {2: ((1, 0), (2, -3), (-1, 2)), 3: ((1, 0, 0), (2, -1, 0), (-1, 3, 0))
 def test_the_mode_to_shell_transfer_summed_over_the_shells_is_the_advection_budget(
     dimension: int, dealiasing: type[QuadraticDealiasing], form: str
 ) -> None:
-    mesh = Mesh(POINTS, LENGTH, dimension)
+    mesh = make_mesh(POINTS, dimension, LENGTH)
     wavenumbers = SAMPLED[dimension]
     state = State(mesh, ["velocity"])
     velocity = state["velocity"]
@@ -152,7 +152,7 @@ def test_the_mode_to_shell_transfer_summed_over_the_shells_is_the_advection_budg
 def test_the_mode_to_mode_transfer_is_antisymmetric(
     dimension: int, points: int, first: tuple[int, ...], second: tuple[int, ...]
 ) -> None:
-    mesh = Mesh(points, LENGTH, dimension)
+    mesh = make_mesh(points, dimension, LENGTH)
     velocity = Capture("velocity", random_velocity_spectral(mesh))
 
     planes = evaluate(ModeToModeTransfer(velocity, (first, second)), mesh)
@@ -167,7 +167,7 @@ def test_the_mode_to_mode_transfer_is_antisymmetric(
 def test_the_potentials_bound_the_maps_and_their_shell_sums(
     dimension: int, points: int
 ) -> None:
-    mesh = Mesh(points, LENGTH, dimension)
+    mesh = make_mesh(points, dimension, LENGTH)
     velocity = Capture("velocity", random_velocity_spectral(mesh))
     wavenumbers = SAMPLED[dimension]
     requests: dict[str, Expression] = {
@@ -231,7 +231,7 @@ def triad_transfer(
 
 
 def test_the_transfer_of_one_triad_is_its_direct_sum_over_the_modes() -> None:
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     bands = (1, 2, 3, 4)
     modes = triad_modes()
     velocity = Capture("velocity", triad_velocity(mesh, modes))
@@ -245,7 +245,7 @@ def test_the_transfer_of_one_triad_is_its_direct_sum_over_the_modes() -> None:
 
 
 def test_the_mode_to_mode_transfer_of_one_triad_has_its_closed_form() -> None:
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     modes = triad_modes()
     velocity = Capture("velocity", triad_velocity(mesh, modes))
     k = (1, 0)
@@ -276,7 +276,7 @@ def edqnm_transfer(
 
 
 def test_the_edqnm_band_to_band_transfer_is_antisymmetric() -> None:
-    mesh = Mesh(32, LENGTH, 3)
+    mesh = make_mesh(32, 3, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
     shells = evaluate(ShellWavenumbers(), mesh).numel()
     generator = torch.Generator().manual_seed(0)
@@ -291,7 +291,7 @@ def test_the_edqnm_band_to_band_transfer_is_antisymmetric() -> None:
 
 
 def test_the_edqnm_transfer_vanishes_at_equipartition() -> None:
-    mesh = Mesh(32, LENGTH, 3)
+    mesh = make_mesh(32, 3, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
     spectrum = evaluate(ShellWavenumbers(), mesh).square()
 
@@ -317,7 +317,7 @@ def one_shell_transfer(mesh: Mesh, shell: int, energy: float, receiver: int) -> 
 
 
 def test_the_edqnm_transfer_from_one_shell_has_its_closed_form() -> None:
-    mesh = Mesh(32, LENGTH, 3)
+    mesh = make_mesh(32, 3, LENGTH)
     shells = evaluate(ShellWavenumbers(), mesh).numel()
     bands = tuple(range(1, shells + 1))
     shell, energy = 5, 1.7
@@ -345,7 +345,7 @@ def edqnm_planes(
 
 
 def test_the_edqnm_mode_to_mode_transfer_vanishes_at_equipartition() -> None:
-    mesh = Mesh(16, LENGTH, 3)
+    mesh = make_mesh(16, 3, LENGTH)
     spectrum = evaluate(ShellWavenumbers(), mesh).square()
 
     planes = edqnm_planes(mesh, spectrum, ((4, 0, 0), (3, -2, 0), (5, 5, 0)))
@@ -354,7 +354,7 @@ def test_the_edqnm_mode_to_mode_transfer_vanishes_at_equipartition() -> None:
 
 
 def test_the_edqnm_mode_to_mode_transfer_is_antisymmetric() -> None:
-    mesh = Mesh(16, LENGTH, 3)
+    mesh = make_mesh(16, 3, LENGTH)
     shells = evaluate(ShellWavenumbers(), mesh).numel()
     generator = torch.Generator().manual_seed(0)
     spectrum = torch.rand(shells, generator=generator, dtype=torch.float64) + 0.1
