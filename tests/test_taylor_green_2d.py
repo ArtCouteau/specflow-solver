@@ -2,8 +2,10 @@ import math
 from pathlib import Path
 
 import h5py
+import pytest
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME, State
@@ -31,10 +33,9 @@ CASE_VISCOSITY = 0.01
 CASE_POINTS = 32
 CASE_END = 1.0
 WAVENUMBER_SQUARED = 2
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 2)
+TOLERANCE = 1e-12
+ORDER_TOLERANCE = 0.1
+FEWEST_ROWS = 10
 
 
 def exact_spectral(mesh: Mesh, time: float) -> torch.Tensor:
@@ -50,7 +51,7 @@ def norm(mesh: Mesh, field_spectral: torch.Tensor) -> float:
 def run(
     scheme: type[Integrator], time_step: float, end: float, directory: Path
 ) -> tuple[float, float]:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 2, LENGTH)
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
@@ -77,16 +78,16 @@ def run(
 def test_ifrk4_is_exact_to_round_off(tmp_path: Path) -> None:
     error, divergence = run(IFRK4, 0.03, 0.8, tmp_path)
 
-    assert error <= 1e-12
-    assert divergence <= 1e-12
+    assert error == pytest.approx(0, abs=TOLERANCE)
+    assert divergence == pytest.approx(0, abs=TOLERANCE)
 
 
 def test_rk4_converges_at_fourth_order(tmp_path: Path) -> None:
     coarse, _ = run(RK4, 0.02, 0.6, tmp_path)
     fine, divergence = run(RK4, 0.01, 0.6, tmp_path)
 
-    assert abs(math.log2(coarse / fine) - 4) <= 0.1
-    assert divergence <= 1e-12
+    assert math.log2(coarse / fine) == pytest.approx(4, abs=ORDER_TOLERANCE)
+    assert divergence == pytest.approx(0, abs=TOLERANCE)
 
 
 def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_time(
@@ -127,6 +128,6 @@ def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_t
             for name in ("kinetic_energy", "dissipation_rate", "kinetic_energy_rate")
         )
     closed_form = -2 * CASE_VISCOSITY * WAVENUMBER_SQUARED * energy
-    assert len(rate) > 10
-    torch.testing.assert_close(rate, closed_form, rtol=1e-12, atol=0)
-    torch.testing.assert_close(rate, -dissipation, rtol=1e-12, atol=0)
+    assert len(rate) > FEWEST_ROWS
+    torch.testing.assert_close(rate, closed_form, rtol=TOLERANCE, atol=0)
+    torch.testing.assert_close(rate, -dissipation, rtol=TOLERANCE, atol=0)

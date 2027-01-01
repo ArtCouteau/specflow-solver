@@ -69,6 +69,10 @@ BALANCE_END = 30.0
 WINDOW_START = 10.0
 RELATIVE_WINDOW_START = 2.0
 BLOCK_LENGTH = 4
+STANDARD_ERRORS = 2
+FLUX_RELATIVE_TOLERANCE = 1e-5
+FLUX_ABSOLUTE_TOLERANCE = 1e-8
+DISSIPATION_TOLERANCE = 1e-6
 
 
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
@@ -182,7 +186,7 @@ def test_the_forced_flow_balances_injection_and_dissipation(tmp_path: Path) -> N
         + window["standard_error/dissipation_rate"].item()
     )
     assert math.isfinite(injection)
-    assert abs(injection - dissipation) <= 2 * errors
+    assert injection == pytest.approx(dissipation, abs=STANDARD_ERRORS * errors)
 
 
 def test_the_relative_flux_and_dissipation_are_ratios_of_window_means(
@@ -215,8 +219,15 @@ def test_the_relative_flux_and_dissipation_are_ratios_of_window_means(
 
     window = read_window_statistic(path)
     expected = window["mean/flux"] / window["mean/dissipation_rate"]
-    assert torch.allclose(window["relative_flux"], expected)
-    assert window["relative_dissipation"][-1].item() == pytest.approx(1.0, abs=1e-6)
+    torch.testing.assert_close(
+        window["relative_flux"],
+        expected,
+        rtol=FLUX_RELATIVE_TOLERANCE,
+        atol=FLUX_ABSOLUTE_TOLERANCE,
+    )
+    assert window["relative_dissipation"][-1].item() == pytest.approx(
+        1.0, abs=DISSIPATION_TOLERANCE
+    )
     with h5py.File(path, "r") as statistics:
         flux = statistics["mean/flux"]
         for name in ("relative_flux", "relative_dissipation"):

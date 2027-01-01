@@ -4,8 +4,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import override
 
+import pytest
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression, Operation
 from specflow.graph.plan import evaluate
@@ -24,14 +26,11 @@ POINTS = 12
 LENGTH = 2 * math.pi
 TIME_STEP = 0.25
 SEED = 3
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 3)
+ROUND_OFF = 1e-15
 
 
 def test_a_forward_transform_has_no_nyquist_content() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3, LENGTH)
     generator = torch.Generator().manual_seed(SEED)
     field_physical = torch.randn(
         3, *mesh.physical_shape, generator=generator, dtype=mesh.dtype
@@ -104,5 +103,7 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
     final_spectral = simulation.run({"scalar": zeros}, 1.0, outputs)["scalar"]
 
     expected_mean = readers * TIME_STEP * (0 + 1 + 2 + 3)
-    assert math.isclose(final_spectral[0].real.item(), expected_mean, rel_tol=1e-15)
+    assert final_spectral[0].real.item() == pytest.approx(
+        expected_mean, rel=ROUND_OFF, abs=0
+    )
     assert torch.equal(counter.values, torch.tensor([4.0, 1.0], dtype=torch.float64))

@@ -1,7 +1,6 @@
-import math
-
 import torch
 
+from fields import make_mesh
 from specflow.graph.expressions import Capture, Multiply
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
@@ -9,10 +8,7 @@ from specflow.numerics.dealiasing import PhaseShift, TwoThirdsRule
 from specflow.numerics.spectral import SmoothingFilter, SphericalMask
 
 TOLERANCE = 1e-14
-
-
-def make_mesh(points: int, dimension: int) -> Mesh:
-    return Mesh(points, 2 * math.pi, dimension)
+SMALLEST_PRODUCT = 1.0
 
 
 def cosine(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
@@ -31,17 +27,15 @@ def product(
     return evaluate(expression, mesh)
 
 
-def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
-    assert (actual - expected).abs().max().item() <= TOLERANCE
-
-
 def test_a_band_limited_product_below_the_cutoff_is_exact() -> None:
     mesh = make_mesh(12, 1)
 
     result_spectral = product(mesh, cosine(mesh, (1,)), cosine(mesh, (2,)))
 
     expected_spectral = (cosine(mesh, (1,)) + cosine(mesh, (3,))) / 2
-    assert_close(result_spectral, expected_spectral)
+    torch.testing.assert_close(
+        result_spectral, expected_spectral, rtol=0, atol=TOLERANCE
+    )
 
 
 def test_an_aliased_product_is_removed_exactly() -> None:
@@ -49,7 +43,9 @@ def test_an_aliased_product_is_removed_exactly() -> None:
 
     result_spectral = product(mesh, cosine(mesh, (3,)), cosine(mesh, (3,)))
 
-    assert_close(result_spectral, cosine(mesh, (0,)) / 2)
+    torch.testing.assert_close(
+        result_spectral, cosine(mesh, (0,)) / 2, rtol=0, atol=TOLERANCE
+    )
 
 
 def test_the_truncation_is_spherical() -> None:
@@ -58,9 +54,11 @@ def test_the_truncation_is_spherical() -> None:
     result_spectral = product(mesh, cosine(mesh, (3, 0)), cosine(mesh, (0, 3)))
     kept_spectral = product(mesh, cosine(mesh, (3, 0)), cosine(mesh, (0, 1)))
 
-    assert_close(result_spectral, torch.zeros(()))
+    torch.testing.assert_close(
+        result_spectral, torch.zeros_like(result_spectral), rtol=0, atol=TOLERANCE
+    )
     expected_spectral = (cosine(mesh, (3, 1)) + cosine(mesh, (3, -1))) / 2
-    assert_close(kept_spectral, expected_spectral)
+    torch.testing.assert_close(kept_spectral, expected_spectral, rtol=0, atol=TOLERANCE)
 
 
 def band_limited(mesh: Mesh, radius: float, seed: int) -> torch.Tensor:
@@ -105,8 +103,10 @@ def test_phase_shifting_equals_the_zero_padded_product() -> None:
     product_spectral = fine.decomposition.to_spectral(product_physical)
     expected_spectral = truncated(coarse, fine, product_spectral)
     expected_spectral *= evaluate(SphericalMask(radius), coarse)
-    assert expected_spectral.abs().max().item() > 1.0
-    assert_close(result_spectral, expected_spectral)
+    assert expected_spectral.abs().max().item() > SMALLEST_PRODUCT
+    torch.testing.assert_close(
+        result_spectral, expected_spectral, rtol=0, atol=TOLERANCE
+    )
 
 
 def test_the_smoothing_filter_matches_its_closed_form() -> None:
@@ -118,4 +118,4 @@ def test_the_smoothing_filter_matches_its_closed_form() -> None:
     integers = mesh.integer_wavenumbers.to(mesh.dtype)
     magnitudes = integers.square().sum(dim=0).sqrt()
     expected = torch.exp(-strength * (magnitudes / (mesh.points / 2)) ** order)
-    assert_close(smoothing, expected)
+    torch.testing.assert_close(smoothing, expected, rtol=0, atol=TOLERANCE)

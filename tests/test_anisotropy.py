@@ -1,7 +1,6 @@
-import math
-
 import torch
 
+from fields import make_mesh
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan
 from specflow.mesh import Mesh
@@ -12,10 +11,6 @@ from specflow.physics.spectra import ReynoldsStressSpectrum
 
 POINTS = 12
 TOLERANCE = 1e-14
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, 3)
 
 
 def weights_of_velocity(
@@ -48,7 +43,7 @@ def assert_corner(
 
 
 def test_the_abc_flow_with_equal_coefficients_is_isotropic() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3)
     x, y, z = mesh.coordinates()
     velocity_physical = torch.stack(
         [
@@ -62,13 +57,13 @@ def test_the_abc_flow_with_equal_coefficients_is_isotropic() -> None:
 
 
 def test_the_taylor_green_vortex_is_two_component() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3)
 
     assert_corner(mesh, taylor_green_3d_physical(mesh), 2, (0.0, 1.0, 0.0))
 
 
 def test_the_shear_wave_is_one_component() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3)
     y = mesh.coordinates()[1]
     velocity_physical = torch.stack(
         [torch.sin(y), torch.zeros_like(y), torch.zeros_like(y)]
@@ -79,7 +74,7 @@ def test_the_shear_wave_is_one_component() -> None:
 
 def test_the_weights_do_not_depend_on_the_frame() -> None:
     generator = torch.Generator().manual_seed(0)
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3)
     velocity_physical = torch.randn(
         3, *mesh.physical_shape, generator=generator, dtype=mesh.dtype
     )

@@ -25,6 +25,8 @@ OWN_BENCHMARK_REYNOLDS = 100
 REYNOLDS = 1250
 VISCOSITY = 1 / REYNOLDS
 HELICITY_ROUND_OFF = 1e-12
+TOLERANCE = 1e-10
+INITIAL_TOLERANCE = 1e-12
 SHORT_END = 0.2
 TENDENCY_RATES = ("kinetic_energy_rate", "enstrophy_rate")
 
@@ -38,7 +40,7 @@ def zero_coefficient(mesh: Mesh, viscosity: float) -> StressClosure:
     )
 
 
-def assert_reproduces(output: Path, benchmark: Path, rtol: float = 1e-10) -> None:
+def assert_reproduces(output: Path, benchmark: Path, rtol: float = TOLERANCE) -> None:
     columns, expected = read_columns(output), read_columns(benchmark)
     assert columns.keys() == expected.keys()
     assert torch.equal(columns["step"], expected["step"])
@@ -56,7 +58,7 @@ def assert_rate_is_minus_the_total_dissipation(
     if closure_column is not None:
         total += columns[closure_column]
     torch.testing.assert_close(
-        columns["kinetic_energy_rate"], -total, rtol=1e-10, atol=0
+        columns["kinetic_energy_rate"], -total, rtol=TOLERANCE, atol=0
     )
 
 
@@ -70,7 +72,7 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
     rows = read_rows(output)
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 / OWN_BENCHMARK_REYNOLDS]
-    assert initial == pytest.approx(closed_forms, rel=1e-12)
+    assert initial == pytest.approx(closed_forms, rel=INITIAL_TOLERANCE)
     assert_reproduces(output, OWN_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(OWN_BENCHMARK, None)
 
@@ -83,7 +85,7 @@ def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) ->
     rows = read_rows(output)
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * VISCOSITY]
-    assert initial == pytest.approx(closed_forms, rel=1e-12)
+    assert initial == pytest.approx(closed_forms, rel=INITIAL_TOLERANCE)
     assert_reproduces(output, SMAGORINSKY_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(
         SMAGORINSKY_BENCHMARK, "residual_dissipation_rate"

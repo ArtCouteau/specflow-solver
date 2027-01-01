@@ -1,9 +1,9 @@
-import math
 from collections.abc import Callable
 
 import pytest
 import torch
 
+from fields import make_mesh
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
@@ -11,15 +11,7 @@ from specflow.numerics.spectral import Curl3D, Gradient, Project
 
 DIMENSIONS = [1, 2, 3]
 TOLERANCE = 1e-12
-
-
-def make_mesh(
-    points: int,
-    dimension: int,
-    length: float = 2 * math.pi,
-    dtype: torch.dtype = torch.float64,
-) -> Mesh:
-    return Mesh(points, length, dimension, dtype=dtype)
+MODE_TOLERANCE = 1e-7
 
 
 def mode(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
@@ -67,7 +59,10 @@ def test_gradient_of_a_single_mode(dimension: int) -> None:
     assert gradient_spectral.shape == (2, dimension, *mesh.spectral_shape)
     expected = -mode(mesh, integers) * torch.sin(phase(mesh, integers))
     torch.testing.assert_close(
-        physical(mesh, gradient_spectral), expected.expand(2, *expected.shape)
+        physical(mesh, gradient_spectral),
+        expected.expand(2, *expected.shape),
+        rtol=MODE_TOLERANCE,
+        atol=MODE_TOLERANCE,
     )
 
 
@@ -78,7 +73,12 @@ def test_projection_removes_gradients(dimension: int) -> None:
     gradient_spectral = evaluated(Gradient, mesh, potential_spectral)
     scale = gradient_spectral.abs().max().item()
     projected_spectral = evaluated(Project, mesh, gradient_spectral)
-    assert projected_spectral.abs().max().item() <= TOLERANCE * scale
+    torch.testing.assert_close(
+        projected_spectral,
+        torch.zeros_like(projected_spectral),
+        rtol=0,
+        atol=TOLERANCE * scale,
+    )
 
 
 def test_projection_preserves_a_divergence_free_field_in_2d() -> None:
@@ -89,7 +89,10 @@ def test_projection_preserves_a_divergence_free_field_in_2d() -> None:
     )
     velocity_spectral = spectral(mesh, velocity_physical)
     torch.testing.assert_close(
-        evaluated(Project, mesh, velocity_spectral), velocity_spectral
+        evaluated(Project, mesh, velocity_spectral),
+        velocity_spectral,
+        rtol=MODE_TOLERANCE,
+        atol=MODE_TOLERANCE,
     )
 
 
@@ -97,5 +100,8 @@ def test_projection_preserves_a_curl_in_3d() -> None:
     mesh = make_mesh(8, 3)
     velocity_spectral = evaluated(Curl3D, mesh, random_vector_spectral(mesh, 2))
     torch.testing.assert_close(
-        evaluated(Project, mesh, velocity_spectral), velocity_spectral
+        evaluated(Project, mesh, velocity_spectral),
+        velocity_spectral,
+        rtol=MODE_TOLERANCE,
+        atol=MODE_TOLERANCE,
     )

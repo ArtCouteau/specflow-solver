@@ -27,6 +27,8 @@ from specflow.terms import (
 )
 
 LENGTH = 2 * math.pi
+TOLERANCE = 1e-12
+ROUND_OFF = 1e-15
 
 
 def read_time_series(
@@ -93,7 +95,9 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         steps.append(snapshot.step)
         for name, value in offline.items():
             assert value.abs().max().item() > 0
-            torch.testing.assert_close(value, online[name][row], rtol=1e-12, atol=1e-15)
+            torch.testing.assert_close(
+                value, online[name][row], rtol=TOLERANCE, atol=ROUND_OFF
+            )
             snapshot.write(f"offline_{name}", value)
         with pytest.raises(ValueError, match="kinetic_energy"):
             snapshot.write("kinetic_energy", offline["kinetic_energy"])
@@ -105,6 +109,6 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         torch.testing.assert_close(
             gathered[f"offline_{name}"],
             online[name][::2],
-            rtol=1e-12,
-            atol=1e-15,
+            rtol=TOLERANCE,
+            atol=ROUND_OFF,
         )
