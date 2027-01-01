@@ -141,7 +141,7 @@ def _changes(old: ast.Module, new: ast.Module) -> Iterator[tuple[tuple[str, str]
             key = positions[id(second)], keyword
             label = f"{keyword} in {second.scope}"
             if was is None or now is None:
-                yield key, _added_or_removed(label, keyword, was, second)
+                yield key, _added_or_removed(label, keyword, was, second, new_constants)
             elif ast.dump(was) == ast.dump(now):
                 yield key, ""
             else:
@@ -157,7 +157,11 @@ def _change(label: str, was: ast.expr, now: ast.expr) -> str:
 
 
 def _added_or_removed(
-    label: str, keyword: str, was: ast.expr | None, comparison: _Comparison
+    label: str,
+    keyword: str,
+    was: ast.expr | None,
+    comparison: _Comparison,
+    constants: _Expressions,
 ) -> str:
     if comparison.callee == "def":
         return ""
@@ -165,7 +169,7 @@ def _added_or_removed(
         return f"{label}: {ast.unparse(was)} -> default"
     now = comparison.tolerances.get(keyword)
     default = LIBRARY_DEFAULTS.get(comparison.callee, {}).get(keyword, 0.0)
-    if now is None or not _larger(ast.Constant(default), now):
+    if now is None or not _larger(ast.Constant(default), _resolved(now, constants)):
         return ""
     return f"{label}: default -> {ast.unparse(now)}"
 
