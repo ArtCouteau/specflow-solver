@@ -11,7 +11,7 @@ from specflow.equation import Equation
 from specflow.graph.expressions import Constant, Expression
 from specflow.graph.requests import Coordinate, Request, component_coordinate
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.components import Contraction
@@ -21,7 +21,11 @@ from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 from specflow.numerics.spectral import Gradient, Project, SphericalMask
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
-from specflow.physics.kinematics import StrainRatePhysical, StrainRateTensorPhysical
+from specflow.physics.kinematics import (
+    CFLRate,
+    StrainRatePhysical,
+    StrainRateTensorPhysical,
+)
 from specflow.physics.rheology import (
     ResidualDissipationPhysical,
     ResidualStressPhysical,
@@ -128,7 +132,10 @@ def main() -> None:
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     arguments = State(mesh, [VELOCITY])
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
+    integrator = IFRK4(
+        INITIAL_TIME_STEP,
+        [TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET)],
+    )
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]

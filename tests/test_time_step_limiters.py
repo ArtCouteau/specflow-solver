@@ -15,9 +15,8 @@ from specflow.integrators import (
     IFRK4,
     LANDING_TOLERANCE,
     RK4,
-    CFLLimiter,
-    DiffusionLimiter,
     Integrator,
+    TimeStepLimiter,
 )
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -26,7 +25,12 @@ from specflow.numerics.spectral import Project, SphericalMask, ToPhysical
 from specflow.outputs import Diagnostics, Outputs, Restart, gather
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
-from specflow.physics.kinematics import CFLNumber, StrainRateTensorPhysical
+from specflow.physics.kinematics import (
+    CFLNumber,
+    CFLRate,
+    DiffusionRate,
+    StrainRateTensorPhysical,
+)
 from specflow.physics.rheology import CarreauViscosityPhysical
 from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
@@ -54,7 +58,7 @@ def make_mesh() -> Mesh:
 
 
 def make_integrator() -> Integrator:
-    return IFRK4(INITIAL, [CFLLimiter(Argument(VELOCITY), TARGET)])
+    return IFRK4(INITIAL, [TimeStepLimiter("cfl", CFLRate(Argument(VELOCITY)), TARGET)])
 
 
 def make_simulation(mesh: Mesh, integrator: Integrator | None = None) -> Simulation:
@@ -229,7 +233,14 @@ def test_a_non_finite_diagnostic_stops_the_run_at_its_first_output_time(
 def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> None:
     mesh = make_mesh()
     diffusion = Diffusion(VISCOSITY)
-    integrator = RK4(INITIAL, [DiffusionLimiter(Constant(VISCOSITY), DIFFUSION_TARGET)])
+    integrator = RK4(
+        INITIAL,
+        [
+            TimeStepLimiter(
+                "diffusion", DiffusionRate(Constant(VISCOSITY)), DIFFUSION_TARGET
+            )
+        ],
+    )
     terms = [
         diffusion,
         AdvectionDivergenceFormVector(
@@ -273,7 +284,10 @@ def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     equation = Equation(VELOCITY, terms, projection=Project)
     arguments = State(mesh, [VELOCITY])
     diffusivity = closure.viscosity_physical(arguments[VELOCITY])
-    integrator = IFRK4(INITIAL, [DiffusionLimiter(diffusivity, DIFFUSION_TARGET)])
+    integrator = IFRK4(
+        INITIAL,
+        [TimeStepLimiter("diffusion", DiffusionRate(diffusivity), DIFFUSION_TARGET)],
+    )
     simulation = Simulation(mesh, [equation], integrator)
 
     simulation.run(

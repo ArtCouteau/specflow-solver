@@ -11,7 +11,7 @@ import torch
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -19,6 +19,7 @@ from specflow.numerics.shells import ShellWavenumbers
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.physics.kinematics import CFLRate, DiffusionRate
 from specflow.processing.export import export
 from specflow.request_sets import Requests, energetics, scales, spectra, time_stepping
 from specflow.run_info import RunInfo
@@ -140,8 +141,8 @@ def main() -> None:
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
-            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
+            TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET),
+            TimeStepLimiter("diffusion", DiffusionRate(diffusivity), DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
