@@ -1,6 +1,6 @@
 # Coding standards
 
-The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings, no boolean passed by position), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods, private functions below the classes and the public functions, double backticks in docstrings, no docstring body without a formula, and in the tests no bare number as a bound and no tensor comparison without `rtol` and `atol`) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits have their own hooks, which CI does not run.
+The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings, no boolean passed by position), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods, private functions below the classes and the public functions, double backticks in docstrings, no docstring body without a formula, and in the tests no bare number but zero as a bound and no tensor comparison without `rtol` and `atol`) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits have their own hooks, which CI does not run.
 
 ## Design
 
