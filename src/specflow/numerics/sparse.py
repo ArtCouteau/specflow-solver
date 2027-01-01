@@ -1,4 +1,9 @@
-"""Spectral data on a list of modes: its tables, and the operations that shape it."""
+r"""Spectral data on a list of modes: its tables, and the operations that shape it.
+
+The stored modes are those with ``inner_radius`` $< |\kappa| \le$ ``radius`` in the
+half space of the real FFT. The paired modes are those with $\kappa_z = 0$, whose
+conjugate modes $-n$ are stored too, as their partners.
+"""
 
 import math
 from dataclasses import dataclass
