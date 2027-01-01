@@ -86,7 +86,7 @@ class EnstrophySpectrum(Diagnostic):
 class EnstrophyBudgetSpectrum(Diagnostic):
     r"""The enstrophy budget $\kappa^2 \mathrm{Re}(\hat u_i^* \hat c_i)$ per shell.
 
-    The $\kappa^2$-weighted twin of `BudgetSpectrum`, for a spectral
+    The $\kappa^2$-weighted twin of ``BudgetSpectrum``, for a spectral
     contribution $c$ to the tendency of a solenoidal velocity.
     """
 
@@ -133,7 +133,7 @@ class HelicitySpectrum(Diagnostic):
 
 @dataclass(frozen=True)
 class ReynoldsStressSpectrum(Diagnostic):
-    r"""The spectrum of $\mathrm{Re}(\hat u_i^* \hat u_j)$ at the `symmetric_pairs`."""
+    r"""The spectrum of $\mathrm{Re}(\hat u_i^* \hat u_j)$ at ``symmetric_pairs``."""
 
     velocity_spectral: Expression
 
@@ -158,8 +158,8 @@ class VarianceSpectrum(Diagnostic):
     r"""The spectrum of the variance $\langle f'^2 \rangle$ of a scalar field.
 
     Its shell integral misses the Nyquist content of ``field_physical``, which
-    `ToSpectral` drops, so for a nonlinear function at the mesh points it falls
-    short of the variance at the mesh points.
+    ``ToSpectral`` drops, so for a nonlinear function at the mesh points it falls
+    short of $\langle f'^2 \rangle$ at the mesh points.
     """
 
     field_physical: Expression

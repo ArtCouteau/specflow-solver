@@ -93,10 +93,7 @@ class SparseLocalModes(Geometry):
 
 @dataclass(frozen=True)
 class SparseLocalIndices(Geometry):
-    """The indices of this rank's modes in its spectral block, of shape $(d, S_r)$.
-
-    They are on the mesh's device.
-    """
+    """The $(d, S_r)$ indices of this rank's modes in its block, on the mesh device."""
 
     inner_radius: float
     radius: float

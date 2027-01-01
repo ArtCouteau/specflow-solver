@@ -69,7 +69,7 @@ class KineticEnergyRate(Diagnostic):
 class EnstrophyRate(Diagnostic):
     r"""The rate of the enstrophy $\tfrac12 \langle \omega^2 \rangle$ of the tendency.
 
-    The $\kappa^2$-weighted twin of `KineticEnergyRate`.
+    The $\kappa^2$-weighted twin of ``KineticEnergyRate``.
     """
 
     velocity_spectral: Expression
@@ -110,7 +110,7 @@ class FluctuationKineticEnergy(Diagnostic):
 
 @dataclass(frozen=True)
 class ReynoldsStress(Diagnostic):
-    r"""The Reynolds stresses $\langle u'_i u'_j \rangle$ at the `symmetric_pairs`."""
+    r"""The Reynolds stresses $\langle u'_i u'_j \rangle$ at the ``symmetric_pairs``."""
 
     velocity_spectral: Expression
 

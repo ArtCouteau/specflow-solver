@@ -80,6 +80,17 @@ def check_message(message: str, staged: Sequence[Path]) -> list[str]:
     return refusals
 
 
+def main(arguments: Sequence[str]) -> int:
+    """Check the message in the given file against the index; return the exit code."""
+    message = Path(arguments[0]).read_text(encoding="utf-8")
+    names = _git("diff", "--cached", "--name-only", "--no-renames", "-z")
+    staged = [Path(name) for name in names.split("\0") if name]
+    refusals = check_message(message, staged)
+    for refusal in refusals:
+        print(refusal)
+    return 1 if refusals else 0
+
+
 def _git(*arguments: str) -> str:
     return subprocess.run(
         ["git", *arguments], check=True, capture_output=True, text=True
@@ -324,17 +335,6 @@ def _pairs(
                     new.remove(second)
                     yield first, second
                     break
-
-
-def main(arguments: Sequence[str]) -> int:
-    """Check the message in the given file against the index; return the exit code."""
-    message = Path(arguments[0]).read_text(encoding="utf-8")
-    names = _git("diff", "--cached", "--name-only", "--no-renames", "-z")
-    staged = [Path(name) for name in names.split("\0") if name]
-    refusals = check_message(message, staged)
-    for refusal in refusals:
-        print(refusal)
-    return 1 if refusals else 0
 
 
 if __name__ == "__main__":

@@ -113,9 +113,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    arguments = parser.parse_args()
-    points: int = arguments.points
-    output: Path = arguments.output or Path(f"forced_2d_turbulence_{points}")
+    options = parser.parse_args()
+    points: int = options.points
+    output: Path = options.output or Path(f"forced_2d_turbulence_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

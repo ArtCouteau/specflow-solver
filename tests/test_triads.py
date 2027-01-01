@@ -42,10 +42,6 @@ def velocity_spectral(mesh: Mesh) -> torch.Tensor:
     return evaluate(Project(Capture("field", field_spectral)), mesh)
 
 
-def shell_width(mesh: Mesh) -> float:
-    return 2 * math.pi / mesh.length
-
-
 def band_matrix(transfer: torch.Tensor, bands: tuple[int, ...]) -> torch.Tensor:
     rows = [
         transfer[:, lower:upper].sum(-1) for lower, upper in itertools.pairwise(bands)
@@ -212,7 +208,7 @@ def triad_modes() -> dict[tuple[int, int], torch.Tensor]:
 def triad_velocity(
     mesh: Mesh, modes: dict[tuple[int, int], torch.Tensor]
 ) -> torch.Tensor:
-    x, y = mesh.coordinates() * shell_width(mesh)
+    x, y = mesh.coordinates() * mesh.wavenumber_spacing
     velocity_physical = torch.zeros((2, *mesh.physical_shape), dtype=torch.complex128)
     for (n_x, n_y), coefficients in modes.items():
         wave = torch.exp(1j * (n_x * x + n_y * y))
@@ -233,7 +229,9 @@ def triad_transfer(
             p = (k[0] - q[0], k[1] - q[1])
             if p not in modes:
                 continue
-            wavenumbers_q = torch.tensor(q, dtype=torch.complex128) * shell_width(mesh)
+            wavenumbers_q = (
+                torch.tensor(q, dtype=torch.complex128) * mesh.wavenumber_spacing
+            )
             advecting = (modes[p] * 1j * wavenumbers_q).sum()
             product = (u_k.conj() * advecting * u_q).sum()
             expected[band(k), band(q)] -= product.real
@@ -248,7 +246,7 @@ def test_the_transfer_of_one_triad_is_its_direct_sum_over_the_modes() -> None:
 
     transfer = evaluate(ShellToShellTransfer(velocity, bands, TwoThirdsRule), mesh)
 
-    matrix = band_matrix(transfer, bands) * shell_width(mesh)
+    matrix = band_matrix(transfer, bands) * mesh.wavenumber_spacing
     expected = triad_transfer(mesh, modes, bands)
     assert expected.abs().max() > 0.01
     assert_round_off(matrix, expected, expected)
@@ -266,7 +264,9 @@ def test_the_mode_to_mode_transfer_of_one_triad_has_its_closed_form() -> None:
     for q, u_q in modes.items():
         p = (k[0] - q[0], k[1] - q[1])
         if p in modes:
-            wavenumbers_q = torch.tensor(q, dtype=torch.complex128) * shell_width(mesh)
+            wavenumbers_q = (
+                torch.tensor(q, dtype=torch.complex128) * mesh.wavenumber_spacing
+            )
             advecting = (modes[p] * 1j * wavenumbers_q).sum()
             product = (modes[k].conj() * advecting * u_q).sum()
             expected[q[0] % mesh.points, q[1] % mesh.points] = -product.real
@@ -309,7 +309,7 @@ def test_the_edqnm_transfer_vanishes_at_equipartition() -> None:
 
 
 def one_shell_transfer(mesh: Mesh, shell: int, energy: float, receiver: int) -> float:
-    width = shell_width(mesh)
+    width = mesh.wavenumber_spacing
     k, s = receiver * width, shell * width
     x = (s**2 + s**2 - k**2) / (2 * s * s)
     y = (k**2 + s**2 - s**2) / (2 * k * s)

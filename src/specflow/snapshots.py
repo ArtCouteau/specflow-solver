@@ -77,10 +77,7 @@ class Snapshot:
 
 
 def offline_processes(plan: Plan) -> tuple[StochasticProcess, ...]:
-    """Return the processes a plan of the offline pass reads, by name.
-
-    A snapshot holds no other capture, so a plan reading one is refused.
-    """
+    """Return the processes an offline plan reads, by name, refusing other captures."""
     others = sorted(
         capture.name
         for capture in plan.captures
@@ -253,6 +250,11 @@ def code_commit() -> str:
     return commit
 
 
+def dtype_name(mesh: Mesh) -> str:
+    """Return the name of the mesh's dtype, without its ``torch.`` prefix."""
+    return str(mesh.dtype).removeprefix("torch.")
+
+
 def _groups(group: h5py.Group, name: str, path: Path) -> dict[str, h5py.Group]:
     parent = read_group(group, name)
     groups: dict[str, h5py.Group] = {}
@@ -278,8 +280,3 @@ def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:
     dataset = read_dataset(group, key)
     full_spectral = torch.from_numpy(dataset[()]).to(mesh.device)
     return mesh.decomposition.scatter(full_spectral)
-
-
-def dtype_name(mesh: Mesh) -> str:
-    """Return the name of the mesh's dtype, without its ``torch.`` prefix."""
-    return str(mesh.dtype).removeprefix("torch.")

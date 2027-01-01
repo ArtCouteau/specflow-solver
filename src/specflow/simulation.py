@@ -64,19 +64,7 @@ class _Pace:
 
 
 class Simulation:
-    """Equations advanced by an integrator, which owns its time-step limiters.
-
-    The simulation builds its ``state`` from its equations' variables; the
-    requests of its outputs are built on it. A run advances the stochastic
-    processes that the integrator's plans and the outputs' plans read.
-
-    A run builds timed plans if ``timed`` is set when it starts, and then logs
-    the share of each plan in its wall time, which spans the whole run, the
-    building of the plans included; that building counts as outside the plans.
-    A run opens its log with a sentence naming its case, the script launched,
-    and its commit, followed by the table of its run info,
-    and logs its progress every ``log_every`` steps.
-    """
+    """Equations advanced by an integrator, which owns its time-step limiters."""
 
     def __init__(
         self,
@@ -182,9 +170,9 @@ class Simulation:
         position = _Position(start.time, start.step)
         run_start = clock.perf_counter()
         resumed = start.resumed is not None
-        self._log_start(resumed, outputs)
+        self._log_start(outputs, resumed=resumed)
         integrator.setup(self.mesh, self.equations, self.state, timed=self.timed)
-        stops = _stops(start.time, end, outputs.outputs, resumed)
+        stops = _stops(start.time, end, outputs.outputs, resumed=resumed)
         due = {stop.due for stop in stops}
         writer = outputs.open(self.mesh, due, values, resumed=resumed, timed=self.timed)
         try:
@@ -288,7 +276,7 @@ class Simulation:
             lines.extend(_cuda_memory(self.mesh.device))
         logger.info("\n".join(lines))
 
-    def _log_start(self, resumed: bool, outputs: Outputs) -> None:
+    def _log_start(self, outputs: Outputs, *, resumed: bool) -> None:
         """Log the sentence that opens a run and the table of its run info."""
         case = Path(sys.argv[0]).stem
         commit = code_commit()
@@ -322,12 +310,7 @@ class Simulation:
 
 
 def _cuda_memory(device: torch.device) -> list[str]:
-    """Return the peak memory line of a CUDA device, and log its summary at DEBUG.
-
-    A CUDA error while reading them, such as after a device-side assert, is
-    logged as a warning instead of raised, so it never masks the error of a
-    failed run.
-    """
+    """Return the peak memory line of a device, or warn if CUDA fails to give it."""
     try:
         summary = torch.cuda.memory_summary(device)
         peak = torch.cuda.max_memory_allocated(device) / 1e9
@@ -370,7 +353,7 @@ def _check_end(time: float, end: float) -> None:
 
 
 def _stops(
-    time: float, end: float, outputs: Sequence[Output], resumed: bool
+    time: float, end: float, outputs: Sequence[Output], *, resumed: bool
 ) -> list[_Stop]:
     intervals = [output.interval for output in outputs]
     positions = range(len(outputs))

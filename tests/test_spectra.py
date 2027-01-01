@@ -65,10 +65,6 @@ def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
     return mesh.decomposition.to_spectral(torch.stack(components))
 
 
-def shell_width(mesh: Mesh) -> float:
-    return 2 * math.pi / mesh.length
-
-
 def navier_stokes(mesh: Mesh) -> Equation:
     terms = [
         Diffusion(VISCOSITY),
@@ -122,8 +118,8 @@ def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> 
 
     spectrum, energy = results["spectrum"], results["energy"]
     fluctuation = results["fluctuation"]
-    total = spectrum.sum(-1) * shell_width(mesh)
-    without_mean = spectrum[..., 1:].sum(-1) * shell_width(mesh)
+    total = spectrum.sum(-1) * mesh.wavenumber_spacing
+    without_mean = spectrum[..., 1:].sum(-1) * mesh.wavenumber_spacing
     torch.testing.assert_close(total, energy, rtol=TOLERANCE, atol=0)
     torch.testing.assert_close(without_mean, fluctuation, rtol=TOLERANCE, atol=0)
 
@@ -194,7 +190,7 @@ def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
     spectrum = energies(mesh, taylor_green_spectral(mesh))["spectrum"]
 
     expected = torch.zeros_like(spectrum)
-    expected[shell] = 0.125 / shell_width(mesh)
+    expected[shell] = 0.125 / mesh.wavenumber_spacing
     torch.testing.assert_close(spectrum, expected, rtol=TOLERANCE, atol=TOLERANCE)
 
 
@@ -246,7 +242,7 @@ def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
 
     dissipation_rate = DissipationRate(Capture("velocity", velocity), VISCOSITY)
     dissipation = evaluate(dissipation_rate, mesh)
-    total = diffusion.sum(-1) * shell_width(mesh)
+    total = diffusion.sum(-1) * mesh.wavenumber_spacing
     assert_budget_close(total, -dissipation, dissipation)
 
 

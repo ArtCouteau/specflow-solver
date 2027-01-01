@@ -45,7 +45,7 @@ class BandCentres(Operation):
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
         edges = torch.tensor(self.bands, dtype=mesh.dtype, device=mesh.device)
-        return (edges[:-1] + edges[1:] - 1).mul_(math.pi / mesh.length)
+        return (edges[:-1] + edges[1:] - 1).mul_(0.5 * mesh.wavenumber_spacing)
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ class SampledWavenumbers(Operation):
     @override
     def compute(self, mesh: Mesh) -> torch.Tensor:
         integers = torch.tensor(self.wavenumbers, dtype=mesh.dtype, device=mesh.device)
-        return integers.square().sum(-1).sqrt_().mul_(2 * math.pi / mesh.length)
+        return integers.square().sum(-1).sqrt_().mul_(mesh.wavenumber_spacing)
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ class PlaneWavenumbers(Operation):
         last_of_2d = mesh.dimension == 2 and self.axis == 1
         beyond = points // 2 if last_of_2d else points // 2 - 1
         integers = torch.where(indices > beyond, indices - points, indices)
-        return integers.to(mesh.dtype).mul_(2 * math.pi / mesh.length)
+        return integers.to(mesh.dtype).mul_(mesh.wavenumber_spacing)
 
 
 GIVING_WAVENUMBER = Coordinate("giving_wavenumber", r"$\kappa'$", ShellWavenumbers())
@@ -81,13 +81,6 @@ GIVING_PLANE = (
     Coordinate("giving_x_wavenumber", r"$\kappa'_x$", PlaneWavenumbers(0)),
     Coordinate("giving_y_wavenumber", r"$\kappa'_y$", PlaneWavenumbers(1)),
 )
-
-
-def _sampled(wavenumbers: tuple[tuple[int, ...], ...]) -> Coordinate:
-    r"""Return the coordinate of the sampled receivers $|\kappa|$."""
-    return Coordinate(
-        "sampled_wavenumber", r"$|\kappa|$", SampledWavenumbers(wavenumbers)
-    )
 
 
 @dataclass(frozen=True)
@@ -125,21 +118,6 @@ class ShellToShellTransfer(Diagnostic):
     @override
     def attributes(self) -> Mapping[str, Expression]:
         return {"band_edges": Capture("band_edges", torch.tensor(self.bands))}
-
-
-def _transfer_halves(
-    velocity_spectral: Expression, wavenumber: tuple[int, ...]
-) -> tuple[Expression, Expression]:
-    r"""Return $T(\kappa|\kappa')$ and $T(\kappa|-\kappa')$ at each stored $\kappa'$."""
-    mirror = tuple(-n for n in wavenumber)
-    value = ModeValue(velocity_spectral, wavenumber)
-    direct = Inner(Conjugate(value), velocity_spectral) * Divergence(
-        ConvolutionPartner(velocity_spectral, wavenumber)
-    )
-    mirrored = Inner(value, velocity_spectral) * Divergence(
-        ConvolutionPartner(velocity_spectral, mirror)
-    )
-    return -RealPart(direct), -RealPart(mirrored)
 
 
 @dataclass(frozen=True)
@@ -202,19 +180,6 @@ class ModeToShellTransfer(Diagnostic):
         return _sampled_attributes(self.wavenumbers)
 
 
-def _potential_halves(
-    velocity_spectral: Expression, wavenumber: tuple[int, ...], width: float
-) -> tuple[Expression, Expression]:
-    r"""Return $\Phi(\kappa|\kappa')$ and $\Phi(\kappa|-\kappa')$."""
-    energy_spectral = 0.5 * SquaredNormVector(velocity_spectral)
-    mirror = tuple(-n for n in wavenumber)
-    prefactor = 2**1.5 * width * math.sqrt(sum(n * n for n in wavenumber))
-    value = ModeValue(energy_spectral, wavenumber)
-    direct = value * energy_spectral * ConvolutionPartner(energy_spectral, wavenumber)
-    mirrored = value * energy_spectral * ConvolutionPartner(energy_spectral, mirror)
-    return prefactor * direct**0.5, prefactor * mirrored**0.5
-
-
 @dataclass(frozen=True)
 class ModeToModePotential(Diagnostic):
     r"""The potential $\Phi(\kappa|\kappa')$ on the plane $\kappa'_3 = 0$, or 2D."""
@@ -224,7 +189,7 @@ class ModeToModePotential(Diagnostic):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        width = 2 * math.pi / mesh.length
+        width = mesh.wavenumber_spacing
         rows: list[Expression] = []
         for wavenumber in self.wavenumbers:
             direct, mirrored = _potential_halves(
@@ -258,7 +223,7 @@ class ModeToShellPotential(Diagnostic):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        width = 2 * math.pi / mesh.length
+        width = mesh.wavenumber_spacing
         rows: list[Expression] = []
         for wavenumber in self.wavenumbers:
             direct, mirrored = _potential_halves(
@@ -293,34 +258,6 @@ class Efficiency(Composite):
         return self.transfer * SafeReciprocal(self.potential)
 
 
-def _rates(
-    wavenumbers: torch.Tensor, spectrum: torch.Tensor, viscosity: float, damping: float
-) -> torch.Tensor:
-    r"""Return the damping rates $\eta = \nu \kappa^2 + \lambda [\kappa^3 E]^{1/2}$."""
-    rates = (wavenumbers**3 * spectrum).sqrt_().mul_(damping)
-    return rates.add_(viscosity * wavenumbers.square())
-
-
-def _cosine(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
-    r"""Return the cosine $(a^2 + b^2 - c^2) / (2 a b)$ of the angle facing $c$."""
-    return (a**2 + b**2 - c**2) / (2 * a * b)
-
-
-def _kernel(
-    sides: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
-    spectra: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
-    rates: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
-    cosines: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
-) -> torch.Tensor:
-    r"""Return $S = \theta_{kpq} \frac{xy + z^3}{q} E(q) [k^2 E(p) - p^2 E(k)]$."""
-    k, p, q = sides
-    energy_k, energy_p, energy_q = spectra
-    x, y, z = cosines
-    relaxation = 1 / (rates[0] + rates[1] + rates[2])
-    bracket = k**2 * energy_p - p**2 * energy_k
-    return relaxation * ((x * y + z**3) / q) * energy_q * bracket
-
-
 @dataclass(frozen=True)
 class EdqnmShellToShellTransfer(Operation):
     r"""The EDQNM estimate $\Delta\kappa^2 \sum_{p \in Q} \sum_q S(\kappa_m, p, q)$."""
@@ -332,7 +269,7 @@ class EdqnmShellToShellTransfer(Operation):
 
     @override
     def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-        width = 2 * math.pi / mesh.length
+        width = mesh.wavenumber_spacing
         shells = spectrum.shape[-1]
         wavenumbers = torch.arange(
             shells, dtype=spectrum.dtype, device=spectrum.device
@@ -374,7 +311,7 @@ class EdqnmModeToModeTransfer(Operation):
 
     @override
     def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-        width = 2 * math.pi / mesh.length
+        width = mesh.wavenumber_spacing
         shells = spectrum.shape[-1]
         centres = torch.arange(
             shells, dtype=spectrum.dtype, device=spectrum.device
@@ -409,6 +346,69 @@ class EdqnmModeToModeTransfer(Operation):
         )
         rate = kernel * width**6 / (8 * math.pi**2 * k * p * q)
         return rate.where(inside, 0.0)
+
+
+def _sampled(wavenumbers: tuple[tuple[int, ...], ...]) -> Coordinate:
+    r"""Return the coordinate of the sampled receivers $|\kappa|$."""
+    return Coordinate(
+        "sampled_wavenumber", r"$|\kappa|$", SampledWavenumbers(wavenumbers)
+    )
+
+
+def _transfer_halves(
+    velocity_spectral: Expression, wavenumber: tuple[int, ...]
+) -> tuple[Expression, Expression]:
+    r"""Return $T(\kappa|\kappa')$ and $T(\kappa|-\kappa')$ at each stored $\kappa'$."""
+    mirror = tuple(-n for n in wavenumber)
+    value = ModeValue(velocity_spectral, wavenumber)
+    direct = Inner(Conjugate(value), velocity_spectral) * Divergence(
+        ConvolutionPartner(velocity_spectral, wavenumber)
+    )
+    mirrored = Inner(value, velocity_spectral) * Divergence(
+        ConvolutionPartner(velocity_spectral, mirror)
+    )
+    return -RealPart(direct), -RealPart(mirrored)
+
+
+def _potential_halves(
+    velocity_spectral: Expression, wavenumber: tuple[int, ...], width: float
+) -> tuple[Expression, Expression]:
+    r"""Return $\Phi(\kappa|\kappa')$ and $\Phi(\kappa|-\kappa')$."""
+    energy_spectral = 0.5 * SquaredNormVector(velocity_spectral)
+    mirror = tuple(-n for n in wavenumber)
+    prefactor = 2**1.5 * width * math.sqrt(sum(n * n for n in wavenumber))
+    value = ModeValue(energy_spectral, wavenumber)
+    direct = value * energy_spectral * ConvolutionPartner(energy_spectral, wavenumber)
+    mirrored = value * energy_spectral * ConvolutionPartner(energy_spectral, mirror)
+    return prefactor * direct**0.5, prefactor * mirrored**0.5
+
+
+def _rates(
+    wavenumbers: torch.Tensor, spectrum: torch.Tensor, viscosity: float, damping: float
+) -> torch.Tensor:
+    r"""Return the damping rates $\eta = \nu \kappa^2 + \lambda [\kappa^3 E]^{1/2}$."""
+    rates = (wavenumbers**3 * spectrum).sqrt_().mul_(damping)
+    return rates.add_(viscosity * wavenumbers.square())
+
+
+def _cosine(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
+    r"""Return the cosine $(a^2 + b^2 - c^2) / (2 a b)$ of the angle facing $c$."""
+    return (a**2 + b**2 - c**2) / (2 * a * b)
+
+
+def _kernel(
+    sides: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    spectra: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    rates: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+    cosines: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
+) -> torch.Tensor:
+    r"""Return $S = \theta_{kpq} \frac{xy + z^3}{q} E(q) [k^2 E(p) - p^2 E(k)]$."""
+    k, p, q = sides
+    energy_k, energy_p, energy_q = spectra
+    x, y, z = cosines
+    relaxation = 1 / (rates[0] + rates[1] + rates[2])
+    bracket = k**2 * energy_p - p**2 * energy_k
+    return relaxation * ((x * y + z**3) / q) * energy_q * bracket
 
 
 def _sampled_attributes(

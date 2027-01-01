@@ -33,7 +33,7 @@ repos:
         pass_filenames: false
 
       - id: check-source
-        name: comment, ASCII and static method check
+        name: comment, ASCII, helper and docstring check
         entry: uv run python scripts/check_source.py
         language: system
         types: [python]
