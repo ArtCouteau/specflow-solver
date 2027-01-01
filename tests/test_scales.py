@@ -4,6 +4,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
+from fields import make_mesh
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
@@ -24,10 +25,6 @@ from specflow.physics.spectra import EnergySpectrum
 POINTS = 12
 VISCOSITY = 0.01
 TOLERANCE = 1e-14
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, 3)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -55,7 +52,7 @@ def assert_matches(actual: torch.Tensor, expected: float) -> None:
 
 
 def test_the_point_scales_match_the_taylor_green_vortex() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3)
 
     def scale(
         build: Callable[[Expression, Expression], Expression],
@@ -93,7 +90,7 @@ def test_the_point_scales_match_the_taylor_green_vortex() -> None:
 
 
 def test_the_large_scales_match_the_taylor_green_vortex() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3)
 
     def of_spectrum(build: Callable[[Expression], Expression]) -> torch.Tensor:
         return of_taylor_green(mesh, lambda velocity: build(EnergySpectrum(velocity)))
@@ -121,6 +118,6 @@ def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> N
     integral = evaluate(IntegralLength(Capture("spectrum", spectrum)), mesh)
     time = evaluate(LargeEddyTime(Capture("spectrum", spectrum)), mesh)
 
-    unit = length / (2 * math.pi)
+    unit = 1 / mesh.wavenumber_spacing
     assert_matches(integral, 3 * math.pi / 8 * unit)
     assert_matches(time, 3 * math.sqrt(3) * math.pi / 4 * unit)

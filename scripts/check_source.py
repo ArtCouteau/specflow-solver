@@ -10,6 +10,9 @@ from pathlib import Path
 DEFAULT_DIRECTORIES = ("src", "tests", "cases", "scripts")
 DOUBLE_BACKTICKS = re.compile(r"``[^`]+``")
 FORMULA = re.compile(r"\$[^$]+\$")
+TESTS = "tests"
+TOLERANCES = ("rtol", "atol", "rel", "abs", "rel_tol", "abs_tol", "tolerance")
+TENSOR_COMPARISONS = ("assert_close", "allclose", "isclose", "assert_allclose")
 
 
 def python_files(paths: Sequence[Path]) -> Iterator[Path]:
@@ -83,6 +86,27 @@ def bodies_without_formula(path: Path) -> Iterator[tuple[int, int, str]]:
             yield line, column, first
 
 
+def bare_bounds(path: Path) -> Iterator[tuple[int, int, str]]:
+    """Yield the bounds and tolerances of a test that hold a number but zero."""
+    if TESTS not in path.parts:
+        return
+    for node in ast.walk(_parsed(path)):
+        for bound in _bounds(node):
+            if _holds_a_number(bound):
+                yield bound.lineno, bound.col_offset, ast.unparse(bound)
+
+
+def comparisons_without_tolerances(path: Path) -> Iterator[tuple[int, int, str]]:
+    """Yield the tensor comparisons of a test that leave ``rtol`` or ``atol`` out."""
+    if TESTS not in path.parts:
+        return
+    for node in ast.walk(_parsed(path)):
+        if isinstance(node, ast.Call) and _called(node) in TENSOR_COMPARISONS:
+            given = {keyword.arg for keyword in node.keywords}
+            if not given >= {"rtol", "atol"}:
+                yield node.lineno, node.col_offset, ast.unparse(node.func)
+
+
 CHECKS: tuple[tuple[str, Callable[[Path], Iterator[tuple[int, int, str]]]], ...] = (
     ("comment", comments),
     ("non-ASCII character", non_ascii),
@@ -90,6 +114,8 @@ CHECKS: tuple[tuple[str, Callable[[Path], Iterator[tuple[int, int, str]]]], ...]
     ("private function above a class or public function", helpers_above),
     ("backtick not doubled in docstring", undoubled_backticks),
     ("docstring body without a formula", bodies_without_formula),
+    ("bare number as a bound", bare_bounds),
+    ("tensor comparison without rtol and atol", comparisons_without_tolerances),
 )
 
 
@@ -131,6 +157,59 @@ def _docstrings(path: Path) -> Iterator[tuple[int, int, str]]:
             docstring = ast.get_docstring(node)
             if docstring is not None:
                 yield node.body[0].lineno, node.body[0].col_offset, docstring
+
+
+def _bounds(node: ast.AST) -> Iterator[ast.expr]:
+    """Yield the sides of the orderings an assertion holds, or the tolerances given."""
+    match node:
+        case ast.Assert(test=test):
+            for inner in ast.walk(test):
+                if isinstance(inner, ast.Compare) and any(
+                    isinstance(sign, ast.Lt | ast.LtE | ast.Gt | ast.GtE)
+                    for sign in inner.ops
+                ):
+                    yield from (inner.left, *inner.comparators)
+        case ast.Call(args=arguments, keywords=keywords):
+            yield from (word.value for word in keywords if word.arg in TOLERANCES)
+            if _called(node) == "approx":
+                yield from arguments[1:]
+        case ast.arguments():
+            positional = [*node.posonlyargs, *node.args]
+            trailing = positional[len(positional) - len(node.defaults) :]
+            pairs = [
+                *zip(trailing, node.defaults, strict=True),
+                *zip(node.kwonlyargs, node.kw_defaults, strict=True),
+            ]
+            for argument, default in pairs:
+                if argument.arg in TOLERANCES and default is not None:
+                    yield default
+        case _:
+            pass
+
+
+def _called(call: ast.Call) -> str:
+    match call.func:
+        case ast.Name(id=name) | ast.Attribute(attr=name):
+            return name
+        case _:
+            return ""
+
+
+def _holds_a_number(expression: ast.expr) -> bool:
+    """Return whether the arithmetic of a bound holds a number but zero."""
+    match expression:
+        case ast.Constant(value=int() | float() as number):
+            return number != 0
+        case ast.UnaryOp(operand=operand):
+            return _holds_a_number(operand)
+        case ast.BinOp(left=left, op=ast.Pow()):
+            return _holds_a_number(left)
+        case ast.BinOp(left=left, right=right):
+            return _holds_a_number(left) or _holds_a_number(right)
+        case ast.Call(func=ast.Name(id="max" | "min" | "float"), args=arguments):
+            return any(_holds_a_number(argument) for argument in arguments)
+        case _:
+            return False
 
 
 if __name__ == "__main__":

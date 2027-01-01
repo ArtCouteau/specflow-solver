@@ -1,9 +1,9 @@
-import math
 from collections.abc import Mapping
 from typing import override
 
 import torch
 
+from fields import assert_round_off, make_mesh
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
@@ -15,20 +15,11 @@ from specflow.terms import Diffusion, NonlinearTerm
 TOLERANCE = 1e-12
 
 
-def make_mesh(points: int, dimension: int, length: float = 2 * math.pi) -> Mesh:
-    return Mesh(points, length, dimension)
-
-
 def random_spectral(mesh: Mesh, *components: int, seed: int = 0) -> torch.Tensor:
     generator = torch.Generator().manual_seed(seed)
     shape = (*components, *mesh.physical_shape)
     field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
     return mesh.decomposition.to_spectral(field_physical)
-
-
-def assert_close(actual: torch.Tensor, expected: torch.Tensor) -> None:
-    scale = max(expected.abs().max().item(), 1.0)
-    assert (actual - expected).abs().max().item() <= TOLERANCE * scale
 
 
 class Source(NonlinearTerm):
@@ -56,10 +47,11 @@ def test_contributions_sum_to_the_tendency() -> None:
 
     tendency = equation.linear_operator() * state["scalar"] + nonlinear
     total = sum((evaluate(c, mesh, values) for c in contributions), torch.zeros(()))
-    assert_close(total, evaluate(tendency, mesh, values))
-    assert_close(
+    assert_round_off(total, evaluate(tendency, mesh, values), tolerance=TOLERANCE)
+    assert_round_off(
         evaluate(nonlinear, mesh, values),
         evaluate(source.contribution(state, time), mesh, values),
+        tolerance=TOLERANCE,
     )
 
 
@@ -86,10 +78,12 @@ def test_projection_applies_to_each_contribution_and_the_nonlinear_tendency() ->
     expected_diffusion = evaluate(
         Project(Capture("field", multiplier * values["velocity"])), mesh
     )
-    assert_close(nonlinear_spectral, expected_source)
-    assert_close(contributions["source"], expected_source)
-    assert_close(contributions["diffusion"], expected_diffusion)
+    assert_round_off(nonlinear_spectral, expected_source, tolerance=TOLERANCE)
+    assert_round_off(contributions["source"], expected_source, tolerance=TOLERANCE)
+    assert_round_off(
+        contributions["diffusion"], expected_diffusion, tolerance=TOLERANCE
+    )
     divergence = evaluate(
         Divergence(Capture("field", contributions["diffusion"])), mesh
     )
-    assert_close(divergence, torch.zeros(()))
+    assert_round_off(divergence, torch.zeros_like(divergence), tolerance=TOLERANCE)

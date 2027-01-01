@@ -3,6 +3,7 @@ import math
 import pytest
 import torch
 
+from fields import assert_round_off, make_mesh, random_velocity_spectral
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
@@ -33,21 +34,9 @@ from specflow.terms import AdvectionDivergenceFormVector, Diffusion
 
 POINTS = 12
 TOLERANCE = 1e-14
+ROUND_OFF = 1e-15
+SIGNIFICANT = 1e3 * TOLERANCE
 VISCOSITY = 0.1
-
-
-def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
-    return Mesh(POINTS, length, dimension)
-
-
-def velocity_spectral(mesh: Mesh, *leading: int, seed: int = 0) -> torch.Tensor:
-    generator = torch.Generator().manual_seed(seed)
-    shape = (*leading, mesh.dimension, *mesh.physical_shape)
-    field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
-    field_spectral = mesh.decomposition.to_spectral(field_physical)
-    integers_squared = mesh.wavenumbers_squared * (mesh.length / (2 * math.pi)) ** 2
-    field_spectral.mul_(integers_squared < (POINTS / 3) ** 2)
-    return evaluate(Project(Capture("field", field_spectral)), mesh)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -106,13 +95,6 @@ def spectral_flux(mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
     return evaluate(SpectralFlux(Capture("spectrum", spectrum)), mesh)
 
 
-def assert_budget_close(
-    actual: torch.Tensor, expected: torch.Tensor, scale: torch.Tensor
-) -> None:
-    atol = TOLERANCE * max(float(scale.abs().max().item()), 1.0)
-    torch.testing.assert_close(actual, expected, rtol=0, atol=atol)
-
-
 def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> None:
     results = energies(mesh, velocity_spectral)
 
@@ -127,8 +109,8 @@ def assert_sums_to_the_energies(mesh: Mesh, velocity_spectral: torch.Tensor) -> 
 @pytest.mark.parametrize("dimension", [2, 3])
 def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(dimension: int) -> None:
     length = 3.0
-    mesh = make_mesh(dimension, length)
-    velocity = velocity_spectral(mesh)
+    mesh = make_mesh(POINTS, dimension, length)
+    velocity = random_velocity_spectral(mesh)
 
     results = energies(mesh, velocity)
     assert results["fluctuation"] < results["energy"]
@@ -139,8 +121,8 @@ def test_the_spectrum_of_a_random_velocity_sums_to_its_energies(dimension: int) 
 def test_the_enstrophy_spectrum_of_a_random_velocity_sums_to_its_enstrophy(
     dimension: int,
 ) -> None:
-    mesh = make_mesh(dimension)
-    velocity = Capture("velocity", velocity_spectral(mesh))
+    mesh = make_mesh(POINTS, dimension)
+    velocity = Capture("velocity", random_velocity_spectral(mesh))
 
     results = Plan(
         {
@@ -158,7 +140,7 @@ def test_the_enstrophy_spectrum_of_a_random_velocity_sums_to_its_enstrophy(
 
 
 def test_the_enstrophy_budget_of_2d_advection_integrates_to_zero() -> None:
-    mesh = make_mesh(2)
+    mesh = make_mesh(POINTS, 2)
     state = State(mesh, ["velocity"])
     velocity = state["velocity"]
     advection = AdvectionDivergenceFormVector(
@@ -168,7 +150,7 @@ def test_the_enstrophy_budget_of_2d_advection_integrates_to_zero() -> None:
     budget = EnstrophyBudgetSpectrum(
         velocity, equation.contribution(advection, state, state["time"])
     )
-    values = state.populate({"velocity": velocity_spectral(mesh)}, 0.0)
+    values = state.populate({"velocity": random_velocity_spectral(mesh)}, 0.0)
 
     results = Plan(
         {
@@ -179,12 +161,14 @@ def test_the_enstrophy_budget_of_2d_advection_integrates_to_zero() -> None:
         name="advection enstrophy budget",
     ).evaluate(values)
 
-    assert results["absolute"] > 1e3 * TOLERANCE
-    assert abs(results["integral"]) <= TOLERANCE * results["absolute"]
+    assert results["absolute"] > SIGNIFICANT
+    assert results["integral"].item() == pytest.approx(
+        0, abs=TOLERANCE * results["absolute"].item()
+    )
 
 
 def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
-    mesh = make_mesh(3)
+    mesh = make_mesh(POINTS, 3)
     shell = round(math.sqrt(3))
 
     spectrum = energies(mesh, taylor_green_spectral(mesh))["spectrum"]
@@ -196,7 +180,7 @@ def test_the_taylor_green_vortex_lies_in_one_shell() -> None:
 
 def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> None:
     integer = 2
-    mesh = make_mesh(3)
+    mesh = make_mesh(POINTS, 3)
     a, b, c = 1.0, 0.7, 0.4
     x, y, z = mesh.coordinates() * integer
     velocity_physical = torch.stack(
@@ -235,36 +219,36 @@ def test_the_helicity_of_an_abc_field_is_its_wavenumber_times_the_energy() -> No
 
 @pytest.mark.fast
 def test_the_diffusion_budget_spectrum_sums_to_minus_the_dissipation() -> None:
-    mesh = make_mesh(3)
-    velocity = velocity_spectral(mesh)
+    mesh = make_mesh(POINTS, 3)
+    velocity = random_velocity_spectral(mesh)
 
     diffusion = budget_spectra(mesh, velocity)["diffusion"]
 
     dissipation_rate = DissipationRate(Capture("velocity", velocity), VISCOSITY)
     dissipation = evaluate(dissipation_rate, mesh)
     total = diffusion.sum(-1) * mesh.wavenumber_spacing
-    assert_budget_close(total, -dissipation, dissipation)
+    assert_round_off(total, -dissipation, tolerance=TOLERANCE)
 
 
 def test_advection_moves_the_energy_of_a_random_velocity_between_shells() -> None:
     dimension = 3
-    mesh = make_mesh(dimension)
-    velocity = velocity_spectral(mesh)
+    mesh = make_mesh(POINTS, dimension)
+    velocity = random_velocity_spectral(mesh)
     advection = budget_spectra(mesh, velocity)["advection"]
 
     pi = spectral_flux(mesh, advection)
 
-    assert advection.abs().max() > 1e3 * TOLERANCE
-    assert pi.abs().max() > 1e3 * TOLERANCE
+    assert advection.abs().max() > SIGNIFICANT
+    assert pi.abs().max() > SIGNIFICANT
 
 
 def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate() -> (
     None
 ):
     dimension = 3
-    mesh = make_mesh(dimension, 3.0)
-    velocity = velocity_spectral(mesh, 2, seed=0)
-    forcing = velocity_spectral(mesh, 2, seed=1)
+    mesh = make_mesh(POINTS, dimension, 3.0)
+    velocity = random_velocity_spectral(mesh, 2, seed=0)
+    forcing = random_velocity_spectral(mesh, 2, seed=1)
     budget = BudgetSpectrum(Capture("velocity", velocity), Capture("forcing", forcing))
 
     rate = evaluate(ShellIntegral(budget), mesh)
@@ -276,12 +260,12 @@ def test_the_shell_integral_of_the_forcing_budget_spectrum_is_the_injection_rate
     assert rate.shape == (2,)
     assert rate.dtype == mesh.dtype
     assert rate.device == mesh.device
-    assert_budget_close(rate, expected, expected)
+    assert_round_off(rate, expected, tolerance=TOLERANCE)
 
 
 def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() -> None:
     phase = 1.0
-    mesh = make_mesh(3)
+    mesh = make_mesh(POINTS, 3)
     z = mesh.coordinates()[2]
     zero = torch.zeros_like(z)
     velocity_physical = torch.stack([1.5 * torch.cos(2 * z), zero, zero])
@@ -292,15 +276,15 @@ def test_the_shell_integral_of_the_budget_spectrum_of_single_modes_is_known() ->
     rate = evaluate(ShellIntegral(BudgetSpectrum(velocity, forcing)), mesh)
 
     expected = 0.5 * 1.5 * 0.4 * math.cos(phase)
-    assert rate.item() == pytest.approx(expected, rel=1e-14, abs=1e-15)
+    assert rate.item() == pytest.approx(expected, rel=TOLERANCE, abs=ROUND_OFF)
 
 
 @pytest.mark.parametrize("dimension", [2, 3])
 def test_the_reynolds_stresses_have_the_energies_as_their_trace(
     dimension: int,
 ) -> None:
-    mesh = make_mesh(dimension, 3.0)
-    velocity = Capture("velocity", velocity_spectral(mesh))
+    mesh = make_mesh(POINTS, dimension, 3.0)
+    velocity = Capture("velocity", random_velocity_spectral(mesh))
     requests = {
         "stress": ReynoldsStress(velocity),
         "stress_spectrum": ReynoldsStressSpectrum(velocity),
@@ -328,7 +312,7 @@ def test_the_reynolds_stresses_have_the_energies_as_their_trace(
 def test_the_variance_spectrum_of_a_field_without_nyquist_content_sums_to_its_variance(
     dimension: int,
 ) -> None:
-    mesh = make_mesh(dimension, 3.0)
+    mesh = make_mesh(POINTS, dimension, 3.0)
     generator = torch.Generator().manual_seed(0)
     noise_physical = torch.randn(
         mesh.physical_shape, generator=generator, dtype=mesh.dtype

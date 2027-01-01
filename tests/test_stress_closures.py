@@ -1,6 +1,7 @@
 import pytest
 import torch
 
+from fields import make_mesh, random_velocity_spectral
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan, evaluate
@@ -36,23 +37,14 @@ LENGTH = 3.0
 COEFFICIENT = 0.17
 WIDTH = LENGTH / POINTS
 TOLERANCE = 1e-12
+STRAIN_RATE_TOLERANCE = 1e-13
+EDDY_VISCOSITY_TOLERANCE = 1e-15
+CARREAU_TOLERANCE = 1e-13
+LIMIT_TOLERANCE = 1e-5
 ZERO_SHEAR = 0.2
 INFINITE_SHEAR = 0.05
 TIME_CONSTANT = 1.3
 POWER_INDEX = 0.5
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 3)
-
-
-def band_limited_velocity_spectral(mesh: Mesh) -> torch.Tensor:
-    generator = torch.Generator().manual_seed(0)
-    shape = (mesh.dimension, *mesh.physical_shape)
-    field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
-    field_spectral = mesh.decomposition.to_spectral(field_physical)
-    band = evaluate(SphericalMask(TwoThirdsRule.radius), mesh)
-    return evaluate(Project(Capture("field", field_spectral * band)), mesh)
 
 
 def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
@@ -87,8 +79,8 @@ def smagorinsky(
 def test_smagorinsky_at_a_zero_coefficient_contributes_exactly_zero(
     filter_spectral: Expression | None,
 ) -> None:
-    mesh = make_mesh()
-    velocity_spectral = band_limited_velocity_spectral(mesh)
+    mesh = make_mesh(POINTS, 3, LENGTH)
+    velocity_spectral = random_velocity_spectral(mesh)
     closure = smagorinsky(0.0, filter_spectral)
 
     c_spectral = contribution(closure, mesh, velocity_spectral)
@@ -98,8 +90,8 @@ def test_smagorinsky_at_a_zero_coefficient_contributes_exactly_zero(
 
 @pytest.mark.fast
 def test_the_smagorinsky_budget_closes_on_minus_its_residual_dissipation() -> None:
-    mesh = make_mesh()
-    velocity_spectral = band_limited_velocity_spectral(mesh)
+    mesh = make_mesh(POINTS, 3, LENGTH)
+    velocity_spectral = random_velocity_spectral(mesh)
     closure = smagorinsky(COEFFICIENT, SphericalMask(TwoThirdsRule.radius))
     c_spectral = contribution(closure, mesh, velocity_spectral)
 
@@ -116,7 +108,7 @@ def test_the_smagorinsky_budget_closes_on_minus_its_residual_dissipation() -> No
 
 
 def test_the_strain_rate_and_eddy_viscosity_match_the_taylor_green_vortex() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3, LENGTH)
     velocity_spectral = taylor_green_spectral(mesh)
     velocity = Capture("velocity", velocity_spectral)
     strain_physical = StrainRateTensorPhysical(velocity)
@@ -132,9 +124,13 @@ def test_the_strain_rate_and_eddy_viscosity_match_the_taylor_green_vortex() -> N
     shear_y = 0.5 * torch.cos(x) * torch.sin(y) * torch.sin(z)
     scale = mesh.wavenumber_spacing
     expected = 2 * scale * (diagonal**2 + shear_x**2 + shear_y**2).sqrt()
-    torch.testing.assert_close(strain_rate, expected, rtol=0.0, atol=1e-13)
+    torch.testing.assert_close(
+        strain_rate, expected, rtol=0.0, atol=STRAIN_RATE_TOLERANCE
+    )
     expected_viscosity = (COEFFICIENT * WIDTH) ** 2 * expected
-    torch.testing.assert_close(viscosity, expected_viscosity, rtol=0.0, atol=1e-15)
+    torch.testing.assert_close(
+        viscosity, expected_viscosity, rtol=0.0, atol=EDDY_VISCOSITY_TOLERANCE
+    )
 
 
 def carreau(
@@ -154,8 +150,8 @@ def carreau(
 def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
     filter_spectral: Expression | None,
 ) -> None:
-    mesh = make_mesh()
-    velocity_spectral = band_limited_velocity_spectral(mesh)
+    mesh = make_mesh(POINTS, 3, LENGTH)
+    velocity_spectral = random_velocity_spectral(mesh)
     closure = carreau(1.0, filter_spectral)
     diffusion = Diffusion(ZERO_SHEAR - INFINITE_SHEAR)
 
@@ -173,8 +169,8 @@ def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
 
 @pytest.mark.fast
 def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
-    mesh = make_mesh()
-    velocity_spectral = band_limited_velocity_spectral(mesh)
+    mesh = make_mesh(POINTS, 3, LENGTH)
+    velocity_spectral = random_velocity_spectral(mesh)
     closure = carreau(POWER_INDEX, SphericalMask(TwoThirdsRule.radius))
     c_spectral = contribution(closure, mesh, velocity_spectral)
 
@@ -193,7 +189,7 @@ def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
 
 
 def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3, LENGTH)
     velocity = Capture("velocity", taylor_green_spectral(mesh))
     strain_physical = StrainRateTensorPhysical(velocity)
     strain_rate = evaluate(StrainRatePhysical(strain_physical), mesh)
@@ -214,17 +210,22 @@ def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
     expected = excess * (1 + (TIME_CONSTANT * strain_rate) ** 2) ** (
         (POWER_INDEX - 1) / 2
     )
-    torch.testing.assert_close(viscosity(TIME_CONSTANT), expected, rtol=1e-13, atol=0.0)
     torch.testing.assert_close(
-        viscosity(0.0), torch.full_like(strain_rate, excess), rtol=1e-13, atol=0.0
+        viscosity(TIME_CONSTANT), expected, rtol=CARREAU_TOLERANCE, atol=0.0
+    )
+    torch.testing.assert_close(
+        viscosity(0.0),
+        torch.full_like(strain_rate, excess),
+        rtol=CARREAU_TOLERANCE,
+        atol=0.0,
     )
     sheared = strain_rate > 1e-3
     assert sheared.any()
-    assert viscosity(1e12)[sheared].max().item() < 1e-5 * excess
+    assert viscosity(1e12)[sheared].max().item() < LIMIT_TOLERANCE * excess
 
 
 def test_carreau_at_a_unit_power_index_has_a_mean_viscosity_budget_only() -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 3, LENGTH)
     closure = carreau(1.0, SphericalMask(TwoThirdsRule.radius))
     diffusion = Diffusion(INFINITE_SHEAR)
     equation = Equation("velocity", [diffusion, closure], projection=Project)
@@ -245,7 +246,7 @@ def test_carreau_at_a_unit_power_index_has_a_mean_viscosity_budget_only() -> Non
         "mean_budget": mean_budget,
         "fluctuating_budget": viscous_budget - mean_budget,
     }
-    values = state.populate({"velocity": band_limited_velocity_spectral(mesh)}, 0.0)
+    values = state.populate({"velocity": random_velocity_spectral(mesh)}, 0.0)
 
     results = Plan(requests, mesh, name="viscous budget split").evaluate(values)
 
