@@ -1,0 +1,3 @@
+# Every computation is an expression graph evaluated by a plan
+
+Terms, the integrator's step, the time-step limiters and the diagnostics are all expressions (leaves, operations and composites, as frozen dataclasses), and a plan merges equal nodes, orders them and evaluates named requests in one pass, so online and offline diagnostics share one definition and an intermediate built twice is computed once. A graph checks only its number of operands (ADR-0003). Rejected: diagnostics as plain functions filled by parameter name, which pyright could not check and which computed from the state differently in each place.

@@ -1,4 +1,4 @@
-"""The snapshots of a run: their files, their loading and the offline pass over them."""
+"""The snapshots of a run: their folders, their loading and the offline pass."""
 
 import re
 import subprocess
@@ -10,6 +10,7 @@ import torch
 
 from specflow.graph.plan import Plan
 from specflow.graph.state import State
+from specflow.logs import logger
 from specflow.mesh import Mesh
 from specflow.physics.stochastic import (
     StochasticProcess,
@@ -17,9 +18,10 @@ from specflow.physics.stochastic import (
     stochastic_processes_read_by,
 )
 
-SNAPSHOT_PREFIX = "snapshot_"
-SNAPSHOT_NAME = re.compile(rf"{SNAPSHOT_PREFIX}([0-9]+)\.h5")
-RESERVED_NAMES = ("time", "step", "commit")
+SNAPSHOT_NAME = re.compile("[0-9]+")
+DIAGNOSTICS_NAME = "diagnostics.h5"
+STATE_NAME = "state.h5"
+RESERVED_NAMES = ("time", "step")
 
 
 class Snapshot:
@@ -35,7 +37,6 @@ class Snapshot:
         stochastic_processes: dict[str, dict[str, torch.Tensor]],
         diagnostics: set[str],
         mesh: Mesh,
-        commit: str,
     ) -> None:
         self.path = path
         self.state = state
@@ -45,7 +46,6 @@ class Snapshot:
         self.stochastic_processes = stochastic_processes
         self._diagnostics = diagnostics
         self._mesh = mesh
-        self._commit = commit
 
     def values(self, state: State) -> dict[str, torch.Tensor]:
         """Return the values of the snapshot, whose variables must be the state's."""
@@ -63,25 +63,21 @@ class Snapshot:
             process.resume(self.stochastic_processes[process.name])
 
     def write(self, name: str, tensor: torch.Tensor) -> None:
-        """Add a diagnostic under ``diagnostics/<name>``, with the code's ``commit``."""
+        """Add a diagnostic to the snapshot's diagnostics, refusing a name it holds."""
         check_name("diagnostic", name)
         if name in self._diagnostics:
             raise ValueError(f"{self.path} already holds the diagnostic {name!r}")
         self._diagnostics.add(name)
         if self._mesh.decomposition.rank != 0:
             return
-        with h5py.File(self.path, "r+") as snapshot:
-            dataset = snapshot.create_dataset(
-                f"diagnostics/{name}", data=tensor.cpu().numpy()
-            )
-            dataset.attrs["commit"] = self._commit
+        with h5py.File(self.path / DIAGNOSTICS_NAME, "a") as diagnostics:
+            if not diagnostics.attrs:
+                diagnostics.attrs.update({"time": self.time, "step": self.step})
+            diagnostics.create_dataset(name, data=tensor.cpu().numpy())
 
 
 def offline_processes(plan: Plan) -> tuple[StochasticProcess, ...]:
-    """Return the processes a plan of the offline pass reads, by name.
-
-    A snapshot holds no other capture, so a plan reading one is refused.
-    """
+    """Return the processes an offline plan reads, by name, refusing other captures."""
     others = sorted(
         capture.name
         for capture in plan.captures
@@ -94,9 +90,9 @@ def offline_processes(plan: Plan) -> tuple[StochasticProcess, ...]:
     return stochastic_processes_read_by(plan.captures)
 
 
-def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot:
-    """Return a snapshot, its state by variable, scattered onto the mesh's device."""
-    with h5py.File(path, "r") as snapshot:
+def load_snapshot(path: Path, mesh: Mesh) -> Snapshot:
+    """Return the restart of a snapshot folder, its state scattered onto the mesh."""
+    with h5py.File(path / STATE_NAME, "r") as snapshot:
         attrs = snapshot.attrs
         expected: dict[str, float | str] = {
             "points": mesh.points,
@@ -106,7 +102,7 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
         stored: dict[str, float | str] = {
             name: read_number(attrs, name) for name in expected
         }
-        expected["dtype"] = _dtype_name(mesh)
+        expected["dtype"] = dtype_name(mesh)
         stored["dtype"] = str(attrs["dtype"])
         for name, value in expected.items():
             if stored[name] != value:
@@ -127,29 +123,19 @@ def load_snapshot(path: Path, mesh: Mesh, commit: str | None = None) -> Snapshot
                 name: _load_saved(group, f"stochastic_processes/{name}", path)
                 for name, group in groups.items()
             }
-        diagnostics = snapshot.get("diagnostics")
-        held = (
-            {str(name) for name in diagnostics}
-            if isinstance(diagnostics, h5py.Group)
-            else set[str]()
-        )
         time = read_number(attrs, "time")
         step = int(read_number(attrs, "step"))
         time_step = read_number(attrs, "time_step")
+    held = set[str]()
+    if (path / DIAGNOSTICS_NAME).is_file():
+        with h5py.File(path / DIAGNOSTICS_NAME, "r") as diagnostics:
+            held = {str(name) for name in diagnostics}
     return Snapshot(
-        path,
-        state,
-        time,
-        step,
-        time_step,
-        stochastic_processes,
-        held,
-        mesh,
-        code_commit() if commit is None else commit,
+        path, state, time, step, time_step, stochastic_processes, held, mesh
     )
 
 
-def write_snapshot(
+def write_state(
     path: Path,
     mesh: Mesh,
     state: Mapping[str, torch.Tensor],
@@ -157,9 +143,8 @@ def write_snapshot(
     time: float,
     step: int,
     time_step: float,
-    commit: str,
 ) -> None:
-    """Write a new snapshot of a gathered state, refusing an existing file."""
+    """Write the restart of a gathered state, refusing an existing file."""
     with h5py.File(path, "w-") as snapshot:
         snapshot.attrs.update(
             {
@@ -169,8 +154,7 @@ def write_snapshot(
                 "points": mesh.points,
                 "length": mesh.length,
                 "dimension": mesh.dimension,
-                "dtype": _dtype_name(mesh),
-                "commit": commit,
+                "dtype": dtype_name(mesh),
             }
         )
         for key, tensor in state.items():
@@ -182,23 +166,21 @@ def write_snapshot(
                 )
 
 
-def snapshots(
-    directory: Path | str, mesh: Mesh, indices: Iterable[int] | None = None
-) -> Iterator[Snapshot]:
-    """Yield the snapshots of a run in index order, each loaded onto the mesh."""
-    directory = Path(directory)
-    chosen = snapshot_indices(directory) if indices is None else sorted(set(indices))
-    paths = [snapshot_path(directory, index) for index in chosen]
-    for path in paths:
-        if not path.is_file():
-            raise FileNotFoundError(f"{path} does not exist")
-    commit = code_commit()
-    for path in paths:
-        yield load_snapshot(path, mesh, commit)
+def snapshots(directory: Path | str, mesh: Mesh) -> Iterator[Snapshot]:
+    """Yield the snapshots of a run holding a restart, in index order, loaded."""
+    for path in snapshot_paths(Path(directory)):
+        if not (path / STATE_NAME).is_file():
+            continue
+        try:
+            snapshot = load_snapshot(path, mesh)
+        except OSError:
+            logger.warning(f"Snapshot {path.name} cannot be read; skipped")
+            continue
+        yield snapshot
 
 
 def check_name(kind: str, name: str) -> None:
-    """Refuse an output name ``time``, ``step``, ``commit`` or one with a ``/``."""
+    """Refuse an output name ``time``, ``step`` or one with a ``/``."""
     if name in RESERVED_NAMES:
         raise ValueError(f"{kind} name {name!r} is reserved")
     if "/" in name:
@@ -227,27 +209,24 @@ def read_number(attrs: h5py.AttributeManager, name: str) -> float:
 
 
 def snapshot_path(directory: Path, index: int) -> Path:
-    """Return the path of the snapshot of an index in a directory."""
-    return directory / f"{SNAPSHOT_PREFIX}{index:06d}.h5"
+    """Return the folder of the snapshot of an index in a directory."""
+    return directory / f"{index:06d}"
 
 
 def snapshot_indices(directory: Path) -> list[int]:
-    """Return the indices of the snapshots of a directory, in increasing order."""
-    matches = (SNAPSHOT_NAME.fullmatch(path.name) for path in directory.glob("*.h5"))
-    return sorted(int(match[1]) for match in matches if match)
+    """Return the indices of the snapshot folders of a directory, in order."""
+    if not directory.is_dir():
+        return []
+    return sorted(
+        int(path.name)
+        for path in directory.iterdir()
+        if path.is_dir() and SNAPSHOT_NAME.fullmatch(path.name)
+    )
 
 
 def snapshot_paths(directory: Path) -> list[Path]:
-    """Return the snapshots of a directory, in the order of their indices."""
+    """Return the snapshot folders of a directory, in the order of their indices."""
     return [snapshot_path(directory, index) for index in snapshot_indices(directory)]
-
-
-def latest_snapshot_path(directory: Path) -> Path:
-    """Return the snapshot of a directory with the largest index."""
-    paths = snapshot_paths(directory)
-    if not paths:
-        raise FileNotFoundError(f"{directory} holds no snapshot to resume from")
-    return paths[-1]
 
 
 def code_commit() -> str:
@@ -269,6 +248,11 @@ def code_commit() -> str:
     if Path(toplevel).resolve() / "src" / "specflow" != package:
         return ""
     return commit
+
+
+def dtype_name(mesh: Mesh) -> str:
+    """Return the name of the mesh's dtype, without its ``torch.`` prefix."""
+    return str(mesh.dtype).removeprefix("torch.")
 
 
 def _groups(group: h5py.Group, name: str, path: Path) -> dict[str, h5py.Group]:
@@ -296,7 +280,3 @@ def _load_field(group: h5py.Group, key: str, mesh: Mesh) -> torch.Tensor:
     dataset = read_dataset(group, key)
     full_spectral = torch.from_numpy(dataset[()]).to(mesh.device)
     return mesh.decomposition.scatter(full_spectral)
-
-
-def _dtype_name(mesh: Mesh) -> str:
-    return str(mesh.dtype).removeprefix("torch.")

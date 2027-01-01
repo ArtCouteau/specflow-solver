@@ -17,7 +17,7 @@ type Bilinear = Callable[[Expression, Expression], Expression]
 
 
 @dataclass(frozen=True)
-class DealiasedProduct(Composite):
+class QuadraticDealiasing(Composite):
     """A bilinear pointwise map of two spectral fields, free of aliasing errors.
 
     A field passed as both factors is transformed once. Each product keeps the
@@ -37,7 +37,7 @@ class DealiasedProduct(Composite):
 
 
 @dataclass(frozen=True)
-class TwoThirdsProduct(DealiasedProduct):
+class TwoThirdsRule(QuadraticDealiasing):
     """The 2/3 rule: a spherical truncation of the product to $|n| < N/3$."""
 
     radius: ClassVar[float] = 2 / 3
@@ -51,7 +51,7 @@ class TwoThirdsProduct(DealiasedProduct):
 
 
 @dataclass(frozen=True)
-class PhaseShiftProduct(DealiasedProduct):
+class PhaseShift(QuadraticDealiasing):
     r"""Phase shifting: the mean of the product and of the product shifted by $h/2$.
 
     The factors are shifted by $h/2$ in every direction and their product
@@ -63,7 +63,7 @@ class PhaseShiftProduct(DealiasedProduct):
 
     @override
     def expand(self, mesh: Mesh) -> Expression:
-        phase = self._phase(mesh)
+        phase = _phase(mesh)
         first_physical = ToPhysical(self.first_spectral)
         second_physical = ToPhysical(self.second_spectral)
         product_physical = self.bilinear(first_physical, second_physical)
@@ -76,7 +76,7 @@ class PhaseShiftProduct(DealiasedProduct):
         average_spectral = Scale(ToSpectral(product_physical) + shifted_spectral, 0.5)
         return average_spectral * SphericalMask(self.radius)
 
-    @staticmethod
-    def _phase(mesh: Mesh) -> Expression:
-        r"""The shift $e^{i h \sum_j \kappa_j / 2}$ by $h/2$ in every direction."""
-        return Exp(Scale(ComponentSum(Wavenumbers()), factor=0.5j * mesh.spacing))
+
+def _phase(mesh: Mesh) -> Expression:
+    r"""The shift $e^{i h \sum_j \kappa_j / 2}$ by $h/2$ in every direction."""
+    return Exp(Scale(ComponentSum(Wavenumbers()), factor=0.5j * mesh.spacing))

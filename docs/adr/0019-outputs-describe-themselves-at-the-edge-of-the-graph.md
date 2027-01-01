@@ -1,0 +1,3 @@
+# Outputs describe themselves at the edge of the graph
+
+A request carries its label and one coordinate per axis of its value: the library's diagnostics are composites that declare both, and anything composed on the fly is wrapped in a request that states them. The export lays them out in netCDF-4's data model (coordinates attached as dimension scales, one set of values per name in a group, the label also written as `long_name`), so any reader, xarray included, draws a dataset knowing nothing of the solver. Rejected: a label on every expression, which would stop equal expressions from merging (ADR-0006), and coordinates inferred through the graph, which needs every operation to track its axes (ADR-0003).

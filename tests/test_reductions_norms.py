@@ -1,19 +1,14 @@
-import math
-
-import pytest
 import torch
 
+from fields import make_mesh
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.norms import RmsScalar
 from specflow.numerics.reductions import ParsevalSum, VolumeAverage
 
 POINTS = 8
-
-
-def make_mesh(dimension: int) -> Mesh:
-    return Mesh(POINTS, 2 * math.pi, dimension)
+TOLERANCE = 1e-13
+ROUND_OFF = 1e-14
 
 
 def random_physical(mesh: Mesh, *shape: int, seed: int) -> torch.Tensor:
@@ -32,7 +27,7 @@ def parseval_sum(mesh: Mesh, field_spectral: torch.Tensor) -> torch.Tensor:
 
 def test_the_volume_average_of_a_product_is_the_parseval_sum_of_its_values() -> None:
     dimension = 3
-    mesh = make_mesh(dimension)
+    mesh = make_mesh(POINTS, dimension)
     first_physical = random_physical(mesh, 3, dimension, seed=2)
     second_physical = random_physical(mesh, 3, dimension, seed=3)
     first_spectral = mesh.decomposition.to_spectral(first_physical)
@@ -44,14 +39,4 @@ def test_the_volume_average_of_a_product_is_the_parseval_sum_of_its_values() -> 
     product_physical = (first_physical * second_physical).sum(dim=1)
     expected = volume_average(mesh, product_physical)
     assert parseval.shape == (3,)
-    torch.testing.assert_close(parseval, expected, rtol=1e-13, atol=1e-14)
-
-
-def test_the_rms_of_a_sine_is_one_over_root_two() -> None:
-    mesh = make_mesh(2)
-    field_physical = torch.sin(mesh.coordinates[0])
-    field_spectral = mesh.decomposition.to_spectral(field_physical)
-
-    rms = evaluate(RmsScalar(Capture("field", field_spectral)), mesh)
-
-    assert rms.item() == pytest.approx(1 / math.sqrt(2), rel=1e-14)
+    torch.testing.assert_close(parseval, expected, rtol=TOLERANCE, atol=ROUND_OFF)

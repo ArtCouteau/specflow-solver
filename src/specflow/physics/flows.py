@@ -8,8 +8,8 @@ import torch
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
-from specflow.numerics.spectral import Project
 from specflow.numerics.shells import ShellBroadcast, ShellWavenumbers
+from specflow.numerics.spectral import Project
 from specflow.physics.spectra import EnergySpectrum
 
 
@@ -19,10 +19,10 @@ def diffusion_1d_physical(
     """Return the exact solution of 1D diffusion from a sum of sines."""
     if mesh.dimension != 1:
         raise ValueError(f"1D diffusion needs a 1D mesh, got {mesh.dimension}D")
-    position = mesh.coordinates[0]
+    position = mesh.coordinates()[0]
     solution_physical = torch.zeros_like(position)
     for integer, amplitude in amplitudes.items():
-        wavenumber = 2 * math.pi * integer / mesh.length
+        wavenumber = integer * mesh.wavenumber_spacing
         decay = math.exp(-diffusivity * wavenumber**2 * time)
         solution_physical.add_(
             torch.sin(wavenumber * position), alpha=amplitude * decay
@@ -34,9 +34,9 @@ def taylor_green_2d_physical(mesh: Mesh, viscosity: float, time: float) -> torch
     """Return the decaying 2D Taylor-Green vortex."""
     if mesh.dimension != 2:
         raise ValueError(f"2D Taylor-Green needs a 2D mesh, got {mesh.dimension}D")
-    wavenumber = 2 * math.pi / mesh.length
+    wavenumber = mesh.wavenumber_spacing
     decay = math.exp(-2 * viscosity * wavenumber**2 * time)
-    x, y = mesh.coordinates.mul(wavenumber)
+    x, y = mesh.coordinates().mul(wavenumber)
     velocity_physical = torch.stack(
         [torch.sin(x) * torch.cos(y), torch.cos(x) * torch.sin(y).neg_()]
     )
@@ -47,9 +47,9 @@ def taylor_green_3d_physical(mesh: Mesh) -> torch.Tensor:
     """Return the initial 3D Taylor-Green vortex."""
     if mesh.dimension != 3:
         raise ValueError(f"3D Taylor-Green needs a 3D mesh, got {mesh.dimension}D")
-    x, y, z = mesh.coordinates.mul(2 * math.pi / mesh.length)
+    x, y, z = mesh.coordinates().mul(mesh.wavenumber_spacing)
     cos_z = torch.cos(z)
-    velocity_physical = torch.zeros_like(mesh.coordinates)
+    velocity_physical = torch.zeros_like(mesh.coordinates())
     velocity_physical[0] = torch.sin(x).mul_(torch.cos(y)).mul_(cos_z)
     velocity_physical[1] = torch.cos(x).mul_(torch.sin(y)).mul_(cos_z).neg_()
     return velocity_physical

@@ -24,10 +24,7 @@ from specflow.terms.base import NonlinearTerm
 
 
 class ForcingOrnsteinUhlenbeck(NonlinearTerm):
-    r"""An Ornstein-Uhlenbeck forcing of the modes with $0 < |\kappa| \le \kappa_f$.
-
-    The mesh only sizes the process, and must be the run's.
-    """
+    r"""Random forcing of $\kappa_a < |\kappa| \le \kappa_f$, made on the run's mesh."""
 
     def __init__(
         self,
@@ -38,6 +35,7 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
         seed: int,
         *,
         name: str,
+        smallest_wavenumber: float = 0.0,
     ) -> None:
         if mesh.dimension == 1:
             raise ValueError("forcing needs a 2D or 3D mesh, got 1D")
@@ -45,9 +43,17 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
             raise ValueError(
                 f"amplitude must be non-negative and finite, got {amplitude}"
             )
-        self._radius = largest_wavenumber
-        indices = evaluate(SparseIndices(largest_wavenumber), mesh)
-        paired = evaluate(SparsePaired(largest_wavenumber), mesh)
+        if not (
+            math.isfinite(smallest_wavenumber)
+            and 0 <= smallest_wavenumber < largest_wavenumber
+        ):
+            raise ValueError(
+                "smallest_wavenumber must be finite and in"
+                f" [0, {largest_wavenumber}), got {smallest_wavenumber}"
+            )
+        self._band = (smallest_wavenumber, largest_wavenumber)
+        indices = evaluate(SparseIndices(*self._band), mesh)
+        paired = evaluate(SparsePaired(*self._band), mesh)
         self._shape = tuple(indices.shape)
         modes = 2 * indices.shape[-1] - paired.numel()
         deviation = amplitude / math.sqrt(2 * modes * (mesh.dimension - 1))
@@ -64,10 +70,10 @@ class ForcingOrnsteinUhlenbeck(NonlinearTerm):
     def contribution(
         self, state: Mapping[str, Expression], time: Expression
     ) -> Expression:
-        radius = self._radius
+        band = self._band
         coefficients = ComplexFromPairs(self.stochastic_process.capture, self._shape)
-        solenoidal = RemoveAlong(coefficients, SparseDirections(radius))
+        solenoidal = RemoveAlong(coefficients, SparseDirections(*band))
         symmetric = SymmetrizeConjugates(
-            solenoidal, SparsePartners(radius), SparsePaired(radius)
+            solenoidal, SparsePartners(*band), SparsePaired(*band)
         )
-        return Scatter(symmetric, SparseLocalModes(radius), SparseLocalIndices(radius))
+        return Scatter(symmetric, SparseLocalModes(*band), SparseLocalIndices(*band))

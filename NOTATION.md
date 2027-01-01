@@ -5,7 +5,6 @@ The conventions of the math in Specflow's glossary, ADRs, issues and docstrings.
 ## Typography
 
 - Math is written in TeX, and vectors are not bold.
-- A symbol names the field, not its representation: Python names carry the space (`_spectral`, `_physical`).
 
 ## Indices
 
@@ -30,4 +29,8 @@ The conventions of the math in Specflow's glossary, ADRs, issues and docstrings.
 
 - Shell $m$ holds the wavenumbers with $\mathrm{round}(|n|) = m$, centred on $\kappa_m = m \, \Delta\kappa$ with $\Delta\kappa = 2 \pi / L$; shell 0 holds the mean alone.
 - A spectrum is a density in $\kappa$: the spectrum of a quantity whose mean is $\sum_n Q(n)$ is $\frac{1}{\Delta\kappa} \sum_{\mathrm{round}(|n|) = m} Q(n)$ at $\kappa_m$, so that its sum over the shells times $\Delta\kappa$ is the mean.
+- A band $K$ is a range of whole shells $m_K \le m < m_{K+1}$, indexed by a capital letter, and $u^K$ is the field restricted to its shells: band labels are superscripts, since subscripts are components.
+- A transfer $T(K|Q)$ is the rate at which band $K$ receives from band $Q$, positive when $K$ gains, and $P$ is kept for the band that advects; $T(\kappa_m|Q)$ is its density at shell $m$, as a spectrum is.
+- A transfer between modes takes wavevectors as arguments: $T(\kappa|\kappa')$ is the rate at which mode $\kappa$ receives from mode $\kappa'$, with the sign of a transfer between bands, and $T(\kappa|Q)$ is its sum over the modes of band $Q$; neither is a density, since the receiver is one mode.
 - A flux at a shell is the rate at which a quantity leaves the ball of shells $0, \dots, m$, through its edge at $(m + \tfrac12) \, \Delta\kappa$; it is positive outward.
+- The dissipation $D(\kappa_m) = -\sum_{m' \le m} B_\text{diffusion}(\kappa_{m'}) \, \Delta\kappa$ is the rate at which the diffusion dissipates within the ball of shells $0, \dots, m$: positive, and tending to $\varepsilon$ as the shells reach the largest wavenumber.

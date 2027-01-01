@@ -5,12 +5,12 @@ from typing import override
 
 import torch
 
-from specflow.graph.expressions import Expression, Operation
+from specflow.graph.expressions import ComponentwiseOperation, Expression
 from specflow.mesh import Mesh
 
 
 @dataclass(frozen=True)
-class Exp(Operation):
+class Exp(ComponentwiseOperation):
     """The exponential $e^x$."""
 
     x: Expression
@@ -21,7 +21,7 @@ class Exp(Operation):
 
 
 @dataclass(frozen=True)
-class SafeReciprocal(Operation):
+class SafeReciprocal(ComponentwiseOperation):
     """The reciprocal $1 / x$, zero where $x$ is zero."""
 
     x: Expression
@@ -32,7 +32,7 @@ class SafeReciprocal(Operation):
 
 
 @dataclass(frozen=True)
-class Absolute(Operation):
+class Absolute(ComponentwiseOperation):
     """The magnitude $|x|$."""
 
     x: Expression
@@ -43,7 +43,7 @@ class Absolute(Operation):
 
 
 @dataclass(frozen=True)
-class SquaredNormScalar(Operation):
+class SquaredNormScalar(ComponentwiseOperation):
     """The squared norm $|f|^2$ of a scalar field, real."""
 
     f: Expression
@@ -54,7 +54,7 @@ class SquaredNormScalar(Operation):
 
 
 @dataclass(frozen=True)
-class Conjugate(Operation):
+class Conjugate(ComponentwiseOperation):
     """The complex conjugate $x^*$."""
 
     x: Expression
@@ -65,7 +65,7 @@ class Conjugate(Operation):
 
 
 @dataclass(frozen=True)
-class RealPart(Operation):
+class RealPart(ComponentwiseOperation):
     r"""The real part $\mathrm{Re}(x)$."""
 
     x: Expression

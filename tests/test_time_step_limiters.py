@@ -1,30 +1,40 @@
-import math
+import logging
 from pathlib import Path
 
 import h5py
+import pytest
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
+from specflow.graph.expressions import Argument, Capture, Constant
+from specflow.graph.plan import evaluate
+from specflow.graph.requests import Request, component_coordinate
+from specflow.graph.state import State
 from specflow.integrators import (
     IFRK4,
     LANDING_TOLERANCE,
     RK4,
-    CFLLimiter,
-    DiffusionLimiter,
     Integrator,
+    TimeStepLimiter,
 )
 from specflow.mesh import Mesh
-from specflow.numerics.dealiasing import TwoThirdsProduct
-from specflow.numerics.spectral import Project, SphericalMask
-from specflow.outputs import Outputs, TimeSeries
+from specflow.numerics.dealiasing import TwoThirdsRule
+from specflow.numerics.distributions import histogram
+from specflow.numerics.spectral import Project, SphericalMask, ToPhysical
+from specflow.outputs import Diagnostics, Outputs, Restart, gather
 from specflow.physics import flows
 from specflow.physics.energetics import Enstrophy, KineticEnergy
-from specflow.graph.expressions import Capture
-from specflow.graph.plan import evaluate
-from specflow.physics.kinematics import CFLNumber, VelocityGradientPhysical
+from specflow.physics.kinematics import (
+    CFLNumber,
+    CFLRate,
+    DiffusionRate,
+    StrainRateTensorPhysical,
+)
 from specflow.physics.rheology import CarreauViscosityPhysical
+from specflow.run_info import RunInfo
 from specflow.simulation import Simulation
-from specflow.snapshots import Snapshot, load_snapshot
+from specflow.snapshots import Snapshot, snapshot_paths, snapshots
 from specflow.terms import (
     AdvectionDivergenceFormVector,
     Diffusion,
@@ -40,22 +50,21 @@ TARGET = 0.45
 DIFFUSION_TARGET = 0.1
 INITIAL = 1e-3
 INTERVAL = 0.25
-INTERVALS = {"energies": 0.1, "enstrophies": 0.15}
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 2)
+INTERVALS = (0.1, 0.15)
+TOLERANCE = 1e-12
+TIMES_TOLERANCE = 1e-10
+EDGES_TOLERANCE = 1e-7
 
 
 def make_integrator() -> Integrator:
-    return IFRK4(INITIAL, [CFLLimiter(VELOCITY, TARGET)])
+    return IFRK4(INITIAL, [TimeStepLimiter("cfl", CFLRate(Argument(VELOCITY)), TARGET)])
 
 
 def make_simulation(mesh: Mesh, integrator: Integrator | None = None) -> Simulation:
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
@@ -76,40 +85,46 @@ def cfl_number(mesh: Mesh, snapshot: Snapshot) -> float:
     return snapshot.time_step * speed / mesh.spacing
 
 
-def snapshots(mesh: Mesh, directory: Path) -> list[Snapshot]:
-    return [load_snapshot(p, mesh) for p in sorted(directory.glob("snapshot_*.h5"))]
+def restarts(mesh: Mesh, directory: Path) -> list[Snapshot]:
+    return list(snapshots(directory, mesh))
+
+
+def restart_outputs(directory: Path) -> Outputs:
+    return Outputs(directory, RunInfo({}), [Restart(INTERVAL)])
 
 
 def test_the_cfl_number_reaches_its_target(tmp_path: Path) -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 2, LENGTH)
     integrator = make_integrator()
+    simulation = make_simulation(mesh, integrator)
 
-    make_simulation(mesh, integrator).run(
-        taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL)
-    )
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, restart_outputs(tmp_path))
 
-    written = snapshots(mesh, tmp_path)
+    written = restarts(mesh, tmp_path)
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
-        assert math.isclose(cfl_number(mesh, snapshot), TARGET, rel_tol=1e-12)
-    assert math.isclose(integrator.limits["cfl"].value, TARGET, rel_tol=1e-12)
+        assert cfl_number(mesh, snapshot) == pytest.approx(TARGET, rel=TOLERANCE, abs=0)
+    assert integrator.limits["cfl"].value == pytest.approx(TARGET, rel=TOLERANCE, abs=0)
 
 
 def test_a_time_series_records_the_cfl_number_at_the_proposed_time_step(
     tmp_path: Path,
 ) -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 2, LENGTH)
     integrator = make_integrator()
     simulation = make_simulation(mesh, integrator)
     cfl = CFLNumber(simulation.state[VELOCITY], integrator.proposed_time_step)
-    outputs = Outputs(tmp_path, INTERVAL, {"cfl": TimeSeries({"cfl": cfl}, INTERVAL)})
+    outputs = Outputs(
+        tmp_path, RunInfo({}), [Diagnostics({"cfl": cfl}, INTERVAL), Restart(INTERVAL)]
+    )
 
     simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
+    gather(tmp_path, "cfl.h5", ["cfl"])
 
     recorded = read_dataset(tmp_path / "cfl.h5", "cfl")
-    expected = [cfl_number(mesh, snapshot) for snapshot in snapshots(mesh, tmp_path)]
+    expected = [cfl_number(mesh, snapshot) for snapshot in restarts(mesh, tmp_path)]
     torch.testing.assert_close(
-        recorded, torch.tensor(expected, dtype=torch.float64), rtol=1e-12, atol=0
+        recorded, torch.tensor(expected, dtype=torch.float64), rtol=TOLERANCE, atol=0
     )
 
 
@@ -120,93 +135,179 @@ def read_dataset(path: Path, name: str) -> torch.Tensor:
         return torch.as_tensor(dataset[()])
 
 
-def test_each_time_series_lands_on_the_multiples_of_its_interval(
-    tmp_path: Path,
+def test_each_output_lands_on_the_multiples_of_its_interval(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 2, LENGTH)
     simulation = make_simulation(mesh)
     velocity = simulation.state[VELOCITY]
-    time_series = {
-        "energies": TimeSeries(
-            {"kinetic_energy": KineticEnergy(velocity)}, INTERVALS["energies"]
-        ),
-        "enstrophies": TimeSeries(
-            {"enstrophy": Enstrophy(velocity)}, INTERVALS["enstrophies"]
+    energies = {
+        "kinetic_energy": KineticEnergy(velocity),
+        "velocity_counts": histogram(
+            ToPhysical(velocity),
+            2.0,
+            4,
+            "velocity",
+            "$u_i$",
+            (component_coordinate(2),),
         ),
     }
-    outputs = Outputs(tmp_path, INTERVAL, time_series)
+    outputs = Outputs(
+        tmp_path,
+        RunInfo({}),
+        [
+            Diagnostics(energies, INTERVALS[0]),
+            Diagnostics({"enstrophy": Enstrophy(velocity)}, INTERVALS[1]),
+            Restart(INTERVAL),
+        ],
+    )
 
     simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
 
-    rows = {"energies": 11, "enstrophies": 7}
-    for name, interval in INTERVALS.items():
+    assert len(snapshot_paths(tmp_path)) == 15
+    restart_times = [snapshot.time for snapshot in restarts(mesh, tmp_path)]
+    assert restart_times == pytest.approx([0, 0.25, 0.5, 0.75, 1], abs=TOLERANCE)
+    with pytest.raises(FileExistsError):
+        simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
+    files = {
+        "energies": ["kinetic_energy", "velocity_counts"],
+        "enstrophies": ["enstrophy"],
+    }
+    for (name, paths), interval, rows in zip(
+        files.items(), INTERVALS, (11, 7), strict=True
+    ):
+        gather(tmp_path, f"{name}.h5", paths)
         times = read_dataset(tmp_path / f"{name}.h5", "time")
         expected = torch.arange(len(times), dtype=torch.float64) * interval
-        assert len(times) == rows[name]
+        assert len(times) == rows
         torch.testing.assert_close(
             times, expected, rtol=0, atol=LANDING_TOLERANCE * interval
         )
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="specflow"):
+        gather(tmp_path, "both.h5", ["kinetic_energy", "velocity_counts", "enstrophy"])
+    both = read_dataset(tmp_path / "both.h5", "time")
+    torch.testing.assert_close(
+        both,
+        torch.tensor([0, 0.3, 0.6, 0.9], dtype=torch.float64),
+        rtol=0,
+        atol=TIMES_TOLERANCE,
+    )
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 10
+    assert caplog.messages[-1] == "Gathered both.h5 from 4 of 15 snapshots."
+    with h5py.File(tmp_path / "both.h5", "r") as series:
+        edges = series["velocity_counts"].attrs["edges"]
+    torch.testing.assert_close(
+        torch.as_tensor(edges),
+        torch.linspace(-2.0, 2.0, 5, dtype=torch.float64),
+        rtol=EDGES_TOLERANCE,
+        atol=EDGES_TOLERANCE,
+    )
+    last = snapshot_paths(tmp_path)[-1]
+    for path in (last / "diagnostics.h5", last / "state.h5"):
+        with path.open("r+b") as file:
+            file.truncate(path.stat().st_size // 2)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        gather(tmp_path, "energies.h5", files["energies"])
+        written = restarts(mesh, tmp_path)
+    assert len(read_dataset(tmp_path / "energies.h5", "time")) == 10
+    assert len(written) == 4
+    assert len([message for message in caplog.messages if last.name in message]) == 2
+
+
+def test_a_non_finite_diagnostic_stops_the_run_at_its_first_output_time(
+    tmp_path: Path,
+) -> None:
+    mesh = make_mesh(POINTS, 2, LENGTH)
+    simulation = make_simulation(mesh)
+    blowing = {
+        "blowing_up": Request(
+            1.0 / (simulation.state["time"] - 2 * INTERVALS[0]), "$b$"
+        )
+    }
+    outputs = Outputs(tmp_path, RunInfo({}), [Diagnostics(blowing, INTERVALS[0])])
+
+    with pytest.raises(FloatingPointError, match="blowing_up"):
+        simulation.run(taylor_green_with_mean_flow(mesh), 1, outputs)
+
+    assert [folder.name for folder in snapshot_paths(tmp_path)] == ["000000", "000001"]
 
 
 def test_the_diffusion_number_reaches_its_target_under_rk4(tmp_path: Path) -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 2, LENGTH)
     diffusion = Diffusion(VISCOSITY)
-    integrator = RK4(INITIAL, [DiffusionLimiter([diffusion], DIFFUSION_TARGET)])
+    integrator = RK4(
+        INITIAL,
+        [
+            TimeStepLimiter(
+                "diffusion", DiffusionRate(Constant(VISCOSITY)), DIFFUSION_TARGET
+            )
+        ],
+    )
     terms = [
         diffusion,
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
     simulation = Simulation(mesh, [equation], integrator)
 
-    simulation.run(taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL))
+    simulation.run(taylor_green_with_mean_flow(mesh), 1, restart_outputs(tmp_path))
 
-    written = snapshots(mesh, tmp_path)
+    written = restarts(mesh, tmp_path)
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
         number = snapshot.time_step * VISCOSITY / mesh.spacing**2
-        assert math.isclose(number, DIFFUSION_TARGET, rel_tol=1e-12)
-    assert math.isclose(
-        integrator.limits["diffusion"].value, DIFFUSION_TARGET, rel_tol=1e-12
+        assert number == pytest.approx(DIFFUSION_TARGET, rel=TOLERANCE, abs=0)
+    assert integrator.limits["diffusion"].value == pytest.approx(
+        DIFFUSION_TARGET, rel=TOLERANCE, abs=0
     )
 
 
 def test_the_diffusion_number_of_carreau_reaches_its_target_under_ifrk4(
     tmp_path: Path,
 ) -> None:
-    mesh = make_mesh()
+    mesh = make_mesh(POINTS, 2, LENGTH)
     closure = StressClosureCarreau(
         velocity=VELOCITY,
         zero_shear_viscosity=2.0,
         infinite_shear_viscosity=VISCOSITY,
         time_constant=1.0,
         power_index=0.5,
-        filter_spectral=SphericalMask(TwoThirdsProduct.radius),
+        filter_spectral=SphericalMask(TwoThirdsRule.radius),
     )
     terms = [
         Diffusion(VISCOSITY),
         AdvectionDivergenceFormVector(
-            TwoThirdsProduct, variable=VELOCITY, velocity=VELOCITY
+            TwoThirdsRule, variable=VELOCITY, velocity=VELOCITY
         ),
         closure,
     ]
     equation = Equation(VELOCITY, terms, projection=Project)
-    integrator = IFRK4(INITIAL, [DiffusionLimiter([closure], DIFFUSION_TARGET)])
+    arguments = State(mesh, [VELOCITY])
+    diffusivity = closure.viscosity_physical(arguments[VELOCITY])
+    integrator = IFRK4(
+        INITIAL,
+        [TimeStepLimiter("diffusion", DiffusionRate(diffusivity), DIFFUSION_TARGET)],
+    )
     simulation = Simulation(mesh, [equation], integrator)
 
-    simulation.run(taylor_green_with_mean_flow(mesh), 1, Outputs(tmp_path, INTERVAL))
+    simulation.run(
+        taylor_green_with_mean_flow(mesh),
+        INTERVAL,
+        restart_outputs(tmp_path),
+    )
 
-    written = snapshots(mesh, tmp_path)
+    written = restarts(mesh, tmp_path)
     assert written[0].time_step == INITIAL
     for snapshot in written[1:]:
-        gradient_physical = VelocityGradientPhysical(
+        strain_physical = StrainRateTensorPhysical(
             Capture(VELOCITY, snapshot.state[VELOCITY])
         )
-        viscosity = CarreauViscosityPhysical(
-            gradient_physical, 2.0, VISCOSITY, 1.0, 0.5
-        )
+        viscosity = CarreauViscosityPhysical(strain_physical, 2.0, VISCOSITY, 1.0, 0.5)
         peak = evaluate(viscosity, mesh).max().item()
         number = snapshot.time_step * peak / mesh.spacing**2
-        assert math.isclose(number, DIFFUSION_TARGET, rel_tol=1e-12)
+        assert number == pytest.approx(DIFFUSION_TARGET, rel=TOLERANCE, abs=0)

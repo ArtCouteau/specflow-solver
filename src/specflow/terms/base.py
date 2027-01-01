@@ -1,4 +1,4 @@
-"""The two kinds of terms of an equation."""
+"""The abstract bases of the terms of an equation."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
@@ -26,11 +26,3 @@ class NonlinearTerm(ABC):
 
 
 type Term = LinearTerm | NonlinearTerm
-
-
-class DiffusiveTerm(ABC):
-    """A term whose explicit stability is bounded by a diffusivity."""
-
-    @abstractmethod
-    def diffusivity(self, state: Mapping[str, Expression]) -> Expression:
-        """Return the diffusivity, a field at the mesh points or a 0-D constant."""
