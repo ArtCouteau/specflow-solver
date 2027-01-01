@@ -223,9 +223,9 @@ class Plane(ComponentwiseOperation):
 def plane(
     field_physical: Expression,
     label: str,
+    *,
     axis: int = -1,
     index: int = 0,
-    *,
     vector: bool = False,
 ) -> Request:
     """Return the ``Plane`` of a 3D field, with attributes ``axis`` and ``index``."""
