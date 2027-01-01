@@ -7,12 +7,13 @@ import torch
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, RK4, CFLLimiter, Integrator
+from specflow.integrators import IFRK4, RK4, Integrator, TimeStepLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.spectral import Divergence, Project
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.physics.kinematics import CFLRate
 from specflow.processing.time_series import TIME_SERIES, read_column
 from specflow.request_sets import energetics
 from specflow.run_info import RunInfo
@@ -104,7 +105,9 @@ def test_the_kinetic_energy_rate_is_minus_the_dissipation_rate_at_every_output_t
     )
     arguments = State(mesh, [VELOCITY])
     simulation = Simulation(
-        mesh, [equation], IFRK4(1e-3, [CFLLimiter(arguments[VELOCITY], 0.5)])
+        mesh,
+        [equation],
+        IFRK4(1e-3, [TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), 0.5)]),
     )
     state = simulation.state
     tendency = equation.tendency(state, state[TIME])

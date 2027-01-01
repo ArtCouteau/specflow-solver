@@ -12,7 +12,7 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -28,7 +28,7 @@ from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
-from specflow.physics.kinematics import StrainRateTensorPhysical
+from specflow.physics.kinematics import CFLRate, DiffusionRate, StrainRateTensorPhysical
 from specflow.physics.rheology import ResolvedDissipationPhysical
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import (
@@ -211,8 +211,8 @@ def main() -> None:
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
-            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
+            TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET),
+            TimeStepLimiter("diffusion", DiffusionRate(diffusivity), DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
