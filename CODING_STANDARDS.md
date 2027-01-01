@@ -1,6 +1,6 @@
 # Coding standards
 
-The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings, no boolean passed by position), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods, private functions below the classes and the public functions, double backticks in docstrings, no docstring body without a formula) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits have their own hooks, which CI does not run.
+The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings, no boolean passed by position), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods, private functions below the classes and the public functions, double backticks in docstrings, no docstring body without a formula, and in the tests no bare number as a bound and no tensor comparison without `rtol` and `atol`) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits have their own hooks, which CI does not run.
 
 ## Design
 
@@ -33,6 +33,7 @@ The judgement rules and preferences a review checks. The mechanical rules are ch
 ## Tests
 
 - A test compares with a benchmark, or checks the physics against a conservation law, a budget, an identity or a closed-form flow, or checks reproducibility: a resumed run, a seeded draw, an offline pass (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). An operation has no test of its own; a new term joins the physical checks it should satisfy. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
+- Tests compare tensors with `assert_close`, giving `rtol` and `atol`, and floats with `approx`, each tolerance a named constant; a one-sided bound stays an inequality. The mesh, the random velocity and the round-off comparison come from `tests/fields.py`, unless a test needs another field or another comparison.
 - Tiers follow cost: `fast` on every commit, `full`, the whole suite, on every push, and `validation`, by hand on large meshes.
 - Extend an assertion before adding a test, and fold tests that check the same identity: a review counts the tests a branch adds and flags the redundant ones.
 
@@ -58,7 +59,7 @@ Two hooks check this; `uv run pre-commit install` installs them.
 
 The review covers what the hooks do not see:
 
-- **Tolerances**: one written directly inside a comparison or passed by position, a changed scale that multiplies one, a swapped comparison function, a removed assertion, a changed expected value, a renamed test, an amended commit.
+- **Tolerances**: one whose constant is renamed, or named without one of the words above, a changed scale that multiplies one, a swapped comparison function, a removed assertion, a changed expected value, a renamed test, an amended commit.
 - **Results**: how the time step is chosen (no limiter sets it in a short run, though a wrong target is measured), post-processing, library versions, and every branch but the first in a push of several.
 
 ## Docstrings
