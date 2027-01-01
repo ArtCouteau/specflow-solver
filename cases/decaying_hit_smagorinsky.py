@@ -1,6 +1,7 @@
 """Decaying grid turbulence of Comte-Bellot and Corrsin (1971), with Smagorinsky."""
 
 import argparse
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -121,10 +122,11 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
+    filter_width = math.pi / band_edge(TwoThirdsRule.radius, points, LENGTH)
     closure = StressClosureSmagorinsky(
         velocity=VELOCITY,
         coefficient=SMAGORINSKY_COEFFICIENT,
-        width=LENGTH / (TwoThirdsRule.radius * points),
+        width=filter_width,
         filter_spectral=SphericalMask(TwoThirdsRule.radius),
     )
     terms: dict[str, Term] = {
@@ -177,6 +179,7 @@ def main() -> None:
         "closure": {
             "name": "smagorinsky",
             "coefficient": SMAGORINSKY_COEFFICIENT,
+            "filter_width": filter_width,
         },
     }
     outputs = Outputs(

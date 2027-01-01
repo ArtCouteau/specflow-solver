@@ -29,10 +29,7 @@ from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
 from specflow.physics.kinematics import StrainRateTensorPhysical
-from specflow.physics.rheology import (
-    ResidualDissipationPhysical,
-    SmagorinskyStressPhysical,
-)
+from specflow.physics.rheology import ResidualDissipationPhysical
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import (
     BudgetSpectrum,
@@ -186,10 +183,11 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = viscosity_for(DNS_POINTS)
+    filter_width = math.pi / band_edge(DEALIASING.radius, points, LENGTH)
     closure = StressClosureSmagorinsky(
         velocity=VELOCITY,
         coefficient=SMAGORINSKY_COEFFICIENT,
-        width=LENGTH / points,
+        width=filter_width,
         filter_spectral=SphericalMask(DEALIASING.radius),
     )
     forcing = ForcingOrnsteinUhlenbeck(
@@ -228,9 +226,7 @@ def main() -> None:
         for name, contribution in contributions.items()
     }
     strain_physical = StrainRateTensorPhysical(velocity)
-    stress_physical = SmagorinskyStressPhysical(
-        strain_physical, SMAGORINSKY_COEFFICIENT, LENGTH / points
-    )
+    residual_stress_physical = -closure.stress_physical(velocity)
     viscosity_physical = closure.viscosity_physical(velocity)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
@@ -255,7 +251,7 @@ def main() -> None:
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
         "residual_dissipation_rate": Request(
             VolumeAverage(
-                ResidualDissipationPhysical(stress_physical, strain_physical)
+                ResidualDissipationPhysical(residual_stress_physical, strain_physical)
             ),
             r"$\langle -\tau_{ij} S_{ij} \rangle$",
         ),
@@ -293,7 +289,11 @@ def main() -> None:
             "diffusion_target": DIFFUSION_TARGET,
             "initial_time_step": INITIAL_TIME_STEP,
         },
-        "closure": {"name": "smagorinsky", "coefficient": SMAGORINSKY_COEFFICIENT},
+        "closure": {
+            "name": "smagorinsky",
+            "coefficient": SMAGORINSKY_COEFFICIENT,
+            "filter_width": filter_width,
+        },
     }
     velocity_planes = planes(velocity, viscosity)
     outputs = Outputs(
