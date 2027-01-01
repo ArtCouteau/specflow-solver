@@ -24,7 +24,7 @@ from specflow.terms.base import NonlinearTerm
 
 
 class ForcingOrnsteinUhlenbeck(NonlinearTerm):
-    r"""Ornstein-Uhlenbeck forcing of $\kappa_a < |\kappa| \le \kappa_f$ on its mesh."""
+    r"""Random forcing of $\kappa_a < |\kappa| \le \kappa_f$, made on the run's mesh."""
 
     def __init__(
         self,
