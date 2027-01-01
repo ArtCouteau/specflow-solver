@@ -1,12 +1,12 @@
 # Coding standards
 
-The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits have their own hooks, which CI does not run.
+The judgement rules and preferences a review checks. The mechanical rules are checked by the hooks in `.pre-commit-config.yaml` and by CI: ruff (PEP 8, naming, Google docstrings, no boolean passed by position), ruff format, strict pyright, `scripts/check_source.py` (no comments, ASCII-only sources, no private static methods, private functions below the classes and the public functions, double backticks in docstrings, no docstring body without a formula) and `scripts/check_docs.py` (ADR citations resolve, ADRs stay short). The rules of Commits have their own hooks, which CI does not run.
 
 ## Design
 
 - Prefer explicit dependencies through constructors, because a global context hides them (`docs/adr/0015-cases-are-self-contained-scripts.md`). The `specflow` logger (`specflow.logs.logger`) is the only accepted global and the only logger: no module or case keeps one of its own. In the library, prefer configuring it only when asked (`specflow.logs.configure_logging`) and adding no handler on import, because an application that embeds specflow then keeps control of its logging.
 - For what the primitive operations can express, prefer a Composite of them over a public helper function on tensors, because a plan then computes an intermediate built twice once, and online and offline diagnostics share one definition (`docs/adr/0006-every-computation-is-an-expression-graph.md`).
-- A helper that does not need `self` is a private module function placed below the classes, never a private static method.
+- A helper that does not need `self` is a private module function placed below the classes and the public functions, never a private static method.
 - An interface is an abstract base class (`abc.ABC` with `@abstractmethod`s), never a `typing.Protocol`, so a missing method fails at instantiation and `isinstance` needs no `runtime_checkable`; an implementation inherits its base explicitly and marks its methods `@override`.
 - For an optional capability, prefer its own abstract class, checked with `isinstance`, over a method that returns `None` where the capability is absent, because a class then shows what it can do and no caller has to handle `None`.
 - In a composite, prefer taking the spectral variable when it differentiates or reduces it, as `KineticEnergy(velocity_spectral)`, and otherwise the physical field it is a pointwise function of, as `DissipationPhysical(strain_rate_tensor_physical)`, because derivatives and Parseval sums are exact in spectral space while pointwise products belong in physical space, so no transform is repeated.
@@ -63,8 +63,8 @@ The review covers what the hooks do not see:
 
 ## Docstrings
 
-- One sentence on one line, stating what the name and the signature cannot: no body and no Args, Returns or Raises sections, module docstrings included. Longer bodies drifted into commentary nobody kept true.
-- A docstring that carries physics, such as a sign or the split of a viscosity between two terms, keeps what it needs; never shorten one to fit a line.
+- One sentence on one line, stating what the name and the signature cannot, module docstrings included: no Args, Returns or Raises sections, and no body, because longer ones drifted into commentary nobody kept true. Only physics may add a body, such as a sign or the split of a viscosity between two terms: it holds the physics alone, with its formula, and is never shortened to fit a line.
+- Names take double backticks.
 - An `@override` has no docstring of its own.
 - Math is inline TeX between `$...$`, following `NOTATION.md`, and only where a formula settles a convention (a normalization, a sign, an index order); prose uses words ("time step", not $\Delta t$). TeX is the notation of the field and GitHub renders it; Unicode math drifted and lacks subscripts.
 - Sources are ASCII only, and a docstring with a backslash is a raw string.

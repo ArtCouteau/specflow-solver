@@ -144,6 +144,32 @@ def declared_effect(base: str, head: str) -> Effect:
     return max(declared)
 
 
+def main() -> None:
+    """Print the effect on each case, or run the single shortened case asked for."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--base", help="the commit to compare the working tree with")
+    mode.add_argument(
+        "--pre-push",
+        action="store_true",
+        help="fail if the pushed commits change results more than they declare",
+    )
+    mode.add_argument("--short-run", nargs=5, help=argparse.SUPPRESS)
+    arguments = parser.parse_args()
+    if arguments.short_run is not None:
+        case, points, duration, output, seed = arguments.short_run
+        _run_case(
+            ShortRun(case, int(points), float(duration)),
+            Path(output),
+            int(seed) if seed else None,
+        )
+        return
+    if arguments.pre_push:
+        _check_push()
+    elif not _only_libraries_changed(_changed_paths(arguments.base, None)):
+        _measure(arguments.base, None)
+
+
 def _check_push() -> None:
     """Compare the effect of the range given by pre-commit with its declarations."""
     head = os.environ.get("PRE_COMMIT_TO_REF")
@@ -474,32 +500,6 @@ def _distance(value: npt.NDArray[Any], other: npt.NDArray[Any] | None) -> float:
     ):
         return math.inf
     return _magnitude(value.astype(np.complex128) - other.astype(np.complex128))
-
-
-def main() -> None:
-    """Print the effect on each case, or run the single shortened case asked for."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--base", help="the commit to compare the working tree with")
-    mode.add_argument(
-        "--pre-push",
-        action="store_true",
-        help="fail if the pushed commits change results more than they declare",
-    )
-    mode.add_argument("--short-run", nargs=5, help=argparse.SUPPRESS)
-    arguments = parser.parse_args()
-    if arguments.short_run is not None:
-        case, points, duration, output, seed = arguments.short_run
-        _run_case(
-            ShortRun(case, int(points), float(duration)),
-            Path(output),
-            int(seed) if seed else None,
-        )
-        return
-    if arguments.pre_push:
-        _check_push()
-    elif not _only_libraries_changed(_changed_paths(arguments.base, None)):
-        _measure(arguments.base, None)
 
 
 if __name__ == "__main__":
