@@ -107,6 +107,19 @@ def comparisons_without_tolerances(path: Path) -> Iterator[tuple[int, int, str]]
                 yield node.lineno, node.col_offset, ast.unparse(node.func)
 
 
+def zeros_with_a_point(path: Path) -> Iterator[tuple[int, int, str]]:
+    """Yield the zero tolerances of a test written ``0.0`` rather than ``0``."""
+    if TESTS not in path.parts:
+        return
+    for node in ast.walk(_parsed(path)):
+        for tolerance in _tolerances(node):
+            match tolerance:
+                case ast.Constant(value=float(value)) if value == 0:
+                    yield tolerance.lineno, tolerance.col_offset, str(value)
+                case _:
+                    pass
+
+
 CHECKS: tuple[tuple[str, Callable[[Path], Iterator[tuple[int, int, str]]]], ...] = (
     ("comment", comments),
     ("non-ASCII character", non_ascii),
@@ -116,6 +129,7 @@ CHECKS: tuple[tuple[str, Callable[[Path], Iterator[tuple[int, int, str]]]], ...]
     ("docstring body without a formula", bodies_without_formula),
     ("bare number as a bound", bare_bounds),
     ("tensor comparison without rtol and atol", comparisons_without_tolerances),
+    ("zero tolerance not written 0", zeros_with_a_point),
 )
 
 
@@ -169,6 +183,13 @@ def _bounds(node: ast.AST) -> Iterator[ast.expr]:
                     for sign in inner.ops
                 ):
                     yield from (inner.left, *inner.comparators)
+        case _:
+            yield from _tolerances(node)
+
+
+def _tolerances(node: ast.AST) -> Iterator[ast.expr]:
+    """Yield the tolerances a call gives or a signature has as defaults."""
+    match node:
         case ast.Call(args=arguments, keywords=keywords):
             yield from (word.value for word in keywords if word.arg in TOLERANCES)
             if _called(node) == "approx":

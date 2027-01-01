@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from fields import make_mesh
+from fields import make_mesh, taylor_green_spectral
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
@@ -25,16 +25,6 @@ from specflow.physics.spectra import EnergySpectrum
 POINTS = 12
 VISCOSITY = 0.01
 TOLERANCE = 1e-14
-
-
-def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
-    x, y, z = mesh.coordinates()
-    components = [
-        torch.sin(x) * torch.cos(y) * torch.cos(z),
-        -torch.cos(x) * torch.sin(y) * torch.cos(z),
-        torch.zeros_like(x),
-    ]
-    return mesh.decomposition.to_spectral(torch.stack(components))
 
 
 def of_taylor_green(
@@ -105,15 +95,7 @@ def test_the_large_scales_match_the_taylor_green_vortex() -> None:
 def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> None:
     length = 3.0
     mesh = make_mesh(POINTS, 3, length)
-    x, y, z = mesh.coordinates().mul(mesh.wavenumber_spacing)
-    velocity_physical = torch.stack(
-        [
-            torch.sin(x) * torch.cos(y) * torch.cos(z),
-            -torch.cos(x) * torch.sin(y) * torch.cos(z),
-            torch.zeros_like(x),
-        ]
-    )
-    spectrum = spectrum_of(mesh, mesh.decomposition.to_spectral(velocity_physical))
+    spectrum = spectrum_of(mesh, taylor_green_spectral(mesh))
 
     integral = evaluate(IntegralLength(Capture("spectrum", spectrum)), mesh)
     time = evaluate(LargeEddyTime(Capture("spectrum", spectrum)), mesh)

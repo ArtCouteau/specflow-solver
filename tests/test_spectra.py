@@ -3,7 +3,12 @@ import math
 import pytest
 import torch
 
-from fields import assert_round_off, make_mesh, random_velocity_spectral
+from fields import (
+    assert_round_off,
+    make_mesh,
+    random_velocity_spectral,
+    taylor_green_spectral,
+)
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture
 from specflow.graph.plan import Plan, evaluate
@@ -37,21 +42,6 @@ TOLERANCE = 1e-14
 ROUND_OFF = 1e-15
 SIGNIFICANT = 1e3 * TOLERANCE
 VISCOSITY = 0.1
-
-
-def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
-    coordinates = mesh.coordinates()
-    x, y = coordinates[0], coordinates[1]
-    shape = torch.ones_like(x)
-    if mesh.dimension == 3:
-        shape = torch.cos(coordinates[2])
-    components = [
-        torch.sin(x) * torch.cos(y) * shape,
-        -torch.cos(x) * torch.sin(y) * shape,
-    ]
-    if mesh.dimension == 3:
-        components.append(torch.zeros_like(x))
-    return mesh.decomposition.to_spectral(torch.stack(components))
 
 
 def navier_stokes(mesh: Mesh) -> Equation:

@@ -33,7 +33,7 @@ The judgement rules and preferences a review checks. The mechanical rules are ch
 ## Tests
 
 - A test compares with a benchmark, or checks the physics against a conservation law, a budget, an identity or a closed-form flow, or checks reproducibility: a resumed run, a seeded draw, an offline pass (`docs/adr/0016-tests-cover-benchmarks-and-physics.md`). An operation has no test of its own; a new term joins the physical checks it should satisfy. No tests of refused input, shapes, devices, dtypes, output plumbing or edge cases.
-- Tests compare tensors with `assert_close`, giving `rtol` and `atol`, and floats with `approx`, each tolerance a named constant; what must be exact is compared with `torch.equal`, and a one-sided bound stays an inequality. The mesh, the random velocity and the round-off comparison come from `tests/fields.py`, unless a test needs another field or another comparison.
+- Tests compare tensors with `assert_close`, giving `rtol` and `atol`, and floats with `approx`, each tolerance a named constant; what must be exact is compared with `torch.equal`, and a one-sided bound stays an inequality. A zero tolerance is written `0`. The mesh, the random and Taylor-Green velocities and the round-off comparison come from `tests/fields.py`, unless a test needs another field or another comparison. A test takes its flow from `specflow.physics.flows` rather than writing the formula out again, because the closed forms it compares with already check the flow.
 - Tiers follow cost: `fast` on every commit, `full`, the whole suite, on every push, and `validation`, by hand on large meshes.
 - Extend an assertion before adding a test, and fold tests that check the same identity: a review counts the tests a branch adds and flags the redundant ones.
 

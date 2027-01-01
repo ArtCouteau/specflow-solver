@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from fields import make_mesh, random_velocity_spectral
+from fields import make_mesh, random_velocity_spectral, taylor_green_spectral
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan, evaluate
@@ -11,7 +11,6 @@ from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.reductions import VolumeAverage
 from specflow.numerics.shells import ShellIntegral
 from specflow.numerics.spectral import Project, SphericalMask
-from specflow.physics import flows
 from specflow.physics.kinematics import (
     StrainRatePhysical,
     StrainRateTensorPhysical,
@@ -45,10 +44,6 @@ ZERO_SHEAR = 0.2
 INFINITE_SHEAR = 0.05
 TIME_CONSTANT = 1.3
 POWER_INDEX = 0.5
-
-
-def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
-    return mesh.decomposition.to_spectral(flows.taylor_green_3d_physical(mesh))
 
 
 def contribution(
@@ -125,11 +120,11 @@ def test_the_strain_rate_and_eddy_viscosity_match_the_taylor_green_vortex() -> N
     scale = mesh.wavenumber_spacing
     expected = 2 * scale * (diagonal**2 + shear_x**2 + shear_y**2).sqrt()
     torch.testing.assert_close(
-        strain_rate, expected, rtol=0.0, atol=STRAIN_RATE_TOLERANCE
+        strain_rate, expected, rtol=0, atol=STRAIN_RATE_TOLERANCE
     )
     expected_viscosity = (COEFFICIENT * WIDTH) ** 2 * expected
     torch.testing.assert_close(
-        viscosity, expected_viscosity, rtol=0.0, atol=EDDY_VISCOSITY_TOLERANCE
+        viscosity, expected_viscosity, rtol=0, atol=EDDY_VISCOSITY_TOLERANCE
     )
 
 
@@ -163,7 +158,7 @@ def test_carreau_at_a_unit_power_index_is_diffusion_of_the_excess_viscosity(
     scale = expected_spectral.abs().max().item()
     assert scale > 0
     torch.testing.assert_close(
-        c_spectral, expected_spectral, rtol=0.0, atol=TOLERANCE * scale
+        c_spectral, expected_spectral, rtol=0, atol=TOLERANCE * scale
     )
 
 
@@ -211,13 +206,13 @@ def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
         (POWER_INDEX - 1) / 2
     )
     torch.testing.assert_close(
-        viscosity(TIME_CONSTANT), expected, rtol=CARREAU_TOLERANCE, atol=0.0
+        viscosity(TIME_CONSTANT), expected, rtol=CARREAU_TOLERANCE, atol=0
     )
     torch.testing.assert_close(
         viscosity(0.0),
         torch.full_like(strain_rate, excess),
         rtol=CARREAU_TOLERANCE,
-        atol=0.0,
+        atol=0,
     )
     sheared = strain_rate > 1e-3
     assert sheared.any()
@@ -258,12 +253,12 @@ def test_carreau_at_a_unit_power_index_has_a_mean_viscosity_budget_only() -> Non
     torch.testing.assert_close(
         results["mean_budget"],
         results["viscous_budget"],
-        rtol=0.0,
+        rtol=0,
         atol=TOLERANCE * scale,
     )
     torch.testing.assert_close(
         results["fluctuating_budget"],
         torch.zeros_like(results["viscous_budget"]),
-        rtol=0.0,
+        rtol=0,
         atol=TOLERANCE * scale,
     )

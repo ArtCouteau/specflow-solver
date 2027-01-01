@@ -3,7 +3,7 @@ from collections.abc import Callable
 import pytest
 import torch
 
-from fields import make_mesh
+from fields import make_mesh, taylor_green_spectral
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import evaluate
 from specflow.mesh import Mesh
@@ -26,21 +26,6 @@ VISCOSITY = 1 / 1600
 TOLERANCE = 1e-14
 POWER_TOLERANCE = 1e-13
 POWER_ROUND_OFF = 1e-16
-
-
-def taylor_green_spectral(mesh: Mesh) -> torch.Tensor:
-    coordinates = mesh.coordinates()
-    x, y = coordinates[0], coordinates[1]
-    shape = torch.ones_like(x)
-    if mesh.dimension == 3:
-        shape = torch.cos(coordinates[2])
-    components = [
-        torch.sin(x) * torch.cos(y) * shape,
-        -torch.cos(x) * torch.sin(y) * shape,
-    ]
-    if mesh.dimension == 3:
-        components.append(torch.zeros_like(x))
-    return mesh.decomposition.to_spectral(torch.stack(components))
 
 
 def of_velocity(
@@ -115,7 +100,7 @@ def test_the_vorticity_of_a_2d_taylor_green_vortex_is_a_scalar() -> None:
     vorticity_physical = mesh.decomposition.to_physical(vorticity_spectral)
     assert vorticity_physical.shape == mesh.physical_shape
     expected = 2 * torch.sin(x) * torch.sin(y)
-    torch.testing.assert_close(vorticity_physical, expected, rtol=0.0, atol=TOLERANCE)
+    torch.testing.assert_close(vorticity_physical, expected, rtol=0, atol=TOLERANCE)
 
 
 def test_the_vorticity_of_a_3d_taylor_green_vortex_is_a_vector() -> None:
@@ -134,7 +119,7 @@ def test_the_vorticity_of_a_3d_taylor_green_vortex_is_a_vector() -> None:
         ]
     )
     vorticity_physical = mesh.decomposition.to_physical(vorticity_spectral)
-    torch.testing.assert_close(vorticity_physical, expected, rtol=0.0, atol=TOLERANCE)
+    torch.testing.assert_close(vorticity_physical, expected, rtol=0, atol=TOLERANCE)
 
 
 def test_the_parts_of_the_taylor_green_velocity_gradient_match_their_closed_forms() -> (
@@ -175,14 +160,12 @@ def test_the_parts_of_the_taylor_green_velocity_gradient_match_their_closed_form
             torch.stack([shear_x, -shear_y, zero]),
         ]
     )
-    torch.testing.assert_close(symmetric, expected_symmetric, rtol=0.0, atol=TOLERANCE)
+    torch.testing.assert_close(symmetric, expected_symmetric, rtol=0, atol=TOLERANCE)
     torch.testing.assert_close(
-        antisymmetric, expected_antisymmetric, rtol=0.0, atol=TOLERANCE
+        antisymmetric, expected_antisymmetric, rtol=0, atol=TOLERANCE
     )
     whole = of_velocity(VelocityGradientPhysical, mesh, velocity_spectral)
-    torch.testing.assert_close(
-        symmetric + antisymmetric, whole, rtol=0.0, atol=TOLERANCE
-    )
+    torch.testing.assert_close(symmetric + antisymmetric, whole, rtol=0, atol=TOLERANCE)
 
 
 def test_the_fluctuation_kinetic_energy_ignores_a_uniform_mean() -> None:
