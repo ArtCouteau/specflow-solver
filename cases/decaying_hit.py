@@ -31,6 +31,7 @@ from specflow.terms import (
 )
 
 VELOCITY = "velocity"
+DEALIASING = TwoThirdsRule
 GRID_MESH = 5.08
 SPEED = 1000.0
 MESH_REYNOLDS = 34000
@@ -45,7 +46,7 @@ LOW_WAVENUMBER_POWER = 4
 VELOCITY_SEED = 0
 CFL_TARGET = 0.5
 INITIAL_TIME_STEP = 1e-3
-REQUESTS_INTERVAL = TIME_UNIT
+SERIES_INTERVAL = TIME_UNIT
 INITIAL_WAVENUMBERS = (
     0.20,
     0.25,
@@ -93,7 +94,7 @@ INITIAL_SPECTRUM = (
 def initial_spectrum(mesh: Mesh) -> torch.Tensor:
     r"""Return the measured $E$ of station 42 on the shells to $\kappa_\text{max}$."""
     wavenumbers = evaluate(ShellWavenumbers(), mesh).cpu().numpy()
-    edge = band_edge(TwoThirdsRule.radius, mesh.points, mesh.length)
+    edge = band_edge(DEALIASING.radius, mesh.points, mesh.length)
     kept = (wavenumbers > 0) & (wavenumbers <= edge)
     shells = wavenumbers[kept]
     low, high = INITIAL_WAVENUMBERS[0], INITIAL_WAVENUMBERS[-1]
@@ -113,16 +114,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    arguments = parser.parse_args()
-    points: int = arguments.points
-    output: Path = arguments.output or Path(f"decaying_hit_{points}")
+    options = parser.parse_args()
+    points: int = options.points
+    output: Path = options.output or Path(f"decaying_hit_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
     terms: dict[str, Term] = {
         "diffusion": Diffusion(VISCOSITY),
-        "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
+        "advection": AdvectionRotationalFormVector(DEALIASING, velocity=VELOCITY),
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     arguments = State(mesh, [VELOCITY])
@@ -140,7 +141,7 @@ def main() -> None:
     }
     series: Requests = {
         **energetics(mesh, velocity, VISCOSITY, equation.tendency(state, state[TIME])),
-        **scales(velocity, VISCOSITY, TwoThirdsRule.radius),
+        **scales(velocity, VISCOSITY, DEALIASING.radius),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
     }
@@ -150,7 +151,7 @@ def main() -> None:
             "grid_mesh": GRID_MESH,
             "mesh_reynolds_number": MESH_REYNOLDS,
             "speed": SPEED,
-            "dealiasing_radius": TwoThirdsRule.radius,
+            "dealiasing_radius": DEALIASING.radius,
         },
         "initial_state": {
             "initial_station": INITIAL_STATION,
@@ -166,7 +167,7 @@ def main() -> None:
     outputs = Outputs(
         output,
         RunInfo(parameters),
-        [Diagnostics(series, REQUESTS_INTERVAL)],
+        [Diagnostics(series, SERIES_INTERVAL)],
     )
     generator = torch.Generator().manual_seed(VELOCITY_SEED)
     initial = flows.random_velocity_spectral(mesh, initial_spectrum(mesh), generator)

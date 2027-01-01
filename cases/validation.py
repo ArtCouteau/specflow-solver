@@ -706,11 +706,11 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, default=Path("validation"))
     parser.add_argument("--only", choices=sorted(FLOWS))
-    arguments = parser.parse_args()
+    options = parser.parse_args()
     configure_logging()
-    output = arguments.output.resolve()
-    largest_meshes = {3: arguments.largest_mesh_3d, 2: arguments.largest_mesh_2d}
-    names = sorted(FLOWS) if arguments.only is None else [arguments.only]
+    output = options.output.resolve()
+    largest_meshes = {3: options.largest_mesh_3d, 2: options.largest_mesh_2d}
+    names = sorted(FLOWS) if options.only is None else [options.only]
     rows = [
         row for name in names for row in validate(FLOWS[name], output, largest_meshes)
     ]
