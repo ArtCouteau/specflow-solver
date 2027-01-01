@@ -119,7 +119,7 @@ class Outputs:
             for positions in due
         }
         plans = {
-            positions: self._plan(positions, mesh, timed)
+            positions: self._plan(positions, mesh, timed=timed)
             for positions in sets
             if positions
         }
@@ -143,7 +143,7 @@ class Outputs:
             self.path, mesh, self.outputs, plans, self._attributes(mesh)
         )
 
-    def _plan(self, positions: frozenset[int], mesh: Mesh, timed: bool) -> Plan:
+    def _plan(self, positions: frozenset[int], mesh: Mesh, *, timed: bool) -> Plan:
         diagnostics = [self.outputs[position] for position in sorted(positions)]
         requests = {
             request: _expression(value)

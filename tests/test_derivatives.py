@@ -25,7 +25,7 @@ def make_mesh(
 def mode(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:
     shape = (mesh.dimension,) + mesh.dimension * (1,)
     wavevector = torch.tensor(integers, dtype=mesh.dtype).reshape(shape)
-    return (2 * math.pi / mesh.length) * wavevector
+    return mesh.wavenumber_spacing * wavevector
 
 
 def phase(mesh: Mesh, integers: tuple[int, ...]) -> torch.Tensor:

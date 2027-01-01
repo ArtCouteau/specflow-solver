@@ -89,12 +89,6 @@ def time_stepping(
     }
 
 
-def _budget_label(contribution: str) -> str:
-    """Return the label of the budget spectrum of a named contribution."""
-    escaped = contribution.replace("_", r"\_")
-    return rf"$B_{{\mathrm{{{escaped}}}}}(\kappa)$"
-
-
 def spectra(velocity: Expression, contributions: Mapping[str, Expression]) -> Requests:
     """Return the energy spectrum and the budget spectrum of each contribution."""
     budgets: Requests = {
@@ -145,3 +139,9 @@ def planes(velocity: Expression, viscosity: float) -> Requests:
         ),
         "enstrophy_plane": plane(EnstrophyPhysical(vorticity_physical), r"$\Omega$"),
     }
+
+
+def _budget_label(contribution: str) -> str:
+    """Return the label of the budget spectrum of a named contribution."""
+    escaped = contribution.replace("_", r"\_")
+    return rf"$B_{{\mathrm{{{escaped}}}}}(\kappa)$"

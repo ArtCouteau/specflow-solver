@@ -17,10 +17,7 @@ TIME = "time"
 
 
 class State(Mapping[str, Argument]):
-    """The argument of each variable, by name, and the argument of the time.
-
-    A state holds no tensor: ``populate`` makes the values a plan reads.
-    """
+    """The arguments of the variables and of the time, by name, without a tensor."""
 
     def __init__(self, mesh: Mesh, variables: Iterable[str]) -> None:
         names = list(variables)
@@ -49,12 +46,7 @@ class State(Mapping[str, Argument]):
     def populate(
         self, variables: Mapping[str, torch.Tensor], time: float
     ) -> dict[str, torch.Tensor]:
-        """Return the values of the state from tensors given from outside a run.
-
-        The names must be exactly the variables', and the time is a 0-D tensor.
-        The values are zero on the Nyquist modes, with a warning for each variable
-        that was not.
-        """
+        """Return the state's values, the given tensors zeroed on the Nyquist modes."""
         if TIME in variables:
             raise ValueError(f"the variables hold {TIME!r}; the time is given apart")
         if set(variables) != set(self.variables):

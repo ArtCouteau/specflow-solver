@@ -55,7 +55,7 @@ class NodeTable:
         built_by: str,
         axes_after: int,
     ) -> int:
-        """Return the index of the `Total` adding each term into its slot, counted."""
+        """Return the index of the ``Total`` adding each term into its slot, counted."""
         counts = dict(sorted(entries.items()))
         terms = tuple(dict.fromkeys(term for term, _ in counts))
         key = (Total, tuple(counts.items()), axes_after)

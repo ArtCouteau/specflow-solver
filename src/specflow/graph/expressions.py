@@ -63,21 +63,14 @@ class Leaf(Expression, ABC):
 
 @dataclass(frozen=True)
 class Argument(Leaf):
-    """A value handed to a plan at each evaluation, by name.
-
-    Two arguments of one name are equal, so a plan merges them.
-    """
+    """A value handed to a plan at each evaluation, equal to any of the same name."""
 
     name: str
 
 
 @dataclass(frozen=True, eq=False)
 class Capture(Leaf):
-    """The live tensor of the object that owns it, which updates it in place.
-
-    A capture equals only itself, so a plan merges two only when they are one
-    object, and reads the tensor each time it is evaluated.
-    """
+    """The tensor its owner updates in place, read anew at each evaluation."""
 
     name: str
     tensor: torch.Tensor = field(repr=False)
@@ -332,14 +325,14 @@ class Derivative(ComponentwiseOperation):
         return (field_spectral * mesh.wavenumbers[self.axis]).mul_(1j)
 
 
-def _component_axis(axes_after: int | None, mesh: Mesh) -> int:
-    return -(mesh.dimension if axes_after is None else axes_after) - 1
-
-
 def total(expressions: Sequence[Expression]) -> Expression:
-    """Return the `Total` of the expressions, the expression for one, zero for none."""
+    """Return the ``Total`` of expressions, the expression for one, zero for none."""
     if not expressions:
         return Constant(0.0)
     if len(expressions) == 1:
         return expressions[0]
     return Total(tuple(expressions))
+
+
+def _component_axis(axes_after: int | None, mesh: Mesh) -> int:
+    return -(mesh.dimension if axes_after is None else axes_after) - 1

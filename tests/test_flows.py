@@ -23,7 +23,7 @@ def make_mesh(dimension: int, length: float = 2 * math.pi) -> Mesh:
 
 def prescribed_spectrum(mesh: Mesh) -> torch.Tensor:
     wavenumbers = evaluate(ShellWavenumbers(), mesh)
-    width = 2 * math.pi / mesh.length
+    width = mesh.wavenumber_spacing
     peak = 3 * width
     spectrum = wavenumbers.pow(4).mul_(torch.exp(-2 * (wavenumbers / peak) ** 2))
     return spectrum.mul_(wavenumbers <= (POINTS // 2 - 1) * width)

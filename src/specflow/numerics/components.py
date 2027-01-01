@@ -129,7 +129,7 @@ def symmetric_coordinate(dimension: int) -> Coordinate:
 
 @dataclass(frozen=True)
 class SymmetricComponents(Composite):
-    """The components of a symmetric tensor field at `symmetric_pairs`, on one axis."""
+    """The components of a symmetric tensor at ``symmetric_pairs``, on one axis."""
 
     t: Expression
 

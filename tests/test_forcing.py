@@ -48,11 +48,11 @@ def make_mesh(
 
 
 def largest_wavenumber(mesh: Mesh) -> float:
-    return FORCED_SHELLS * 2 * math.pi / mesh.length
+    return FORCED_SHELLS * mesh.wavenumber_spacing
 
 
 def smallest_wavenumber(mesh: Mesh, inner_shells: int) -> float:
-    return inner_shells * 2 * math.pi / mesh.length
+    return inner_shells * mesh.wavenumber_spacing
 
 
 def make_forcing(

@@ -34,7 +34,7 @@ def taylor_green_2d_physical(mesh: Mesh, viscosity: float, time: float) -> torch
     """Return the decaying 2D Taylor-Green vortex."""
     if mesh.dimension != 2:
         raise ValueError(f"2D Taylor-Green needs a 2D mesh, got {mesh.dimension}D")
-    wavenumber = 2 * math.pi / mesh.length
+    wavenumber = mesh.wavenumber_spacing
     decay = math.exp(-2 * viscosity * wavenumber**2 * time)
     x, y = mesh.coordinates().mul(wavenumber)
     velocity_physical = torch.stack(
@@ -47,7 +47,7 @@ def taylor_green_3d_physical(mesh: Mesh) -> torch.Tensor:
     """Return the initial 3D Taylor-Green vortex."""
     if mesh.dimension != 3:
         raise ValueError(f"3D Taylor-Green needs a 3D mesh, got {mesh.dimension}D")
-    x, y, z = mesh.coordinates().mul(2 * math.pi / mesh.length)
+    x, y, z = mesh.coordinates().mul(mesh.wavenumber_spacing)
     cos_z = torch.cos(z)
     velocity_physical = torch.zeros_like(mesh.coordinates())
     velocity_physical[0] = torch.sin(x).mul_(torch.cos(y)).mul_(cos_z)

@@ -108,7 +108,7 @@ def test_the_large_scales_match_the_taylor_green_vortex() -> None:
 def test_the_large_scales_do_not_depend_on_the_domain_length_in_its_units() -> None:
     length = 3.0
     mesh = Mesh(POINTS, length, 3)
-    x, y, z = mesh.coordinates().mul(2 * math.pi / length)
+    x, y, z = mesh.coordinates().mul(mesh.wavenumber_spacing)
     velocity_physical = torch.stack(
         [
             torch.sin(x) * torch.cos(y) * torch.cos(z),

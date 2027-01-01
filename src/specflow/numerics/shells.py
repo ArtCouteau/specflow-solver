@@ -28,7 +28,7 @@ class ShellSum(ComponentwiseOperation):
             _indices(mesh),
             len(_centres(mesh)),
         )
-        return totals.div_(_width(mesh))
+        return totals.div_(mesh.wavenumber_spacing)
 
     @override
     def axes_after(self, mesh: Mesh, operands: tuple[int, ...]) -> int:
@@ -60,7 +60,7 @@ class ShellIntegral(Operation):
 
     @override
     def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-        return spectrum.sum(dim=-1).mul_(_width(mesh))
+        return spectrum.sum(dim=-1).mul_(mesh.wavenumber_spacing)
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,7 @@ class SpectralFlux(Operation):
 
     @override
     def compute(self, mesh: Mesh, spectrum: torch.Tensor) -> torch.Tensor:
-        return spectrum.cumsum(dim=-1).mul_(-_width(mesh))
+        return spectrum.cumsum(dim=-1).mul_(-mesh.wavenumber_spacing)
 
 
 @dataclass(frozen=True)
@@ -135,11 +135,6 @@ def logarithmic_bands(ratio: float, mesh: Mesh) -> tuple[int, ...]:
     return (*edges, count)
 
 
-def _width(mesh: Mesh) -> float:
-    r"""Return the shell width $\Delta\kappa$."""
-    return 2 * math.pi / mesh.length
-
-
 def _indices(mesh: Mesh) -> torch.Tensor:
     r"""Return the shell $\mathrm{round}(|n|)$ of each mode.
 
@@ -155,4 +150,4 @@ def _centres(mesh: Mesh) -> torch.Tensor:
     r"""Return the shell centres $\kappa_m = m \, \Delta\kappa$."""
     count = round(math.sqrt(mesh.dimension) * mesh.points / 2) + 1
     centres = torch.arange(count, dtype=mesh.dtype, device=mesh.device)
-    return centres.mul_(_width(mesh))
+    return centres.mul_(mesh.wavenumber_spacing)

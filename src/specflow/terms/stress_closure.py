@@ -22,8 +22,8 @@ class StressClosure(NonlinearTerm):
     r"""The nonlinear term $\partial_j \sigma_{ij}$ of a stress left to a subclass.
 
     The stress is formed at the mesh points and multiplied by ``filter_spectral``
-    in spectral space. ``None`` leaves it unfiltered: its modes beyond the band of
-    the dealiased product then make advection alias.
+    in spectral space. ``None`` leaves it unfiltered: its modes beyond the band
+    $|n| < r N / 2$ of the dealiased product then make advection alias.
     """
 
     velocity: str
@@ -50,9 +50,6 @@ class StressClosure(NonlinearTerm):
     ) -> Expression:
         return Divergence(self.stress_spectral(state[self.velocity]))
 
-    def _strain_rate_tensor_physical(self, velocity_spectral: Expression) -> Expression:
-        return StrainRateTensorPhysical(velocity_spectral)
-
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class StressClosureSmagorinsky(StressClosure):
@@ -67,12 +64,12 @@ class StressClosureSmagorinsky(StressClosure):
 
     @override
     def stress_physical(self, velocity_spectral: Expression) -> Expression:
-        strain_physical = self._strain_rate_tensor_physical(velocity_spectral)
+        strain_physical = StrainRateTensorPhysical(velocity_spectral)
         return -SmagorinskyStressPhysical(strain_physical, self.coefficient, self.width)
 
     @override
     def viscosity_physical(self, velocity_spectral: Expression) -> Expression:
-        strain_physical = self._strain_rate_tensor_physical(velocity_spectral)
+        strain_physical = StrainRateTensorPhysical(velocity_spectral)
         return SmagorinskyViscosityPhysical(
             strain_physical, self.coefficient, self.width
         )
@@ -95,7 +92,7 @@ class StressClosureCarreau(StressClosure):
     @override
     def stress_physical(self, velocity_spectral: Expression) -> Expression:
         return CarreauStressPhysical(
-            self._strain_rate_tensor_physical(velocity_spectral),
+            StrainRateTensorPhysical(velocity_spectral),
             self.zero_shear_viscosity,
             self.infinite_shear_viscosity,
             self.time_constant,
@@ -105,7 +102,7 @@ class StressClosureCarreau(StressClosure):
     @override
     def viscosity_physical(self, velocity_spectral: Expression) -> Expression:
         return CarreauViscosityPhysical(
-            self._strain_rate_tensor_physical(velocity_spectral),
+            StrainRateTensorPhysical(velocity_spectral),
             self.zero_shear_viscosity,
             self.infinite_shear_viscosity,
             self.time_constant,

@@ -19,17 +19,7 @@ GROWTH = "max_growth"
 
 
 class Integrator(ABC):
-    """A time-integration scheme with its time-step limiters.
-
-    Without limiters it always proposes ``time_step``. With limiters, the first
-    proposal of a run is ``time_step``, or the snapshot's proposal on resuming,
-    and every later one is the smallest of the limiters' maximum time steps and of
-    ``max_growth`` times the previous proposal.
-
-    It owns the capture of the time step taken, which its step plan reads, and the
-    capture of the proposed time step, which outputs may read; both are 0-D float64
-    tensors on the CPU, written only by the integrator.
-    """
+    """A time-integration scheme, whose time step is constant without limiters."""
 
     _step_plan: Plan
     _limiter_rate_plan: Plan | None
@@ -88,11 +78,7 @@ class Integrator(ABC):
         values: Mapping[str, torch.Tensor],
         restored_time_step: float | None = None,
     ) -> None:
-        """Check the limiter rates at the first ``values`` and hold the first proposal.
-
-        A resumed run passes the snapshot's proposal as ``restored_time_step``,
-        which only an integrator with limiters continues from.
-        """
+        """Check the rates and hold the first proposal, restored only with limiters."""
         self._evaluate_rates(values)
         if restored_time_step is None or not self.limiters:
             self._hold(self.initial_time_step, GIVEN)
@@ -102,17 +88,13 @@ class Integrator(ABC):
     def step(
         self, values: Mapping[str, torch.Tensor], time_step: float, time: float
     ) -> dict[str, torch.Tensor]:
-        """Return the values at ``time``, a step of ``time_step`` after ``values``.
-
-        The caller gives the time reached, so that a step landing on a stop
-        reaches it exactly, whatever the dtype of the values' time.
-        """
+        """Return the values at ``time``, reached exactly, one step after ``values``."""
         self.time_step_taken.tensor.fill_(time_step)
         variables = self._step_plan.evaluate(values)
         return {**variables, TIME: self._state.time_value(time)}
 
     def propose_time_step(self, values: Mapping[str, torch.Tensor]) -> float:
-        """Propose the next time step from ``values``, and return it."""
+        """Return the next time step, at most ``max_growth`` times the last one."""
         self._evaluate_rates(values)
         if self.limiters:
             proposed, proposed_by = self.max_growth * self.time_step, GROWTH
@@ -153,10 +135,7 @@ class Integrator(ABC):
 
     @property
     def limits(self) -> dict[str, Limit]:
-        """Each limiter's value and maximum time step, by name.
-
-        It is empty until ``start``.
-        """
+        """Each limiter's value and maximum time step by name, none before ``start``."""
         proposed = self.time_step
         limits: dict[str, Limit] = {}
         for limiter in self.limiters:
@@ -169,11 +148,7 @@ class Integrator(ABC):
 
     @property
     def proposed_by(self) -> str:
-        """What set the proposal: a limiter's name or a reserved name.
-
-        The reserved names are ``max_growth`` and ``time_step`` (the first
-        proposal of a run).
-        """
+        """What set the proposal: a limiter, ``max_growth`` or a first ``time_step``."""
         return self._proposed_by
 
     def _evaluate_rates(self, values: Mapping[str, torch.Tensor]) -> None:
