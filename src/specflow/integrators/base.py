@@ -78,7 +78,7 @@ class Integrator(ABC):
         values: Mapping[str, torch.Tensor],
         restored_time_step: float | None = None,
     ) -> None:
-        """Check the rates and hold the first proposal, restored only with limiters."""
+        """Check rates and hold the first proposal, the restored one with limiters."""
         self._evaluate_rates(values)
         if restored_time_step is None or not self.limiters:
             self._hold(self.initial_time_step, GIVEN)

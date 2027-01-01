@@ -1,11 +1,4 @@
-r"""Spectral data on a list of modes: its tables, and the operations that shape it.
-
-The modes are those with ``inner_radius`` $< |\kappa| \le$ ``radius`` of the real
-FFT's half space, listed once each as the $S$ stored modes. The paired modes, those
-with $\kappa_z = 0$, have their conjugate modes $-n$ stored too, as their partners.
-Each table is a geometry node with the two radii as parameters, on the CPU but for
-the local indices, which are on the mesh's device.
-"""
+"""Spectral data on a list of modes: its tables, and the operations that shape it."""
 
 import math
 from dataclasses import dataclass
@@ -121,10 +114,7 @@ class ComplexFromPairs(Operation):
 
 @dataclass(frozen=True)
 class RemoveAlong(Operation):
-    r"""The coefficients $c - \hat\kappa (\hat\kappa \cdot c)$ of each mode.
-
-    The coefficients and the unit ``directions`` $\hat\kappa$ have shape $(d, S)$.
-    """
+    r"""The part $c - \hat\kappa (\hat\kappa \cdot c)$, for unit ``directions``."""
 
     coefficients: Expression
     directions: Expression
@@ -167,10 +157,7 @@ class SymmetrizeConjugates(Operation):
 
 @dataclass(frozen=True)
 class Scatter(Operation):
-    """The dense spectral field, on the mesh's device, of this rank's modes.
-
-    The coefficients have shape $(d, S)$.
-    """
+    """The dense spectral field, on the mesh's device, of this rank's modes."""
 
     coefficients: Expression
     local_modes: Expression

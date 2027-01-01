@@ -355,6 +355,15 @@ def _sampled(wavenumbers: tuple[tuple[int, ...], ...]) -> Coordinate:
     )
 
 
+def _sampled_attributes(
+    wavenumbers: tuple[tuple[int, ...], ...],
+) -> dict[str, Expression]:
+    """Return the attribute holding the sampled receivers."""
+    return {
+        "sampled_wavenumbers": Capture("sampled_wavenumbers", torch.tensor(wavenumbers))
+    }
+
+
 def _transfer_halves(
     velocity_spectral: Expression, wavenumber: tuple[int, ...]
 ) -> tuple[Expression, Expression]:
@@ -409,11 +418,3 @@ def _kernel(
     relaxation = 1 / (rates[0] + rates[1] + rates[2])
     bracket = k**2 * energy_p - p**2 * energy_k
     return relaxation * ((x * y + z**3) / q) * energy_q * bracket
-
-
-def _sampled_attributes(
-    wavenumbers: tuple[tuple[int, ...], ...],
-) -> dict[str, Expression]:
-    return {
-        "sampled_wavenumbers": Capture("sampled_wavenumbers", torch.tensor(wavenumbers))
-    }
