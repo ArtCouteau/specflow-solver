@@ -4,6 +4,7 @@ import math
 import pytest
 import torch
 
+from fields import assert_round_off, make_mesh, random_velocity_spectral
 from specflow.equation import Equation
 from specflow.graph.expressions import Capture, Expression
 from specflow.graph.plan import Plan, evaluate
@@ -29,21 +30,10 @@ from specflow.terms.advection import Advection
 POINTS = 12
 LENGTH = 3.0
 TOLERANCE = 1e-14
+SIGNIFICANT = 1e3 * TOLERANCE
+SMALLEST_TRANSFER = 0.01
 RATIO = 2**0.5
 VISCOSITY = 0.05
-
-
-def velocity_spectral(mesh: Mesh) -> torch.Tensor:
-    generator = torch.Generator().manual_seed(0)
-    shape = (mesh.dimension, *mesh.physical_shape)
-    field_physical = torch.randn(shape, generator=generator, dtype=mesh.dtype)
-    field_spectral = mesh.decomposition.to_spectral(field_physical)
-    field_spectral.mul_(mesh.integer_wavenumbers_squared < (mesh.points / 3) ** 2)
-    return evaluate(Project(Capture("field", field_spectral)), mesh)
-
-
-def shell_width(mesh: Mesh) -> float:
-    return 2 * math.pi / mesh.length
 
 
 def band_matrix(transfer: torch.Tensor, bands: tuple[int, ...]) -> torch.Tensor:
@@ -51,13 +41,6 @@ def band_matrix(transfer: torch.Tensor, bands: tuple[int, ...]) -> torch.Tensor:
         transfer[:, lower:upper].sum(-1) for lower, upper in itertools.pairwise(bands)
     ]
     return torch.stack(rows)
-
-
-def assert_round_off(
-    actual: torch.Tensor, expected: torch.Tensor, scale: torch.Tensor
-) -> None:
-    atol = TOLERANCE * max(float(scale.abs().max().item()), 1.0)
-    torch.testing.assert_close(actual, expected, rtol=0, atol=atol)
 
 
 def advection(form: str, dealiasing: type[QuadraticDealiasing]) -> Advection:
@@ -75,7 +58,7 @@ def advection(form: str, dealiasing: type[QuadraticDealiasing]) -> Advection:
 def test_the_transfer_summed_over_the_giving_bands_is_the_advection_budget(
     dimension: int, dealiasing: type[QuadraticDealiasing], form: str
 ) -> None:
-    mesh = Mesh(POINTS, LENGTH, dimension)
+    mesh = make_mesh(POINTS, dimension, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
     state = State(mesh, ["velocity"])
     velocity = state["velocity"]
@@ -87,14 +70,14 @@ def test_the_transfer_summed_over_the_giving_bands_is_the_advection_budget(
             velocity, equation.contribution(term, state, state["time"])
         ),
     }
-    values = state.populate({"velocity": velocity_spectral(mesh)}, 0.0)
+    values = state.populate({"velocity": random_velocity_spectral(mesh)}, 0.0)
 
     results = Plan(requests, mesh, name="transfer").evaluate(values)
 
     transfer, budget = results["transfer"], results["budget"]
     assert transfer.shape == (len(bands) - 1, *budget.shape)
-    assert budget.abs().max() > 1e3 * TOLERANCE
-    assert_round_off(transfer.sum(0), budget, budget)
+    assert budget.abs().max() > SIGNIFICANT
+    assert_round_off(transfer.sum(0), budget, tolerance=TOLERANCE)
 
 
 @pytest.mark.parametrize(
@@ -107,17 +90,22 @@ def test_the_transfer_summed_over_the_giving_bands_is_the_advection_budget(
 def test_the_band_to_band_transfer_is_antisymmetric(
     dimension: int, points: int, edges: tuple[int, ...]
 ) -> None:
-    mesh = Mesh(points, LENGTH, dimension)
+    mesh = make_mesh(points, dimension, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
-    velocity = Capture("velocity", velocity_spectral(mesh))
+    velocity = Capture("velocity", random_velocity_spectral(mesh))
 
     transfer = evaluate(ShellToShellTransfer(velocity, bands, TwoThirdsRule), mesh)
 
     matrix = band_matrix(transfer, bands)
     assert bands == edges
-    assert matrix.abs().max() > 1e3 * TOLERANCE
-    assert transfer[:, 0].abs().max() <= TOLERANCE * matrix.abs().max()
-    assert_round_off(matrix, -matrix.T, matrix)
+    assert matrix.abs().max() > SIGNIFICANT
+    torch.testing.assert_close(
+        transfer[:, 0],
+        torch.zeros_like(transfer[:, 0]),
+        rtol=0,
+        atol=TOLERANCE * matrix.abs().max().item(),
+    )
+    assert_round_off(matrix, -matrix.T, tolerance=TOLERANCE)
 
 
 def mode_value(field: torch.Tensor, mesh: Mesh, n: tuple[int, ...]) -> torch.Tensor:
@@ -135,7 +123,7 @@ SAMPLED = {2: ((1, 0), (2, -3), (-1, 2)), 3: ((1, 0, 0), (2, -1, 0), (-1, 3, 0))
 def test_the_mode_to_shell_transfer_summed_over_the_shells_is_the_advection_budget(
     dimension: int, dealiasing: type[QuadraticDealiasing], form: str
 ) -> None:
-    mesh = Mesh(POINTS, LENGTH, dimension)
+    mesh = make_mesh(POINTS, dimension, LENGTH)
     wavenumbers = SAMPLED[dimension]
     state = State(mesh, ["velocity"])
     velocity = state["velocity"]
@@ -147,14 +135,14 @@ def test_the_mode_to_shell_transfer_summed_over_the_shells_is_the_advection_budg
             velocity, equation.contribution(term, state, state["time"])
         ),
     }
-    values = state.populate({"velocity": velocity_spectral(mesh)}, 0.0)
+    values = state.populate({"velocity": random_velocity_spectral(mesh)}, 0.0)
 
     results = Plan(requests, mesh, name="transfer").evaluate(values)
 
     totals = results["transfer"].sum(-1)
     budget = torch.stack([mode_value(results["budget"], mesh, n) for n in wavenumbers])
-    assert budget.abs().min() > 1e3 * TOLERANCE
-    assert_round_off(totals, budget, budget)
+    assert budget.abs().min() > SIGNIFICANT
+    assert_round_off(totals, budget, tolerance=TOLERANCE)
 
 
 @pytest.mark.parametrize(
@@ -164,23 +152,23 @@ def test_the_mode_to_shell_transfer_summed_over_the_shells_is_the_advection_budg
 def test_the_mode_to_mode_transfer_is_antisymmetric(
     dimension: int, points: int, first: tuple[int, ...], second: tuple[int, ...]
 ) -> None:
-    mesh = Mesh(points, LENGTH, dimension)
-    velocity = Capture("velocity", velocity_spectral(mesh))
+    mesh = make_mesh(points, dimension, LENGTH)
+    velocity = Capture("velocity", random_velocity_spectral(mesh))
 
     planes = evaluate(ModeToModeTransfer(velocity, (first, second)), mesh)
 
     forward = planes[0, second[0] % mesh.points, second[1] % mesh.points]
     backward = planes[1, first[0] % mesh.points, first[1] % mesh.points]
-    assert forward.abs() > 1e3 * TOLERANCE
-    assert_round_off(forward, -backward, forward)
+    assert forward.abs() > SIGNIFICANT
+    assert_round_off(-backward, forward, tolerance=TOLERANCE)
 
 
 @pytest.mark.parametrize(("dimension", "points"), [(2, POINTS), (3, 16)])
 def test_the_potentials_bound_the_maps_and_their_shell_sums(
     dimension: int, points: int
 ) -> None:
-    mesh = Mesh(points, LENGTH, dimension)
-    velocity = Capture("velocity", velocity_spectral(mesh))
+    mesh = make_mesh(points, dimension, LENGTH)
+    velocity = Capture("velocity", random_velocity_spectral(mesh))
     wavenumbers = SAMPLED[dimension]
     requests: dict[str, Expression] = {
         "mode_to_mode_transfer": ModeToModeTransfer(velocity, wavenumbers),
@@ -194,7 +182,7 @@ def test_the_potentials_bound_the_maps_and_their_shell_sums(
     for kind in ("mode_to_mode", "mode_to_shell"):
         transfer = results[f"{kind}_transfer"]
         potential = results[f"{kind}_potential"]
-        assert potential.abs().max() > 1e3 * TOLERANCE
+        assert potential.abs().max() > SIGNIFICANT
         assert (transfer.abs() - potential).max() <= TOLERANCE * potential.max()
 
 
@@ -212,7 +200,7 @@ def triad_modes() -> dict[tuple[int, int], torch.Tensor]:
 def triad_velocity(
     mesh: Mesh, modes: dict[tuple[int, int], torch.Tensor]
 ) -> torch.Tensor:
-    x, y = mesh.coordinates() * shell_width(mesh)
+    x, y = mesh.coordinates() * mesh.wavenumber_spacing
     velocity_physical = torch.zeros((2, *mesh.physical_shape), dtype=torch.complex128)
     for (n_x, n_y), coefficients in modes.items():
         wave = torch.exp(1j * (n_x * x + n_y * y))
@@ -233,7 +221,9 @@ def triad_transfer(
             p = (k[0] - q[0], k[1] - q[1])
             if p not in modes:
                 continue
-            wavenumbers_q = torch.tensor(q, dtype=torch.complex128) * shell_width(mesh)
+            wavenumbers_q = (
+                torch.tensor(q, dtype=torch.complex128) * mesh.wavenumber_spacing
+            )
             advecting = (modes[p] * 1j * wavenumbers_q).sum()
             product = (u_k.conj() * advecting * u_q).sum()
             expected[band(k), band(q)] -= product.real
@@ -241,21 +231,21 @@ def triad_transfer(
 
 
 def test_the_transfer_of_one_triad_is_its_direct_sum_over_the_modes() -> None:
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     bands = (1, 2, 3, 4)
     modes = triad_modes()
     velocity = Capture("velocity", triad_velocity(mesh, modes))
 
     transfer = evaluate(ShellToShellTransfer(velocity, bands, TwoThirdsRule), mesh)
 
-    matrix = band_matrix(transfer, bands) * shell_width(mesh)
+    matrix = band_matrix(transfer, bands) * mesh.wavenumber_spacing
     expected = triad_transfer(mesh, modes, bands)
-    assert expected.abs().max() > 0.01
-    assert_round_off(matrix, expected, expected)
+    assert expected.abs().max() > SMALLEST_TRANSFER
+    assert_round_off(matrix, expected, tolerance=TOLERANCE)
 
 
 def test_the_mode_to_mode_transfer_of_one_triad_has_its_closed_form() -> None:
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     modes = triad_modes()
     velocity = Capture("velocity", triad_velocity(mesh, modes))
     k = (1, 0)
@@ -266,12 +256,14 @@ def test_the_mode_to_mode_transfer_of_one_triad_has_its_closed_form() -> None:
     for q, u_q in modes.items():
         p = (k[0] - q[0], k[1] - q[1])
         if p in modes:
-            wavenumbers_q = torch.tensor(q, dtype=torch.complex128) * shell_width(mesh)
+            wavenumbers_q = (
+                torch.tensor(q, dtype=torch.complex128) * mesh.wavenumber_spacing
+            )
             advecting = (modes[p] * 1j * wavenumbers_q).sum()
             product = (modes[k].conj() * advecting * u_q).sum()
             expected[q[0] % mesh.points, q[1] % mesh.points] = -product.real
-    assert expected.abs().max() > 0.01
-    assert_round_off(planes[0], expected, expected)
+    assert expected.abs().max() > SMALLEST_TRANSFER
+    assert_round_off(planes[0], expected, tolerance=TOLERANCE)
 
 
 def edqnm_transfer(
@@ -284,7 +276,7 @@ def edqnm_transfer(
 
 
 def test_the_edqnm_band_to_band_transfer_is_antisymmetric() -> None:
-    mesh = Mesh(32, LENGTH, 3)
+    mesh = make_mesh(32, 3, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
     shells = evaluate(ShellWavenumbers(), mesh).numel()
     generator = torch.Generator().manual_seed(0)
@@ -294,12 +286,12 @@ def test_the_edqnm_band_to_band_transfer_is_antisymmetric() -> None:
 
     matrix = band_matrix(transfer, bands)
     assert bands[:4] == (1, 2, 3, 4)
-    assert matrix.abs().max() > 1e3 * TOLERANCE
-    assert_round_off(matrix, -matrix.T, matrix)
+    assert matrix.abs().max() > SIGNIFICANT
+    assert_round_off(matrix, -matrix.T, tolerance=TOLERANCE)
 
 
 def test_the_edqnm_transfer_vanishes_at_equipartition() -> None:
-    mesh = Mesh(32, LENGTH, 3)
+    mesh = make_mesh(32, 3, LENGTH)
     bands = logarithmic_bands(RATIO, mesh)
     spectrum = evaluate(ShellWavenumbers(), mesh).square()
 
@@ -309,7 +301,7 @@ def test_the_edqnm_transfer_vanishes_at_equipartition() -> None:
 
 
 def one_shell_transfer(mesh: Mesh, shell: int, energy: float, receiver: int) -> float:
-    width = shell_width(mesh)
+    width = mesh.wavenumber_spacing
     k, s = receiver * width, shell * width
     x = (s**2 + s**2 - k**2) / (2 * s * s)
     y = (k**2 + s**2 - s**2) / (2 * k * s)
@@ -325,7 +317,7 @@ def one_shell_transfer(mesh: Mesh, shell: int, energy: float, receiver: int) -> 
 
 
 def test_the_edqnm_transfer_from_one_shell_has_its_closed_form() -> None:
-    mesh = Mesh(32, LENGTH, 3)
+    mesh = make_mesh(32, 3, LENGTH)
     shells = evaluate(ShellWavenumbers(), mesh).numel()
     bands = tuple(range(1, shells + 1))
     shell, energy = 5, 1.7
@@ -340,7 +332,7 @@ def test_the_edqnm_transfer_from_one_shell_has_its_closed_form() -> None:
             expected[receiver] = one_shell_transfer(mesh, shell, energy, receiver)
     assert (expected[1:shell] > 0).all()
     assert (expected[shell + 1 : 2 * shell] > 0).all()
-    assert_round_off(transfer[shell - 1], expected, expected)
+    assert_round_off(transfer[shell - 1], expected, tolerance=TOLERANCE)
 
 
 def edqnm_planes(
@@ -353,7 +345,7 @@ def edqnm_planes(
 
 
 def test_the_edqnm_mode_to_mode_transfer_vanishes_at_equipartition() -> None:
-    mesh = Mesh(16, LENGTH, 3)
+    mesh = make_mesh(16, 3, LENGTH)
     spectrum = evaluate(ShellWavenumbers(), mesh).square()
 
     planes = edqnm_planes(mesh, spectrum, ((4, 0, 0), (3, -2, 0), (5, 5, 0)))
@@ -362,7 +354,7 @@ def test_the_edqnm_mode_to_mode_transfer_vanishes_at_equipartition() -> None:
 
 
 def test_the_edqnm_mode_to_mode_transfer_is_antisymmetric() -> None:
-    mesh = Mesh(16, LENGTH, 3)
+    mesh = make_mesh(16, 3, LENGTH)
     shells = evaluate(ShellWavenumbers(), mesh).numel()
     generator = torch.Generator().manual_seed(0)
     spectrum = torch.rand(shells, generator=generator, dtype=torch.float64) + 0.1
@@ -372,5 +364,5 @@ def test_the_edqnm_mode_to_mode_transfer_is_antisymmetric() -> None:
 
     forward = planes[0, second[0] % mesh.points, second[1] % mesh.points]
     backward = planes[1, first[0] % mesh.points, first[1] % mesh.points]
-    assert forward.abs() > 1e3 * TOLERANCE
-    assert_round_off(forward, -backward, forward)
+    assert forward.abs() > SIGNIFICANT
+    assert_round_off(-backward, forward, tolerance=TOLERANCE)

@@ -1,18 +1,19 @@
 """Drag on a variable."""
 
+from dataclasses import dataclass
 from typing import override
 
 from specflow.graph.expressions import Constant, Expression
 from specflow.terms.base import LinearTerm
 
 
+@dataclass(frozen=True, eq=False)
 class Drag(LinearTerm):
     r"""The linear term $-\mu q$ of a variable, with a constant $\mu$."""
 
-    def __init__(self, coefficient: float) -> None:
-        self._multiplier = Constant(-coefficient)
+    coefficient: float
 
     @property
     @override
     def multiplier(self) -> Expression:
-        return self._multiplier
+        return Constant(-self.coefficient)

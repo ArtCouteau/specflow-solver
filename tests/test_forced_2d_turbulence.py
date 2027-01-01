@@ -3,14 +3,15 @@ from pathlib import Path
 import torch
 
 import forced_2d_turbulence_benchmark
+from fields import make_mesh
 from forced_2d_turbulence_benchmark import BENCHMARK, DRAG, END, LENGTH, POINTS
 from output_files import read_columns
-from specflow.mesh import Mesh
 from specflow.processing.relative import write_relative_flux
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.processing.time_series import TIME_SERIES
 
 ROUND_OFF = 1e-10
+FEWEST_ROWS = 10
 WINDOW_START = 1.0
 BLOCK_LENGTH = 4
 RELATIVE = (
@@ -26,9 +27,9 @@ def test_the_128_run_reproduces_its_benchmark(tmp_path: Path) -> None:
 
     columns, expected = read_columns(output), read_columns(BENCHMARK)
     assert columns.keys() == expected.keys()
-    assert len(columns["time"]) > 10
+    assert len(columns["time"]) > FEWEST_ROWS
     for name, column in expected.items():
-        torch.testing.assert_close(columns[name], column, rtol=1e-10, atol=0)
+        torch.testing.assert_close(columns[name], column, rtol=ROUND_OFF, atol=0)
 
 
 def test_the_energy_budget_closes_and_the_relative_fluxes_are_window_mean_ratios(
@@ -64,7 +65,7 @@ def test_the_energy_budget_closes_and_the_relative_fluxes_are_window_mean_ratios
         end=END,
         block_length=BLOCK_LENGTH,
     )
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     for name, flux, rate in RELATIVE:
         write_relative_flux(path, mesh, name, name, flux, rate)
 

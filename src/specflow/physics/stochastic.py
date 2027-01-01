@@ -12,11 +12,7 @@ from specflow.graph.expressions import Capture
 
 
 class StochasticProcess(ABC):
-    """Real values on the CPU, advanced by a seeded CPU generator.
-
-    The ``capture`` of the values reads them as ``advance`` updates them in place;
-    a run finds the process through it in the plans that read it.
-    """
+    """Real values on the CPU, advanced in place by a seeded CPU generator."""
 
     def __init__(self, name: str, numel: int, dtype: torch.dtype, seed: int) -> None:
         if numel < 1:
@@ -91,10 +87,7 @@ class StochasticProcessValues(Capture):
 def stochastic_processes_read_by(
     captures: Iterable[Capture],
 ) -> tuple[StochasticProcess, ...]:
-    """Return the processes whose values are among ``captures``, by name.
-
-    Two processes of one name are refused, since they would share a snapshot group.
-    """
+    """Return the processes ``captures`` read, by name, refusing two of one name."""
     processes: dict[str, StochasticProcess] = {}
     for capture in captures:
         if not isinstance(capture, StochasticProcessValues):

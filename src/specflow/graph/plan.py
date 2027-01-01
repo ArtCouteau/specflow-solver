@@ -46,12 +46,12 @@ FREE = "free"
 
 @dataclass(slots=True)
 class _Accumulator:
-    """The running sum of a `Total`, and whether the plan may write it in place."""
+    """The running sum of a ``Total``, and whether the plan may write it in place."""
 
     total: Total
     tensor: torch.Tensor
-    owned: bool
     axes_after: int
+    owned: bool
     may_take_over: bool = False
 
 
@@ -111,11 +111,7 @@ class Plan:
             logger.debug(self._table())
 
     def evaluate(self, values: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-        """Return the tensor of each request from the arguments' values, by name.
-
-        A missing argument is refused, and the values the plan does not read are
-        ignored. Each capture is read as it is now.
-        """
+        """Return each request's tensor by name, refusing a missing argument."""
         if not self._timed:
             return self._evaluate(values)
         self._synchronize()
@@ -198,7 +194,7 @@ class Plan:
             self._add(accumulator, index, count, slot, computed, accumulators)
         else:
             accumulators[total] = self._open(
-                index, total, count, slot, kind == TAKE_OVER, computed
+                index, total, count, slot, computed, takes_over=kind == TAKE_OVER
             )
 
     def _open(
@@ -207,8 +203,9 @@ class Plan:
         total: int,
         count: int,
         slot: Slot,
-        takes_over: bool,
         computed: Mapping[int, torch.Tensor],
+        *,
+        takes_over: bool,
     ) -> _Accumulator:
         node = self._nodes[term]
         sum_node = self._totals[total]
@@ -216,14 +213,18 @@ class Plan:
         fused = term in self._fused and isinstance(node, Operation)
         if not fused and count == 1 and not slot:
             return _Accumulator(
-                sum_node, computed[term], False, axes_after, may_take_over=takes_over
+                sum_node,
+                computed[term],
+                axes_after,
+                owned=False,
+                may_take_over=takes_over,
             )
         if fused and isinstance(node, Operation):
             value = node.compute(self._mesh, **self._operand_tensors(term, computed))
         else:
             value = computed[term]
         tensor = sum_node.open(value, count, slot, axes_after, self._mesh, owned=fused)
-        return _Accumulator(sum_node, tensor, True, axes_after)
+        return _Accumulator(sum_node, tensor, axes_after, owned=True)
 
     def _add(
         self,
@@ -240,7 +241,7 @@ class Plan:
         alpha: complex = count
         if term in self._fused and isinstance(node, Multiply):
             a, b = (computed[i] for i in self._operands[term])
-            if self._fits(accumulator, slot, alpha, (a, b), fused=True):
+            if _fits(accumulator, slot, alpha, (a, b), fused=True):
                 _make_writable(accumulator, computed, accumulators)
                 sum_node.add_product(
                     accumulator.tensor, (a, b), count, slot, axes_after
@@ -252,7 +253,7 @@ class Plan:
             alpha = node.factor * count
         else:
             value = computed[term]
-        if self._fits(accumulator, slot, alpha, (value,), fused=False):
+        if _fits(accumulator, slot, alpha, (value,), fused=False):
             _make_writable(accumulator, computed, accumulators)
             sum_node.add(accumulator.tensor, value, alpha, slot, axes_after)
             return
@@ -260,38 +261,6 @@ class Plan:
             accumulator.tensor, value, alpha, slot, axes_after
         )
         accumulator.owned = True
-
-    def _fits(
-        self,
-        accumulator: _Accumulator,
-        slot: Slot,
-        alpha: complex,
-        values: tuple[torch.Tensor, ...],
-        *,
-        fused: bool,
-    ) -> bool:
-        tensor = Total.slot(accumulator.tensor, slot, accumulator.axes_after)
-        if not (tensor.is_floating_point() or tensor.is_complex()):
-            return False
-        if isinstance(alpha, complex) and not tensor.is_complex():
-            return False
-        if any(
-            value.device != tensor.device and (fused or value.dim() > 0)
-            for value in values
-        ):
-            return False
-        if any(torch.result_type(tensor, value) != tensor.dtype for value in values):
-            return False
-        return all(
-            value.dim() <= tensor.dim()
-            and all(
-                size in (1, own)
-                for size, own in zip(
-                    reversed(value.shape), reversed(tensor.shape), strict=False
-                )
-            )
-            for value in values
-        )
 
     def _summary(self) -> str:
         counts: dict[str, int] = {}
@@ -570,6 +539,37 @@ def evaluate(
     """Return the tensor of one expression from the arguments' values, by name."""
     plan = Plan({"expression": expression}, mesh, name="evaluate", one_off=True)
     return plan.evaluate({} if values is None else values)["expression"]
+
+
+def _fits(
+    accumulator: _Accumulator,
+    slot: Slot,
+    alpha: complex,
+    values: tuple[torch.Tensor, ...],
+    *,
+    fused: bool,
+) -> bool:
+    tensor = Total.slot(accumulator.tensor, slot, accumulator.axes_after)
+    if not (tensor.is_floating_point() or tensor.is_complex()):
+        return False
+    if isinstance(alpha, complex) and not tensor.is_complex():
+        return False
+    if any(
+        value.device != tensor.device and (fused or value.dim() > 0) for value in values
+    ):
+        return False
+    if any(torch.result_type(tensor, value) != tensor.dtype for value in values):
+        return False
+    return all(
+        value.dim() <= tensor.dim()
+        and all(
+            size in (1, own)
+            for size, own in zip(
+                reversed(value.shape), reversed(tensor.shape), strict=False
+            )
+        )
+        for value in values
+    )
 
 
 def _make_writable(

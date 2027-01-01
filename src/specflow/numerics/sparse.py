@@ -1,10 +1,8 @@
 r"""Spectral data on a list of modes: its tables, and the operations that shape it.
 
-The modes are those with ``inner_radius`` $< |\kappa| \le$ ``radius`` of the real
-FFT's half space, listed once each as the $S$ stored modes. The paired modes, those
-with $\kappa_z = 0$, have their conjugate modes $-n$ stored too, as their partners.
-Each table is a geometry node with the two radii as parameters, on the CPU but for
-the local indices, which are on the mesh's device.
+The stored modes are those with ``inner_radius`` $< |\kappa| \le$ ``radius`` in the
+half space of the real FFT. The paired modes are those with $\kappa_z = 0$, whose
+conjugate modes $-n$ are stored too, as their partners.
 """
 
 import math
@@ -93,10 +91,7 @@ class SparseLocalModes(Geometry):
 
 @dataclass(frozen=True)
 class SparseLocalIndices(Geometry):
-    """The indices of this rank's modes in its spectral block, of shape $(d, S_r)$.
-
-    They are on the mesh's device.
-    """
+    """The $(d, S_r)$ indices of this rank's modes in its block, on the mesh device."""
 
     inner_radius: float
     radius: float
@@ -124,10 +119,7 @@ class ComplexFromPairs(Operation):
 
 @dataclass(frozen=True)
 class RemoveAlong(Operation):
-    r"""The coefficients $c - \hat\kappa (\hat\kappa \cdot c)$ of each mode.
-
-    The coefficients and the unit ``directions`` $\hat\kappa$ have shape $(d, S)$.
-    """
+    r"""The part $c - \hat\kappa (\hat\kappa \cdot c)$, for unit ``directions``."""
 
     coefficients: Expression
     directions: Expression
@@ -170,10 +162,7 @@ class SymmetrizeConjugates(Operation):
 
 @dataclass(frozen=True)
 class Scatter(Operation):
-    """The dense spectral field, on the mesh's device, of this rank's modes.
-
-    The coefficients have shape $(d, S)$.
-    """
+    """The dense spectral field, on the mesh's device, of this rank's modes."""
 
     coefficients: Expression
     local_modes: Expression
@@ -200,7 +189,7 @@ class Scatter(Operation):
 def _selected(mesh: Mesh, inner_radius: float, radius: float) -> torch.Tensor:
     integers = integer_wavenumbers(mesh.points, mesh.dimension)
     magnitudes = integers.square().sum(dim=0).to(torch.float64).sqrt_()
-    scale = (1 + 1e-10) * mesh.length / (2 * math.pi)
+    scale = (1 + 1e-10) / mesh.wavenumber_spacing
     selected = (magnitudes > inner_radius * scale).logical_and_(
         magnitudes <= radius * scale
     )
@@ -210,7 +199,7 @@ def _selected(mesh: Mesh, inner_radius: float, radius: float) -> torch.Tensor:
         )
     nyquist = (integers.abs() == mesh.points // 2).any(dim=0)
     if bool(selected.logical_and(nyquist).any().item()):
-        nyquist_wavenumber = math.pi * mesh.points / mesh.length
+        nyquist_wavenumber = mesh.wavenumber_spacing * mesh.points / 2
         raise ValueError(
             f"the modes within wavenumber {radius} reach the Nyquist modes "
             f"at wavenumber {nyquist_wavenumber}"

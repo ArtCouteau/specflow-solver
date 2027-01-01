@@ -7,12 +7,13 @@ import numpy as np
 import pytest
 import torch
 
+from fields import make_mesh
 from output_files import assert_same_output
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import (
@@ -29,6 +30,7 @@ from specflow.outputs import (
     gather,
 )
 from specflow.physics import flows
+from specflow.physics.kinematics import CFLRate
 from specflow.physics.spectra import BudgetSpectrum
 from specflow.processing.relative import (
     write_relative_dissipation,
@@ -68,6 +70,10 @@ BALANCE_END = 30.0
 WINDOW_START = 10.0
 RELATIVE_WINDOW_START = 2.0
 BLOCK_LENGTH = 4
+STANDARD_ERRORS = 2
+FLUX_RELATIVE_TOLERANCE = 1e-5
+FLUX_ABSOLUTE_TOLERANCE = 1e-8
+DISSIPATION_TOLERANCE = 1e-6
 
 
 def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
@@ -82,7 +88,7 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 
 def run(points: int, output: Path, end: float, resume: int | None = None) -> None:
-    mesh = Mesh(points, LENGTH, 3)
+    mesh = make_mesh(points, 3, LENGTH)
     largest = band_edge(TwoThirdsRule.radius, points, LENGTH)
     kolmogorov_length = TARGET_RESOLUTION / largest
     viscosity = (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
@@ -93,7 +99,10 @@ def run(points: int, output: Path, end: float, resume: int | None = None) -> Non
     )
     equation = Equation(VELOCITY, [diffusion, advection, forcing], projection=Project)
     arguments = State(mesh, [VELOCITY])
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
+    integrator = IFRK4(
+        INITIAL_TIME_STEP,
+        [TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET)],
+    )
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]
@@ -178,7 +187,7 @@ def test_the_forced_flow_balances_injection_and_dissipation(tmp_path: Path) -> N
         + window["standard_error/dissipation_rate"].item()
     )
     assert math.isfinite(injection)
-    assert abs(injection - dissipation) <= 2 * errors
+    assert injection == pytest.approx(dissipation, abs=STANDARD_ERRORS * errors)
 
 
 def test_the_relative_flux_and_dissipation_are_ratios_of_window_means(
@@ -195,7 +204,7 @@ def test_the_relative_flux_and_dissipation_are_ratios_of_window_means(
         end=RESUME_END,
         block_length=2,
     )
-    mesh = Mesh(RESUME_POINTS, LENGTH, 3)
+    mesh = make_mesh(RESUME_POINTS, 3, LENGTH)
 
     write_relative_flux(
         path, mesh, "relative_flux", r"$\Pi / \varepsilon$", "flux", "dissipation_rate"
@@ -211,8 +220,15 @@ def test_the_relative_flux_and_dissipation_are_ratios_of_window_means(
 
     window = read_window_statistic(path)
     expected = window["mean/flux"] / window["mean/dissipation_rate"]
-    assert torch.allclose(window["relative_flux"], expected)
-    assert window["relative_dissipation"][-1].item() == pytest.approx(1.0, abs=1e-6)
+    torch.testing.assert_close(
+        window["relative_flux"],
+        expected,
+        rtol=FLUX_RELATIVE_TOLERANCE,
+        atol=FLUX_ABSOLUTE_TOLERANCE,
+    )
+    assert window["relative_dissipation"][-1].item() == pytest.approx(
+        1.0, abs=DISSIPATION_TOLERANCE
+    )
     with h5py.File(path, "r") as statistics:
         flux = statistics["mean/flux"]
         for name in ("relative_flux", "relative_dissipation"):

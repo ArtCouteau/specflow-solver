@@ -39,7 +39,7 @@ class Request:
 
 @dataclass(frozen=True)
 class Diagnostic(Composite, ABC):
-    """A composite that states its own label and coordinates."""
+    """A composite that states its own label, coordinates and attributes."""
 
     @abstractmethod
     def label(self) -> str:
@@ -48,3 +48,7 @@ class Diagnostic(Composite, ABC):
     @abstractmethod
     def coordinates(self, mesh: Mesh) -> tuple[Coordinate, ...]:
         """Return one coordinate per axis of the value, in axis order."""
+
+    def attributes(self) -> Mapping[str, Expression]:
+        """Return the expressions the file holds as attributes of the value."""
+        return {}

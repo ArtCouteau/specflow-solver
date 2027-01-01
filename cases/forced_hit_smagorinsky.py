@@ -12,7 +12,7 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -28,11 +28,8 @@ from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
-from specflow.physics.kinematics import StrainRateTensorPhysical
-from specflow.physics.rheology import (
-    ResidualDissipationPhysical,
-    SmagorinskyStressPhysical,
-)
+from specflow.physics.kinematics import CFLRate, DiffusionRate, StrainRateTensorPhysical
+from specflow.physics.rheology import ResidualDissipationPhysical
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import (
     BudgetSpectrum,
@@ -178,18 +175,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    arguments = parser.parse_args()
-    points: int = arguments.points
-    output: Path = arguments.output or Path(f"forced_hit_smagorinsky_{points}")
+    options = parser.parse_args()
+    points: int = options.points
+    output: Path = options.output or Path(f"forced_hit_smagorinsky_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
     viscosity = viscosity_for(DNS_POINTS)
+    filter_width = math.pi / band_edge(DEALIASING.radius, points, LENGTH)
     closure = StressClosureSmagorinsky(
         velocity=VELOCITY,
         coefficient=SMAGORINSKY_COEFFICIENT,
-        width=LENGTH / points,
+        width=filter_width,
         filter_spectral=SphericalMask(DEALIASING.radius),
     )
     forcing = ForcingOrnsteinUhlenbeck(
@@ -212,8 +210,8 @@ def main() -> None:
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
-            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
+            TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET),
+            TimeStepLimiter("diffusion", DiffusionRate(diffusivity), DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
@@ -228,9 +226,7 @@ def main() -> None:
         for name, contribution in contributions.items()
     }
     strain_physical = StrainRateTensorPhysical(velocity)
-    stress_physical = SmagorinskyStressPhysical(
-        strain_physical, SMAGORINSKY_COEFFICIENT, LENGTH / points
-    )
+    residual_stress_physical = -closure.stress_physical(velocity)
     viscosity_physical = closure.viscosity_physical(velocity)
     series: Requests = {
         **energetics(mesh, velocity, viscosity, equation.tendency(state, state[TIME])),
@@ -255,7 +251,7 @@ def main() -> None:
         "reynolds_stress_spectrum": ReynoldsStressSpectrum(velocity),
         "residual_dissipation_rate": Request(
             VolumeAverage(
-                ResidualDissipationPhysical(stress_physical, strain_physical)
+                ResidualDissipationPhysical(residual_stress_physical, strain_physical)
             ),
             r"$\langle -\tau_{ij} S_{ij} \rangle$",
         ),
@@ -293,7 +289,11 @@ def main() -> None:
             "diffusion_target": DIFFUSION_TARGET,
             "initial_time_step": INITIAL_TIME_STEP,
         },
-        "closure": {"name": "smagorinsky", "coefficient": SMAGORINSKY_COEFFICIENT},
+        "closure": {
+            "name": "smagorinsky",
+            "coefficient": SMAGORINSKY_COEFFICIENT,
+            "filter_width": filter_width,
+        },
     }
     velocity_planes = planes(velocity, viscosity)
     outputs = Outputs(

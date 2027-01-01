@@ -135,10 +135,7 @@ class CFLNumber(Diagnostic):
 
 @dataclass(frozen=True)
 class DiffusionRate(Composite):
-    r"""The rate $\max D / h^2$ of a diffusivity, a field or a `Constant`.
-
-    A `Constant` is its own maximum, so it is divided without a reduction.
-    """
+    r"""The rate $\max D / h^2$ of a diffusivity, a field or a ``Constant``."""
 
     diffusivity_physical: Expression
 

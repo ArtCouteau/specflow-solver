@@ -1,4 +1,4 @@
-r"""Forced HIT in a Carreau fluid, with $\nu_\infty$ in `Diffusion`."""
+r"""Forced HIT in a Carreau fluid, with $\nu_\infty$ in ``Diffusion``."""
 
 import argparse
 import math
@@ -12,7 +12,7 @@ from specflow.graph.expressions import Capture
 from specflow.graph.plan import evaluate
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging, log_window_statistics
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -28,11 +28,8 @@ from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
 from specflow.physics.energetics import FluctuationKineticEnergy, ReynoldsStress
-from specflow.physics.kinematics import StrainRateTensorPhysical
-from specflow.physics.rheology import (
-    CarreauStressPhysical,
-    ResolvedDissipationPhysical,
-)
+from specflow.physics.kinematics import CFLRate, DiffusionRate, StrainRateTensorPhysical
+from specflow.physics.rheology import ResolvedDissipationPhysical
 from specflow.physics.scales import Resolution, TaylorReynoldsNumber
 from specflow.physics.spectra import (
     BudgetSpectrum,
@@ -178,9 +175,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    arguments = parser.parse_args()
-    points: int = arguments.points
-    output: Path = arguments.output or Path(f"forced_hit_carreau_{points}")
+    options = parser.parse_args()
+    points: int = options.points
+    output: Path = options.output or Path(f"forced_hit_carreau_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -214,8 +211,8 @@ def main() -> None:
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
-            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
+            TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET),
+            TimeStepLimiter("diffusion", DiffusionRate(diffusivity), DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
@@ -230,13 +227,7 @@ def main() -> None:
         for name, contribution in contributions.items()
     }
     strain_physical = StrainRateTensorPhysical(velocity)
-    stress_physical = CarreauStressPhysical(
-        strain_physical,
-        ZERO_SHEAR_VISCOSITY,
-        INFINITE_SHEAR_VISCOSITY,
-        TIME_CONSTANT,
-        POWER_INDEX,
-    )
+    stress_physical = closure.stress_physical(velocity)
     viscosity_physical = closure.viscosity_physical(velocity)
     mean_viscosity = INFINITE_SHEAR_VISCOSITY + VolumeAverage(viscosity_physical)
     viscous_budget = budgets["carreau"] + budgets["diffusion"]

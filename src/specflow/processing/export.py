@@ -1,41 +1,4 @@
-"""The export of a run: one file, ``export.h5``, laid out in netCDF-4's data model.
-
-This docstring is the layout ``specflow-scope`` reads; ``export_version`` changes
-whenever it does.
-
-Root attributes: ``commit``, the commit the run started from; ``export_version``,
-the version of this layout, an integer. The case is not recorded: the run's
-directory names it.
-
-Groups, in creation order (tracked): ``info`` first, the run info, then one group
-per listed file, named after its stem, in the order the case lists them. A group
-copies its file: its attributes, datasets and subgroups, under the same names
-(``mean/`` and ``standard_error/`` of a time-statistics file, ``resumes/`` of the
-info). The info holds the mesh and the parameters as attributes of its subgroups,
-and in ``resumes/`` the start time and commit of each resume, the commits labelled
-``commit`` in plain text.
-
-Datasets: each keeps the attributes its file gives it (``edges``, ``axis``,
-``index``...), except the stored coordinates, which become dimension scales.
-``label`` is the TeX symbol of the value, or its words where it has no symbol, also
-written as ``long_name``.
-
-Coordinates: a dimension scale is a dataset at the top of the group, named after
-what its values are in words (``wavenumber``, ``x``), with its own
-``label`` and ``long_name``, and attached to every axis that uses it, in that group
-and its subgroups. A name holds one set of values within a group, and groups never
-share a coordinate. A group holding ``time`` makes it the scale of the leading axis
-of every other dataset in it and its subgroups, labelled $t$; ``step`` is a plain
-dataset over ``time``, labelled $n$. String coordinates, such as the component
-directions, hold their names. A symmetric tensor, such as the Reynolds stress, is
-flattened over one ``component`` axis of its independent pairs,
-``xx yy zz xy xz yz``.
-
-Datasets above about 1 MB are compressed with gzip and shuffle. A dataset without
-a label, or with an axis that has no coordinate, is exported anyway with a warning
-naming it; netCDF forbids mixing scaled and unscaled axes, so a dataset missing a
-coordinate gets no dimension scale at all, and its axes read as ``phony_dim``s.
-"""
+"""The export of a run, one self-describing file in netCDF-4's data model."""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass

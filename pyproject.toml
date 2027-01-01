@@ -49,6 +49,9 @@ select = [
     "TID251",
     "ARG",
     "C90",
+    "FBT001",
+    "FBT002",
+    "FBT003",
 ]
 ignore = ["D105", "D107"]
 

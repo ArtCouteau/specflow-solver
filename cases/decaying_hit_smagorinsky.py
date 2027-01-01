@@ -1,6 +1,7 @@
 """Decaying grid turbulence of Comte-Bellot and Corrsin (1971), with Smagorinsky."""
 
 import argparse
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import torch
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter, DiffusionLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging
 from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
@@ -18,6 +19,7 @@ from specflow.numerics.shells import ShellWavenumbers
 from specflow.numerics.spectral import Project, SphericalMask, band_edge
 from specflow.outputs import Diagnostics, Outputs, gather
 from specflow.physics import flows
+from specflow.physics.kinematics import CFLRate, DiffusionRate
 from specflow.processing.export import export
 from specflow.request_sets import Requests, energetics, scales, spectra, time_stepping
 from specflow.run_info import RunInfo
@@ -30,6 +32,7 @@ from specflow.terms import (
 )
 
 VELOCITY = "velocity"
+DEALIASING = TwoThirdsRule
 GRID_MESH = 5.08
 SPEED = 1000.0
 MESH_REYNOLDS = 34000
@@ -46,7 +49,7 @@ CFL_TARGET = 0.5
 DIFFUSION_TARGET = 0.5
 SMAGORINSKY_COEFFICIENT = 0.17
 INITIAL_TIME_STEP = 1e-3
-REQUESTS_INTERVAL = TIME_UNIT
+SERIES_INTERVAL = TIME_UNIT
 INITIAL_WAVENUMBERS = (
     0.20,
     0.25,
@@ -94,7 +97,7 @@ INITIAL_SPECTRUM = (
 def initial_spectrum(mesh: Mesh) -> torch.Tensor:
     r"""Return the measured $E$ of station 42 on the shells to $\kappa_\text{max}$."""
     wavenumbers = evaluate(ShellWavenumbers(), mesh).cpu().numpy()
-    edge = band_edge(TwoThirdsRule.radius, mesh.points, mesh.length)
+    edge = band_edge(DEALIASING.radius, mesh.points, mesh.length)
     kept = (wavenumbers > 0) & (wavenumbers <= edge)
     shells = wavenumbers[kept]
     low, high = INITIAL_WAVENUMBERS[0], INITIAL_WAVENUMBERS[-1]
@@ -114,22 +117,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("points", type=int, help="the number of points N")
     parser.add_argument("--output", type=Path)
-    arguments = parser.parse_args()
-    points: int = arguments.points
-    output: Path = arguments.output or Path(f"decaying_hit_smagorinsky_{points}")
+    options = parser.parse_args()
+    points: int = options.points
+    output: Path = options.output or Path(f"decaying_hit_smagorinsky_{points}")
     configure_logging()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     mesh = Mesh(points, LENGTH, 3, device=device)
+    filter_width = math.pi / band_edge(DEALIASING.radius, points, LENGTH)
     closure = StressClosureSmagorinsky(
         velocity=VELOCITY,
         coefficient=SMAGORINSKY_COEFFICIENT,
-        width=LENGTH / (TwoThirdsRule.radius * points),
-        filter_spectral=SphericalMask(TwoThirdsRule.radius),
+        width=filter_width,
+        filter_spectral=SphericalMask(DEALIASING.radius),
     )
     terms: dict[str, Term] = {
         "diffusion": Diffusion(VISCOSITY),
-        "advection": AdvectionRotationalFormVector(TwoThirdsRule, velocity=VELOCITY),
+        "advection": AdvectionRotationalFormVector(DEALIASING, velocity=VELOCITY),
         "closure": closure,
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
@@ -138,8 +142,8 @@ def main() -> None:
     integrator = IFRK4(
         INITIAL_TIME_STEP,
         [
-            CFLLimiter(arguments[VELOCITY], CFL_TARGET),
-            DiffusionLimiter(diffusivity, DIFFUSION_TARGET),
+            TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET),
+            TimeStepLimiter("diffusion", DiffusionRate(diffusivity), DIFFUSION_TARGET),
         ],
     )
     simulation = Simulation(mesh, [equation], integrator)
@@ -151,7 +155,7 @@ def main() -> None:
     }
     series: Requests = {
         **energetics(mesh, velocity, VISCOSITY, equation.tendency(state, state[TIME])),
-        **scales(velocity, VISCOSITY, TwoThirdsRule.radius),
+        **scales(velocity, VISCOSITY, DEALIASING.radius),
         **time_stepping(velocity, diffusivity, integrator.proposed_time_step),
         **spectra(velocity, contributions),
     }
@@ -161,7 +165,7 @@ def main() -> None:
             "grid_mesh": GRID_MESH,
             "mesh_reynolds_number": MESH_REYNOLDS,
             "speed": SPEED,
-            "dealiasing_radius": TwoThirdsRule.radius,
+            "dealiasing_radius": DEALIASING.radius,
         },
         "initial_state": {
             "initial_station": INITIAL_STATION,
@@ -177,12 +181,13 @@ def main() -> None:
         "closure": {
             "name": "smagorinsky",
             "coefficient": SMAGORINSKY_COEFFICIENT,
+            "filter_width": filter_width,
         },
     }
     outputs = Outputs(
         output,
         RunInfo(parameters),
-        [Diagnostics(series, REQUESTS_INTERVAL)],
+        [Diagnostics(series, SERIES_INTERVAL)],
     )
     generator = torch.Generator().manual_seed(VELOCITY_SEED)
     initial = flows.random_velocity_spectral(mesh, initial_spectrum(mesh), generator)

@@ -12,7 +12,7 @@ from specflow.numerics.components import symmetric_pairs
 
 @dataclass(frozen=True)
 class BarycentricWeights(Operation):
-    r"""The barycentric weights of a Reynolds-stress tensor, on a leading axis.
+    r"""The barycentric weights of a Reynolds stress at ``symmetric_pairs``, 3D only.
 
     With $b_{ij} = R_{ij} / R_{kk} - \delta_{ij} / 3$ and its eigenvalues
     $\lambda_1 \ge \lambda_2 \ge \lambda_3$ (Banerjee et al. 2007), the weights
@@ -20,10 +20,6 @@ class BarycentricWeights(Operation):
     $C_2 = 2 (\lambda_2 - \lambda_3)$ (two-component limit) and
     $C_3 = 3 \lambda_3 + 1$ (isotropic limit), which sum to 1. They are 0
     where $R_{kk}$ is round-off beside its largest value.
-
-    The components $R_{ij}$ at the `symmetric_pairs` sit on axis 0 and every
-    later axis is broadcast: $(6,)$ gives $(3,)$ and $(6, \text{shells})$ gives
-    $(3, \text{shells})$. 3D only.
 
     Meant for window means (ADR-0014); the weights carry no standard error.
     The weights times the energy are the energies of the one-component,

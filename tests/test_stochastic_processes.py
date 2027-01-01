@@ -8,6 +8,7 @@ from specflow.physics.stochastic import OrnsteinUhlenbeckProcess
 CORRELATION_TIME = 0.5
 DEVIATION = 0.7
 SEED = 3
+STANDARD_ERRORS = 3
 
 
 def make_process(
@@ -31,8 +32,12 @@ def test_the_steady_variance_is_the_deviation_squared(
     values = process.values
 
     error = values.square().std() / math.sqrt(values.numel())
-    assert abs(values.mean().item()) <= 3 * DEVIATION / math.sqrt(values.numel())
-    assert abs(values.square().mean().item() - DEVIATION**2) <= 3 * error.item()
+    assert values.mean().item() == pytest.approx(
+        0, abs=STANDARD_ERRORS * DEVIATION / math.sqrt(values.numel())
+    )
+    assert values.square().mean().item() == pytest.approx(
+        DEVIATION**2, abs=STANDARD_ERRORS * error.item()
+    )
 
 
 @pytest.mark.parametrize("substeps", [1, 5])
@@ -47,4 +52,6 @@ def test_the_lag_correlation_is_exact_whatever_the_time_step(substeps: int) -> N
     products = before * process.values / DEVIATION**2
     error = products.std() / math.sqrt(products.numel())
     expected = math.exp(-lag / CORRELATION_TIME)
-    assert abs(products.mean().item() - expected) <= 3 * error.item()
+    assert products.mean().item() == pytest.approx(
+        expected, abs=STANDARD_ERRORS * error.item()
+    )

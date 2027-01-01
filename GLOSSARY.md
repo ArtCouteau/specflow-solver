@@ -43,7 +43,7 @@ One additive piece of an equation's tendency: advection, diffusion, drag, stress
 _Avoid_: kind
 
 **Form**:
-One way of computing a term, such as the divergence form of advection; the forms of a term share its parameters.
+One way of computing a term, such as the divergence form of advection; the forms of a term share its parameters, and each may add its own.
 _Avoid_: kind, variant
 
 **Linear term**:
@@ -121,7 +121,7 @@ One integration of a simulation up to an end time: a fresh run from an initial s
 _Avoid_: job
 
 **Time-step limiter**:
-A rule that caps each time step from the state, such as a CFL number or a diffusion number kept below a target. The integrator takes the smallest maximum time step of its limiters; without any, the time step is fixed.
+A rule that caps the time step from the state, such as a CFL number or a diffusion number kept below a target. It bounds every time step of a run but the first, which is the given one or, on resuming, the one the restart proposed. The integrator takes the smallest maximum time step of its limiters; without any, the time step is fixed.
 _Avoid_: time-step controller, time stepper, step-size control
 
 **Landing tolerance**:

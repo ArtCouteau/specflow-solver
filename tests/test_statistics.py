@@ -5,6 +5,7 @@ import h5py
 import pytest
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
 from specflow.graph.expressions import Expression
 from specflow.graph.requests import Diagnostic
@@ -27,12 +28,12 @@ TIME_STEP = 0.1
 INTERVAL = 0.25
 COMPONENTS = 4096
 NAMES = ("energy", "spectrum", "dissipation")
+ROUND_OFF = 1e-14
+TOLERANCE = 1e-12
+ERROR_TOLERANCE = 1e-10
+SAMPLING_TOLERANCE = 0.05
 
 TIME_SERIES = "energies"
-
-
-def make_mesh() -> Mesh:
-    return Mesh(POINTS, LENGTH, 1)
 
 
 def energy_requests(velocity: Expression) -> dict[str, Diagnostic]:
@@ -103,7 +104,7 @@ def write_noise(directory: Path, end: float) -> None:
 
 
 def noise_run(directory: Path, end: float) -> None:
-    run(make_mesh(), directory, end)
+    run(make_mesh(POINTS, 1, LENGTH), directory, end)
     write_noise(directory, end)
 
 
@@ -118,7 +119,7 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     tmp_path: Path,
 ) -> None:
     source = TIME_SERIES
-    run(make_mesh(), tmp_path / "run", 1, source)
+    run(make_mesh(POINTS, 1, LENGTH), tmp_path / "run", 1, source)
     statistic = tmp_path / "time_statistics.h5"
 
     window_statistic(
@@ -141,7 +142,7 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
     dissipation_error = average["standard_error/dissipation"]
     energy = average["mean/energy"]
     energy_error = average["standard_error/energy"]
-    torch.testing.assert_close(spectrum, expected, rtol=0, atol=1e-14)
+    torch.testing.assert_close(spectrum, expected, rtol=0, atol=ROUND_OFF)
     with (
         h5py.File(statistic, "r") as statistics,
         h5py.File(tmp_path / "run" / "info.h5", "r") as run_info,
@@ -150,12 +151,14 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
             assert statistics.attrs[name] == value
     assert spectrum_error.shape == expected.shape
     assert dissipation.item() == pytest.approx(
-        sum(exact_dissipation(time) for time in times) / len(times), rel=1e-12
+        sum(exact_dissipation(time) for time in times) / len(times),
+        rel=TOLERANCE,
+        abs=0,
     )
     assert dissipation_error.shape == ()
-    assert energy.item() == pytest.approx(exact.mean().item(), rel=1e-12)
+    assert energy.item() == pytest.approx(exact.mean().item(), rel=TOLERANCE, abs=0)
     assert energy_error.item() == pytest.approx(
-        block_standard_error(exact, 2).item(), rel=1e-10
+        block_standard_error(exact, 2).item(), rel=ERROR_TOLERANCE, abs=0
     )
 
 
@@ -177,4 +180,6 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
 
     standard_error = read_window_statistic(statistic)["standard_error/noise"]
     samples = 8
-    assert standard_error.square().mean().item() == pytest.approx(1 / samples, rel=0.05)
+    assert standard_error.square().mean().item() == pytest.approx(
+        1 / samples, rel=SAMPLING_TOLERANCE, abs=0
+    )

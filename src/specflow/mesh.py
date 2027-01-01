@@ -92,6 +92,11 @@ class Mesh:
         return self.length / self.points
 
     @property
+    def wavenumber_spacing(self) -> float:
+        r"""The spacing $\Delta\kappa = 2 \pi / L$ of the wavenumbers."""
+        return 2 * math.pi / self.length
+
+    @property
     def spectral_shape(self) -> tuple[int, ...]:
         """The local shape of the spatial axes of a spectral field."""
         return tuple(s.stop - s.start for s in self.decomposition.spectral_slices)

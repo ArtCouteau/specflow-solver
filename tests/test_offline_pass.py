@@ -5,6 +5,7 @@ import h5py
 import pytest
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
 from specflow.graph import State
 from specflow.graph.plan import Plan
@@ -27,6 +28,8 @@ from specflow.terms import (
 )
 
 LENGTH = 2 * math.pi
+TOLERANCE = 1e-12
+ROUND_OFF = 1e-15
 
 
 def read_time_series(
@@ -64,7 +67,7 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     tmp_path: Path,
 ) -> None:
-    mesh = Mesh(8, LENGTH, 2)
+    mesh = make_mesh(8, 2, LENGTH)
     forcing = make_forcing(mesh)
     equation = forced_equation(mesh, forcing)
     integrator = IFRK4(0.05)
@@ -93,7 +96,9 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         steps.append(snapshot.step)
         for name, value in offline.items():
             assert value.abs().max().item() > 0
-            torch.testing.assert_close(value, online[name][row], rtol=1e-12, atol=1e-15)
+            torch.testing.assert_close(
+                value, online[name][row], rtol=TOLERANCE, atol=ROUND_OFF
+            )
             snapshot.write(f"offline_{name}", value)
         with pytest.raises(ValueError, match="kinetic_energy"):
             snapshot.write("kinetic_energy", offline["kinetic_energy"])
@@ -105,6 +110,6 @@ def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
         torch.testing.assert_close(
             gathered[f"offline_{name}"],
             online[name][::2],
-            rtol=1e-12,
-            atol=1e-15,
+            rtol=TOLERANCE,
+            atol=ROUND_OFF,
         )

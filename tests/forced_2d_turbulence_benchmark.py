@@ -8,17 +8,18 @@ import h5py
 import numpy as np
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
 from specflow.graph.expressions import Constant
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
-from specflow.integrators import IFRK4, CFLLimiter
+from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging
-from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import WAVENUMBER, ShellIntegral, SpectralFlux
 from specflow.numerics.spectral import Project, band_edge
 from specflow.outputs import Diagnostics, Outputs, Restart, gather
+from specflow.physics.kinematics import CFLRate
 from specflow.physics.spectra import (
     BudgetSpectrum,
     EnstrophyBudgetSpectrum,
@@ -80,7 +81,7 @@ def viscosity() -> float:
 
 def run(output: Path) -> None:
     """Run the case from rest on $128^2$ points up to the end, writing to ``output``."""
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
         CORRELATION_TIME,
@@ -100,7 +101,10 @@ def run(output: Path) -> None:
     }
     equation = Equation(VELOCITY, list(terms.values()), projection=Project)
     arguments = State(mesh, [VELOCITY])
-    integrator = IFRK4(INITIAL_TIME_STEP, [CFLLimiter(arguments[VELOCITY], CFL_TARGET)])
+    integrator = IFRK4(
+        INITIAL_TIME_STEP,
+        [TimeStepLimiter("cfl", CFLRate(arguments[VELOCITY]), CFL_TARGET)],
+    )
     simulation = Simulation(mesh, [equation], integrator)
     state = simulation.state
     velocity = state[VELOCITY]

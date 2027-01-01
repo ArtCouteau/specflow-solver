@@ -49,10 +49,7 @@ class ToPhysical(ComponentwiseOperation):
 
 @dataclass(frozen=True)
 class ToSpectral(ComponentwiseOperation):
-    """The Fourier coefficients of a field at the mesh points.
-
-    They are zero on the Nyquist modes, as in every spectral field (ADR-0011).
-    """
+    """The Fourier coefficients of a field, zero on the Nyquist modes (ADR-0011)."""
 
     field_physical: Expression
 
@@ -226,9 +223,10 @@ class Plane(ComponentwiseOperation):
 def plane(
     field_physical: Expression,
     label: str,
-    vector: bool = False,
+    *,
     axis: int = -1,
     index: int = 0,
+    vector: bool = False,
 ) -> Request:
     """Return the ``Plane`` of a 3D field, with attributes ``axis`` and ``index``."""
     held = axis % 3
