@@ -19,7 +19,7 @@ GROWTH = "max_growth"
 
 
 class Integrator(ABC):
-    """A time-integration scheme, whose time step is constant without limiters."""
+    """A time-integration scheme, whose limiters bound every time step but the first."""
 
     _step_plan: Plan
     _limiter_rate_plan: Plan | None

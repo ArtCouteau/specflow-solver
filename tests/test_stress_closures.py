@@ -104,7 +104,7 @@ def test_the_smagorinsky_budget_closes_on_minus_its_residual_dissipation() -> No
     rate = evaluate(VolumeAverage(dissipation_physical), mesh).item()
 
     assert rate > 0
-    assert integral == pytest.approx(-rate, rel=TOLERANCE)
+    assert integral == pytest.approx(-rate, rel=TOLERANCE, abs=0)
 
 
 def test_the_strain_rate_and_eddy_viscosity_match_the_taylor_green_vortex() -> None:
@@ -185,7 +185,7 @@ def test_the_carreau_budget_closes_on_minus_its_resolved_dissipation() -> None:
     rate = evaluate(VolumeAverage(dissipation_physical), mesh).item()
 
     assert rate > 0
-    assert integral == pytest.approx(-rate, rel=TOLERANCE)
+    assert integral == pytest.approx(-rate, rel=TOLERANCE, abs=0)
 
 
 def test_the_carreau_viscosity_matches_its_closed_form_and_its_limits() -> None:
@@ -252,7 +252,9 @@ def test_carreau_at_a_unit_power_index_has_a_mean_viscosity_budget_only() -> Non
 
     scale = results["viscous_budget"].abs().max().item()
     assert scale > 0
-    assert results["mean_viscosity"].item() == pytest.approx(ZERO_SHEAR, rel=TOLERANCE)
+    assert results["mean_viscosity"].item() == pytest.approx(
+        ZERO_SHEAR, rel=TOLERANCE, abs=0
+    )
     torch.testing.assert_close(
         results["mean_budget"],
         results["viscous_budget"],

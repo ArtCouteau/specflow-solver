@@ -6,7 +6,7 @@ import operator
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,7 +14,7 @@ TESTS = Path("tests")
 VALIDATION = Path("cases", "validation.py")
 DATA = Path("data")
 REFERENCES = (DATA / "TGV_Re1250.dat", DATA / "comte_bellot_corrsin.dat")
-KEYWORDS = ("rtol", "atol", "rel", "abs", "rel_tol", "abs_tol")
+KEYWORDS = ("rtol", "atol", "rel", "abs", "rel_tol", "abs_tol", "tolerance")
 LIBRARY_DEFAULTS = {
     "approx": {"rel": 1e-6, "abs": 1e-12},
     "allclose": {"rtol": 1e-5, "atol": 1e-8},
@@ -47,6 +47,7 @@ class _Comparison:
     shape: str
     tolerances: _Expressions
     defaults: _Expressions
+    library: Mapping[str, float]
 
 
 def loosened(befores: Sequence[str], after: str) -> list[str]:
@@ -141,7 +142,8 @@ def _changes(old: ast.Module, new: ast.Module) -> Iterator[tuple[tuple[str, str]
             key = positions[id(second)], keyword
             label = f"{keyword} in {second.scope}"
             if was is None or now is None:
-                yield key, _added_or_removed(label, keyword, was, second, new_constants)
+                change = _added_or_removed(label, keyword, first, second, new_constants)
+                yield key, change
             elif ast.dump(was) == ast.dump(now):
                 yield key, ""
             else:
@@ -159,16 +161,17 @@ def _change(label: str, was: ast.expr, now: ast.expr) -> str:
 def _added_or_removed(
     label: str,
     keyword: str,
-    was: ast.expr | None,
-    comparison: _Comparison,
+    first: _Comparison,
+    second: _Comparison,
     constants: _Expressions,
 ) -> str:
-    if comparison.callee == "def":
+    if first.callee == "def":
         return ""
+    was = first.tolerances.get(keyword, first.defaults.get(keyword))
     if was is not None:
         return f"{label}: {ast.unparse(was)} -> default"
-    now = comparison.tolerances.get(keyword)
-    default = LIBRARY_DEFAULTS.get(comparison.callee, {}).get(keyword, 0.0)
+    now = second.tolerances.get(keyword)
+    default = first.library.get(keyword, 0.0)
     if now is None or not _larger(ast.Constant(default), _resolved(now, constants)):
         return ""
     return f"{label}: default -> {ast.unparse(now)}"
@@ -270,6 +273,18 @@ def _callee(function: ast.expr) -> str:
             return ast.dump(function)
 
 
+def _library_defaults(call: ast.Call, defined: Collection[str]) -> dict[str, float]:
+    """Return the defaults of a library's comparison, none if the file defines it."""
+    if isinstance(call.func, ast.Name) and call.func.id in defined:
+        return {}
+    callee = _callee(call.func)
+    defaults = LIBRARY_DEFAULTS.get(callee, {})
+    given = {keyword.arg for keyword in call.keywords}
+    if callee == "approx" and "abs" in given:
+        return {**defaults, "rel": 0.0}
+    return dict(defaults)
+
+
 def _local_values(function: ast.FunctionDef | None, line: int) -> dict[str, ast.expr]:
     """Return the last value given to each name of a function before a line."""
     if function is None:
@@ -292,10 +307,13 @@ def _comparisons(tree: ast.Module) -> list[_Comparison]:
         for name, value in _assignments(tree.body).items()
         if not CONSTANT.search(name)
     }
+    nodes = list(ast.walk(tree))
+    defined = {node.name for node in nodes if isinstance(node, ast.FunctionDef)}
+    defined |= _assignments(nodes).keys()
     comparisons: list[_Comparison] = []
     for scope, function, node in _scoped(tree, "", None):
         if isinstance(node, ast.FunctionDef):
-            comparisons.append(_Comparison(scope, "def", "", _defaults(node), {}))
+            comparisons.append(_Comparison(scope, "def", "", _defaults(node), {}, {}))
         elif isinstance(node, ast.Call):
             explicit = [kw for kw in node.keywords if kw.arg in KEYWORDS]
             values = others | _local_values(function, node.lineno) if explicit else {}
@@ -308,7 +326,10 @@ def _comparisons(tree: ast.Module) -> list[_Comparison]:
             rest = [kw for kw in node.keywords if kw.arg not in KEYWORDS]
             shape = ast.dump(ast.Call(node.func, node.args, rest))
             callee, defaults = _callee(node.func), functions.get(name, {})
-            comparisons.append(_Comparison(scope, callee, shape, tolerances, defaults))
+            library = _library_defaults(node, defined)
+            comparisons.append(
+                _Comparison(scope, callee, shape, tolerances, defaults, library)
+            )
     return comparisons
 
 

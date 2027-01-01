@@ -151,12 +151,14 @@ def test_the_window_means_of_diagnostics_match_their_analytic_values(
             assert statistics.attrs[name] == value
     assert spectrum_error.shape == expected.shape
     assert dissipation.item() == pytest.approx(
-        sum(exact_dissipation(time) for time in times) / len(times), rel=TOLERANCE
+        sum(exact_dissipation(time) for time in times) / len(times),
+        rel=TOLERANCE,
+        abs=0,
     )
     assert dissipation_error.shape == ()
-    assert energy.item() == pytest.approx(exact.mean().item(), rel=TOLERANCE)
+    assert energy.item() == pytest.approx(exact.mean().item(), rel=TOLERANCE, abs=0)
     assert energy_error.item() == pytest.approx(
-        block_standard_error(exact, 2).item(), rel=ERROR_TOLERANCE
+        block_standard_error(exact, 2).item(), rel=ERROR_TOLERANCE, abs=0
     )
 
 
@@ -179,5 +181,5 @@ def test_the_standard_error_of_independent_samples_matches_their_variance(
     standard_error = read_window_statistic(statistic)["standard_error/noise"]
     samples = 8
     assert standard_error.square().mean().item() == pytest.approx(
-        1 / samples, rel=SAMPLING_TOLERANCE
+        1 / samples, rel=SAMPLING_TOLERANCE, abs=0
     )

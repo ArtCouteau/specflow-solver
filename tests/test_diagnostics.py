@@ -61,9 +61,9 @@ def test_the_3d_taylor_green_vortex_matches_the_reference_first_row() -> None:
     )
     enstrophy = of_velocity(Enstrophy, mesh, velocity_spectral)
 
-    assert energy.item() == pytest.approx(0.125, rel=TOLERANCE)
-    assert dissipation.item() == pytest.approx(0.75 * VISCOSITY, rel=TOLERANCE)
-    assert enstrophy.item() == pytest.approx(0.375, rel=TOLERANCE)
+    assert energy.item() == pytest.approx(0.125, rel=TOLERANCE, abs=0)
+    assert dissipation.item() == pytest.approx(0.75 * VISCOSITY, rel=TOLERANCE, abs=0)
+    assert enstrophy.item() == pytest.approx(0.375, rel=TOLERANCE, abs=0)
 
 
 def test_the_2d_taylor_green_vortex_has_known_energy_and_enstrophy() -> None:
@@ -76,9 +76,9 @@ def test_the_2d_taylor_green_vortex_has_known_energy_and_enstrophy() -> None:
     )
     enstrophy = of_velocity(Enstrophy, mesh, velocity_spectral)
 
-    assert energy.item() == pytest.approx(0.25, rel=TOLERANCE)
-    assert dissipation.item() == pytest.approx(VISCOSITY, rel=TOLERANCE)
-    assert enstrophy.item() == pytest.approx(0.5, rel=TOLERANCE)
+    assert energy.item() == pytest.approx(0.25, rel=TOLERANCE, abs=0)
+    assert dissipation.item() == pytest.approx(VISCOSITY, rel=TOLERANCE, abs=0)
+    assert enstrophy.item() == pytest.approx(0.5, rel=TOLERANCE, abs=0)
 
 
 def test_the_dissipation_rate_is_minus_the_mean_power_of_diffusion() -> None:
@@ -195,5 +195,5 @@ def test_the_fluctuation_kinetic_energy_ignores_a_uniform_mean() -> None:
     fluctuation = of_velocity(FluctuationKineticEnergy, mesh, shifted_spectral)
 
     expected = of_velocity(KineticEnergy, mesh, velocity_spectral)
-    assert fluctuation.item() == pytest.approx(expected.item(), rel=TOLERANCE)
+    assert fluctuation.item() == pytest.approx(expected.item(), rel=TOLERANCE, abs=0)
     assert of_velocity(KineticEnergy, mesh, shifted_spectral) > fluctuation
