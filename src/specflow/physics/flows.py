@@ -22,7 +22,7 @@ def diffusion_1d_physical(
     position = mesh.coordinates()[0]
     solution_physical = torch.zeros_like(position)
     for integer, amplitude in amplitudes.items():
-        wavenumber = 2 * math.pi * integer / mesh.length
+        wavenumber = integer * mesh.wavenumber_spacing
         decay = math.exp(-diffusivity * wavenumber**2 * time)
         solution_physical.add_(
             torch.sin(wavenumber * position), alpha=amplitude * decay

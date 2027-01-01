@@ -197,7 +197,7 @@ class Scatter(Operation):
 def _selected(mesh: Mesh, inner_radius: float, radius: float) -> torch.Tensor:
     integers = integer_wavenumbers(mesh.points, mesh.dimension)
     magnitudes = integers.square().sum(dim=0).to(torch.float64).sqrt_()
-    scale = (1 + 1e-10) * mesh.length / (2 * math.pi)
+    scale = (1 + 1e-10) / mesh.wavenumber_spacing
     selected = (magnitudes > inner_radius * scale).logical_and_(
         magnitudes <= radius * scale
     )
@@ -207,7 +207,7 @@ def _selected(mesh: Mesh, inner_radius: float, radius: float) -> torch.Tensor:
         )
     nyquist = (integers.abs() == mesh.points // 2).any(dim=0)
     if bool(selected.logical_and(nyquist).any().item()):
-        nyquist_wavenumber = math.pi * mesh.points / mesh.length
+        nyquist_wavenumber = mesh.wavenumber_spacing * mesh.points / 2
         raise ValueError(
             f"the modes within wavenumber {radius} reach the Nyquist modes "
             f"at wavenumber {nyquist_wavenumber}"
