@@ -72,7 +72,7 @@ def test_the_32_run_reproduces_our_own_benchmark_at_every_output_time(
     rows = read_rows(output)
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 / OWN_BENCHMARK_REYNOLDS]
-    assert initial == pytest.approx(closed_forms, rel=INITIAL_TOLERANCE)
+    assert initial == pytest.approx(closed_forms, rel=INITIAL_TOLERANCE, abs=0)
     assert_reproduces(output, OWN_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(OWN_BENCHMARK, None)
 
@@ -85,7 +85,7 @@ def test_the_32_run_with_smagorinsky_reproduces_its_benchmark(tmp_path: Path) ->
     rows = read_rows(output)
     initial = rows[0, 2:5].tolist()
     closed_forms = [1 / 8, 3 / 8, 0.75 * VISCOSITY]
-    assert initial == pytest.approx(closed_forms, rel=INITIAL_TOLERANCE)
+    assert initial == pytest.approx(closed_forms, rel=INITIAL_TOLERANCE, abs=0)
     assert_reproduces(output, SMAGORINSKY_BENCHMARK)
     assert_rate_is_minus_the_total_dissipation(
         SMAGORINSKY_BENCHMARK, "residual_dissipation_rate"

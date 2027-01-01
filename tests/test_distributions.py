@@ -114,10 +114,10 @@ def test_standardized_moments_of_a_sine_match_their_closed_forms() -> None:
         StandardizedMoments(RawMoments(field)), mesh
     )
 
-    assert mean.item() == pytest.approx(1, rel=MOMENT_TOLERANCE)
-    assert variance.item() == pytest.approx(2, rel=MOMENT_TOLERANCE)
+    assert mean.item() == pytest.approx(1, rel=MOMENT_TOLERANCE, abs=0)
+    assert variance.item() == pytest.approx(2, rel=MOMENT_TOLERANCE, abs=0)
     assert skewness.item() == pytest.approx(0, abs=MOMENT_TOLERANCE)
-    assert flatness.item() == pytest.approx(1.5, rel=MOMENT_TOLERANCE)
+    assert flatness.item() == pytest.approx(1.5, rel=MOMENT_TOLERANCE, abs=0)
 
 
 def probability_density(counts: torch.Tensor, edges: torch.Tensor) -> torch.Tensor:
@@ -133,4 +133,6 @@ def test_the_density_of_uniform_counts_integrates_to_the_in_range_fraction() -> 
 
     assert density.shape == (2, 6)
     integral = (density * edges.diff()).sum(-1)
-    assert integral.tolist() == pytest.approx([6 / 8, 6 / 8], rel=MOMENT_TOLERANCE)
+    assert integral.tolist() == pytest.approx(
+        [6 / 8, 6 / 8], rel=MOMENT_TOLERANCE, abs=0
+    )

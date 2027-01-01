@@ -48,7 +48,7 @@ def spectrum_of(mesh: Mesh, velocity_spectral: torch.Tensor) -> torch.Tensor:
 
 
 def assert_matches(actual: torch.Tensor, expected: float) -> None:
-    assert actual.item() == pytest.approx(expected, rel=TOLERANCE)
+    assert actual.item() == pytest.approx(expected, rel=TOLERANCE, abs=0)
 
 
 def test_the_point_scales_match_the_taylor_green_vortex() -> None:
