@@ -5,6 +5,7 @@ import h5py
 import pytest
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
 from specflow.graph import State
 from specflow.graph.plan import Plan
@@ -66,7 +67,7 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 def test_the_offline_pass_equals_the_online_pass_at_the_output_times(
     tmp_path: Path,
 ) -> None:
-    mesh = Mesh(8, LENGTH, 2)
+    mesh = make_mesh(8, 2, LENGTH)
     forcing = make_forcing(mesh)
     equation = forced_equation(mesh, forcing)
     integrator = IFRK4(0.05)

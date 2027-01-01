@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import torch
 
+from fields import make_mesh
 from output_files import assert_same_output
 from specflow.equation import Equation
 from specflow.graph.plan import evaluate
@@ -87,7 +88,7 @@ def initial_velocity_spectral(mesh: Mesh) -> torch.Tensor:
 
 
 def run(points: int, output: Path, end: float, resume: int | None = None) -> None:
-    mesh = Mesh(points, LENGTH, 3)
+    mesh = make_mesh(points, 3, LENGTH)
     largest = band_edge(TwoThirdsRule.radius, points, LENGTH)
     kolmogorov_length = TARGET_RESOLUTION / largest
     viscosity = (kolmogorov_length**4 * TARGET_DISSIPATION) ** (1 / 3)
@@ -203,7 +204,7 @@ def test_the_relative_flux_and_dissipation_are_ratios_of_window_means(
         end=RESUME_END,
         block_length=2,
     )
-    mesh = Mesh(RESUME_POINTS, LENGTH, 3)
+    mesh = make_mesh(RESUME_POINTS, 3, LENGTH)
 
     write_relative_flux(
         path, mesh, "relative_flux", r"$\Pi / \varepsilon$", "flux", "dissipation_rate"

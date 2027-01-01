@@ -3,9 +3,9 @@ from pathlib import Path
 import torch
 
 import forced_2d_turbulence_benchmark
+from fields import make_mesh
 from forced_2d_turbulence_benchmark import BENCHMARK, DRAG, END, LENGTH, POINTS
 from output_files import read_columns
-from specflow.mesh import Mesh
 from specflow.processing.relative import write_relative_flux
 from specflow.processing.statistics import read_window_statistic, window_statistic
 from specflow.processing.time_series import TIME_SERIES
@@ -65,7 +65,7 @@ def test_the_energy_budget_closes_and_the_relative_fluxes_are_window_mean_ratios
         end=END,
         block_length=BLOCK_LENGTH,
     )
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     for name, flux, rate in RELATIVE:
         write_relative_flux(path, mesh, name, name, flux, rate)
 

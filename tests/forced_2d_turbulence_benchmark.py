@@ -8,13 +8,13 @@ import h5py
 import numpy as np
 import torch
 
+from fields import make_mesh
 from specflow.equation import Equation
 from specflow.graph.expressions import Constant
 from specflow.graph.requests import Request
 from specflow.graph.state import TIME, State
 from specflow.integrators import IFRK4, TimeStepLimiter
 from specflow.logs import configure_logging
-from specflow.mesh import Mesh
 from specflow.numerics.dealiasing import TwoThirdsRule
 from specflow.numerics.shells import WAVENUMBER, ShellIntegral, SpectralFlux
 from specflow.numerics.spectral import Project, band_edge
@@ -81,7 +81,7 @@ def viscosity() -> float:
 
 def run(output: Path) -> None:
     """Run the case from rest on $128^2$ points up to the end, writing to ``output``."""
-    mesh = Mesh(POINTS, LENGTH, 2)
+    mesh = make_mesh(POINTS, 2, LENGTH)
     forcing = ForcingOrnsteinUhlenbeck(
         mesh,
         CORRELATION_TIME,

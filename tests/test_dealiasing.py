@@ -86,8 +86,8 @@ def truncated(coarse: Mesh, fine: Mesh, field_spectral: torch.Tensor) -> torch.T
 
 
 def test_phase_shifting_equals_the_zero_padded_product() -> None:
-    coarse = Mesh(12, 3.0, 3)
-    fine = Mesh(24, 3.0, 3)
+    coarse = make_mesh(12, 3, 3.0)
+    fine = make_mesh(24, 3, 3.0)
     radius = PhaseShift.radius
     a_spectral = band_limited(coarse, radius, seed=1)
     b_spectral = band_limited(coarse, radius, seed=2)

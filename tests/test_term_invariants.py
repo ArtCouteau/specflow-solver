@@ -91,7 +91,7 @@ def test_a_process_is_frozen_over_a_step_and_advanced_once_after_it(
     tmp_path: Path,
 ) -> None:
     readers = 2
-    mesh = Mesh(8, LENGTH, 1)
+    mesh = make_mesh(8, 1, LENGTH)
     counter = Counter()
     terms = [Counted(counter) for _ in range(readers)]
     equation = Equation("scalar", terms)
