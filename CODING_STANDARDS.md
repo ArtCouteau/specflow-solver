@@ -47,7 +47,7 @@ A commit message says, on a line of its own, what the commit does to the checks 
 | changes, renames or deletes a benchmark in `data/` | `Benchmark: <reason>` |
 | changes results | `Results: round-off` or `Results: changed, <reason>` |
 
-- A tolerance is loosened when an `rtol`, `atol`, `rel`, `abs`, `rel_tol` or `abs_tol` grows, is removed from a comparison that stays, or is added above the library's default. It is also loosened when a constant whose name contains `TOLERANCE`, `ROUND_OFF`, `SLACK`, `STANDARD_ERRORS` or `MAX_ERROR` grows.
+- A tolerance is loosened when an `rtol`, `atol`, `rel`, `abs`, `rel_tol`, `abs_tol` or `tolerance` grows, is removed from a comparison that stays, or is added above the library's default. It is also loosened when a constant whose name contains `TOLERANCE`, `ROUND_OFF`, `SLACK`, `STANDARD_ERRORS` or `MAX_ERROR` grows.
 - The published references, `data/TGV_Re1250.dat` and `data/comte_bellot_corrsin.dat`, never change.
 - A merge needs no `Tolerance` or `Benchmark` line for what one of its parents already holds.
 - Without a `Results` line, a commit declares `Results: identical`.
